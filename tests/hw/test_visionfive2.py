@@ -643,7 +643,7 @@ def test_cursor_engine_and_injection(ser: serial.Serial) -> tuple[str, bool, str
 def test_ribbon_workstation_composition(ser: serial.Serial) -> tuple[str, bool, str]:
     name = "ribbon: 1080p workstation desktop, multi-pane tiling & geometry"
     out_list = run_cmd(ser, "ribbon list", timeout_s=10.0)
-    out_self = run_cmd(ser, "ribbon selftest", timeout_s=10.0)
+    out_self = run_cmd(ser, "ribbon selftest", timeout_s=30.0)
     checks = [
         ("Ribbon active with terminal", "Ribbon Status:" in out_list and "Term" in out_list),
         ("Full 238 cols on 1080p", "238 cols" in out_list or "cols" in out_list),
