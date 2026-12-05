@@ -18,10 +18,19 @@
 #include <stddef.h>
 
 #define AUDIO_JH7110_DEFAULT_RATE    44100
+#define AUDIO_JH7110_GAME_RATE       16000
+#define AUDIO_JH7110_CHUNK_SAMPLES   512
 #define AUDIO_JH7110_DEFAULT_VOLUME  75
 
 /* Callback type for continuous audio stream rendering: [L0, R0, L1, R1, ...] */
 typedef void (*audio_jh7110_render_fn)(int16_t *stereo_buf, int samples, void *user);
+
+/* Continuous non-blocking streaming API (for games and interactive audio) */
+bool audio_jh7110_start(audio_jh7110_render_fn render_fn, void *user, uint32_t sample_rate);
+void audio_jh7110_pump(void);
+void audio_jh7110_stop(void);
+void audio_jh7110_release(audio_jh7110_render_fn render_fn);
+bool audio_jh7110_is_playing(void);
 
 /* Initialize hardware peripherals: SYS_CRG clocks, resets, IOMUX pins, and PWMDAC */
 bool audio_jh7110_init(void);

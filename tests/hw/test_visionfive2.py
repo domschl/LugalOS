@@ -655,6 +655,25 @@ def test_ribbon_workstation_composition(ser: serial.Serial) -> tuple[str, bool, 
     return (name, True, "ribbon desktop active on 1080p display with geometry selftest passed")
 
 
+def test_games_ceres_and_moonbase(ser: serial.Serial) -> tuple[str, bool, str]:
+    name = "games: ceres --frames=60, moonbase micro, and closetest game on DC8200 HDMI"
+    out_ceres = run_cmd(ser, "ceres --frames=60", timeout_s=20.0)
+    out_moon = run_cmd(ser, "moonbase micro", timeout_s=20.0)
+    out_close = run_cmd(ser, "closetest game", timeout_s=20.0)
+
+    checks = [
+        ("ceres 60 frames", "ceres: completed 60 frames" in out_ceres and "FPS avg)" in out_ceres),
+        ("moonbase micro", "micro-benchmarks," in out_moon and "300 textured iso tiles" in out_moon),
+        ("closetest game", "closed its window" in out_close),
+    ]
+    failed = [label for label, ok in checks if not ok]
+    if failed:
+        return (name, False, f"failed: {', '.join(failed)}")
+    m = re.search(r"ceres: completed 60 frames \((\d+) FPS avg\)", out_ceres)
+    fps = m.group(1) if m else "?"
+    return (name, True, f"ceres {fps} FPS avg, moonbase micro, and closetest game passed")
+
+
 def test_stress(ser: serial.Serial) -> tuple[str, bool, str]:
     name = "stress: 4-core concurrent fmt/ram/sd/p9/chan/log/shell stress"
     out = run_cmd(ser, "stress 3", timeout_s=25.0)
@@ -733,6 +752,7 @@ def main() -> int:
             ("test_settings_app", lambda: test_settings_app(ser)),
             ("test_launcher_faces", lambda: test_launcher_faces(ser)),
             ("test_ribbon_workstation_composition", lambda: test_ribbon_workstation_composition(ser)),
+            ("test_games_ceres_and_moonbase", lambda: test_games_ceres_and_moonbase(ser)),
             ("test_stress", lambda: test_stress(ser)),
             ("test_pmic_cold_reboot", lambda: test_pmic_cold_reboot(ser)),
         ]

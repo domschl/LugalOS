@@ -198,6 +198,11 @@ void xhci_get_mouse(int *x, int *y, uint8_t *buttons, int *wheel);
  * console's pointer. */
 bool xhci_take_mouse(int *dx, int *dy, uint8_t *buttons, int *wheel);
 
+/* Raw USB HID keyboard event ring (make/break events from usbkbd_diff) for
+ * arcade games that need true key-down / key-up state without typematic lag. */
+void xhci_kbd_set_raw_mode(bool enable);
+bool xhci_kbd_pop_raw_event(uint32_t *out_ev);
+
 /* Shell diagnostics */
 void xhci_cmd_summary(void);
 void xhci_cmd_ports(void);

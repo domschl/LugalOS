@@ -88,6 +88,16 @@ static uint32_t          g_kbd_tail = 0;
 /* guarded by: g_xhci_lock */
 static bool              g_kbd_online = false;
 
+/* Raw USB HID key-event ring for arcade games (exact make/break without VT100 repeat) */
+#define KBD_RAW_RING_SIZE 32u
+/* accepted: toggled by active game session, read by xhci_poll / xhci_kbd_pump */
+static volatile bool     g_kbd_raw_mode = false;
+/* accepted: SPSC ring written under g_xhci_lock, read by active game task */
+static uint32_t          g_kbd_raw_ring[KBD_RAW_RING_SIZE];
+/* accepted: atomic SPSC ring indices */
+static volatile uint32_t g_kbd_raw_head = 0;
+static volatile uint32_t g_kbd_raw_tail = 0;
+
 /* guarded by: g_xhci_lock */
 static xhci_trb_t        g_mouse_ep_ring[XHCI_EP_RING_SIZE] __attribute__((aligned(64)));
 /* guarded by: g_xhci_lock */
@@ -206,13 +216,23 @@ static void xhci_process_transfer_event(uint8_t slot_id, uint8_t dci, uint8_t cc
         int m = usbkbd_diff(g_kbd_prev_report, g_kbd_report_buf, ev_list, 16);
         if (m > 0) {
             uint32_t now = (uint32_t)time_get_ms();
+            bool raw = __atomic_load_n(&g_kbd_raw_mode, __ATOMIC_ACQUIRE);
             for (int i = 0; i < m; i++) {
                 uint8_t out[16];
                 uint32_t n = usbkbd_translate(&g_kbd_xl, ev_list[i], now, out);
-                for (uint32_t j = 0; j < n; j++) {
-                    if (g_kbd_head - g_kbd_tail < KBD_QUEUE_SIZE) {
-                        g_kbd_queue[g_kbd_head % KBD_QUEUE_SIZE] = out[j];
-                        g_kbd_head++;
+                if (raw) {
+                    uint32_t rh = g_kbd_raw_head;
+                    uint32_t rt = __atomic_load_n(&g_kbd_raw_tail, __ATOMIC_ACQUIRE);
+                    if (rh - rt < KBD_RAW_RING_SIZE) {
+                        g_kbd_raw_ring[rh % KBD_RAW_RING_SIZE] = ev_list[i];
+                        __atomic_store_n(&g_kbd_raw_head, rh + 1u, __ATOMIC_RELEASE);
+                    }
+                } else {
+                    for (uint32_t j = 0; j < n; j++) {
+                        if (g_kbd_head - g_kbd_tail < KBD_QUEUE_SIZE) {
+                            g_kbd_queue[g_kbd_head % KBD_QUEUE_SIZE] = out[j];
+                            g_kbd_head++;
+                        }
                     }
                 }
                 if (g_kbd_xl.hotkey) {
@@ -1063,6 +1083,8 @@ static void xhci_teardown_device(uint8_t slot_id) {
         g_kbd_dci = 0;
         g_kbd_head = 0;
         g_kbd_tail = 0;
+        __atomic_store_n(&g_kbd_raw_head, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_kbd_raw_tail, 0u, __ATOMIC_RELEASE);
         console_input_present(WIN_INPUT_KEYBOARD, false);
         printk("[xHCI] Slot %u: USB Keyboard removed\n", slot_id);
     }
@@ -1251,7 +1273,7 @@ static void xhci_kbd_pump(void) {
         ylock_release(&g_xhci_lock);
     }
     uint32_t now = (uint32_t)time_get_ms();
-    if (g_kbd_online) {
+    if (g_kbd_online && !__atomic_load_n(&g_kbd_raw_mode, __ATOMIC_ACQUIRE)) {
         uint8_t rep[16];
         uint32_t n = usbkbd_repeat(&g_kbd_xl, now, rep);
         for (uint32_t i = 0; i < n; i++) {
@@ -1448,6 +1470,27 @@ bool xhci_is_present(void) {
 
 bool xhci_is_kbd_present(void) {
     return g_kbd_online;
+}
+
+void xhci_kbd_set_raw_mode(bool enable) {
+    __atomic_store_n(&g_kbd_raw_mode, enable, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_kbd_raw_head, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_kbd_raw_tail, 0u, __ATOMIC_RELEASE);
+}
+
+bool xhci_kbd_pop_raw_event(uint32_t *out_ev) {
+    if (!out_ev) return false;
+    uint32_t rt = g_kbd_raw_tail;
+    uint32_t rh = __atomic_load_n(&g_kbd_raw_head, __ATOMIC_ACQUIRE);
+    if (rt == rh && g_xhci_present && ylock_try_acquire(&g_xhci_lock)) {
+        xhci_poll_events_locked();
+        ylock_release(&g_xhci_lock);
+        rh = __atomic_load_n(&g_kbd_raw_head, __ATOMIC_ACQUIRE);
+    }
+    if (rt == rh) return false;
+    *out_ev = g_kbd_raw_ring[rt % KBD_RAW_RING_SIZE];
+    __atomic_store_n(&g_kbd_raw_tail, rt + 1u, __ATOMIC_RELEASE);
+    return true;
 }
 
 bool xhci_is_mouse_present(void) {

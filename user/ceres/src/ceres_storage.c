@@ -6,7 +6,7 @@
 #include "ceres_storage.h"
 #include <string.h>
 
-#if defined(__LUGALOS__) || defined(CONFIG_BOARD_ESP32P4)
+#if defined(__LUGALOS__) || defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
 #include "fs/vfs.h"
 #else
 #include <stdio.h>
@@ -33,9 +33,10 @@ bool ceres_storage_load(ceres_save_data_t *out) {
 
     memset(out, 0, sizeof(*out));
 
-#if defined(__LUGALOS__) || defined(CONFIG_BOARD_ESP32P4)
+#if defined(__LUGALOS__) || defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
     static const char * const paths[] = {
         "/sd0/ceres.dat",
+        "/nvme0/ceres.dat",
         "/flash0/ceres.dat",
         NULL
     };
@@ -77,9 +78,13 @@ bool ceres_storage_save(const ceres_save_data_t *in) {
     to_write.version = CERES_SAVE_VERSION;
     to_write.checksum = compute_checksum(&to_write);
 
-#if defined(__LUGALOS__) || defined(CONFIG_BOARD_ESP32P4)
+#if defined(__LUGALOS__) || defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
     if (vfs_volume_mounted("sd0") && vfs_volume_writable("sd0")) {
         int rc = vfs_write("/sd0/ceres.dat", &to_write, sizeof(to_write));
+        if (rc == (int)sizeof(to_write)) return true;
+    }
+    if (vfs_volume_mounted("nvme0") && vfs_volume_writable("nvme0")) {
+        int rc = vfs_write("/nvme0/ceres.dat", &to_write, sizeof(to_write));
         if (rc == (int)sizeof(to_write)) return true;
     }
     if (vfs_volume_mounted("flash0") && vfs_volume_writable("flash0")) {

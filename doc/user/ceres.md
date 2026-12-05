@@ -10,8 +10,10 @@
 
 ## 1. Hardware Targets & Display Presets
 
-Ceres Alpha runs natively on ESP32-P4 hardware with hardware-accelerated 2D blitting and on host Linux workstations via SDL3:
+Ceres Alpha runs natively on ESP32-P4 and StarFive VisionFive 2 hardware, as well as host Linux workstations via SDL3:
 
+* **StarFive VisionFive 2 (`visionfive2`)**:
+  * **Virtual Resolution**: `640x360` RGB565 integer-scaled to the active HDMI mode (`3x` for `1920x1080`, `4x` for `2560x1440`, `6x` for `3840x2160`), with native USB HID keyboard make/break input (`xhci`) and 16 kHz PWMDAC stereo audio streaming.
 * **M5Stack Tab5 (`esp32p4-tab5`)**:
   * 5" 720x1280 MIPI-DSI panel running in landscape mode.
   * Rendered at 640x360 virtual arcade resolution and integer scaled 2x to 1280x720 via the Pixel Processing Accelerator (PPA) Synchronous Resampling Module (SRM).
@@ -124,8 +126,9 @@ Ceres Alpha automatically persists high scores and career records to non-volatil
 
 * **Storage Paths**:
   1. `/sd0/ceres.dat` (MicroSD storage volume, preferred)
-  2. `/flash0/ceres.dat` (Internal Flash storage fallback)
-  3. `ceres.dat` (Local working directory on host simulator)
+  2. `/nvme0/ceres.dat` (NVMe SSD fallback on VisionFive 2)
+  3. `/flash0/ceres.dat` (Internal Flash storage fallback)
+  4. `ceres.dat` (Local working directory on host simulator)
 * **Persisted Data**:
   * Career high score (`hi_score`)
   * Total astronauts rescued across all games (`total_rescued`)

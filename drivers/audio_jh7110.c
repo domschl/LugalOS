@@ -18,6 +18,7 @@
 #include "kernel/printk.h"
 #include "kernel/time.h"
 #include "kernel/lock.h"
+#include "kernel/palloc.h"
 #include "kernel/sched.h"
 #include "fs/vfs.h"
 #include "lugalos_config.h"
@@ -46,6 +47,7 @@
 #define PWMDAC_CTRL_ENABLE              (1u << 0)
 #define PWMDAC_CTRL_SHIFT_10BIT         (1u << 1)
 #define PWMDAC_CTRL_DUTY_CENTER         (2u << 2)
+#define PWMDAC_CTRL_CNT_N(n)            ((((uint32_t)(n) - 1u) & 0x1FFu) << 4)
 #define PWMDAC_CTRL_INVERT_MSB          (1u << 14)
 
 /* Static State */
@@ -57,6 +59,29 @@ static bool g_audio_initialized = false;
 static bool g_audio_enabled = false;
 /* guarded by: g_audio_lock */
 static int g_audio_volume = AUDIO_JH7110_DEFAULT_VOLUME;
+
+/* Non-blocking streaming SPSC ring buffer (4096 stereo frames = 16 KB, ~256 ms @ 16 kHz) */
+#define AUDIO_RING_FRAMES               4096u
+#define AUDIO_RING_MASK                 (AUDIO_RING_FRAMES - 1u)
+/* accepted: SPSC ring written by game task in audio_jh7110_pump(), read by audio_stream task */
+static int16_t s_stream_ring[AUDIO_RING_FRAMES * 2u] BULK_BSS;
+/* single task: game task (audio_jh7110_pump) */
+static int16_t s_pump_tmp[AUDIO_JH7110_CHUNK_SAMPLES * 2u] BULK_BSS;
+/* accepted: atomic SPSC ring indices */
+static volatile uint32_t s_ring_head = 0;
+static volatile uint32_t s_ring_tail = 0;
+/* guarded by: g_audio_lock */
+static audio_jh7110_render_fn s_stream_fn = NULL;
+/* guarded by: g_audio_lock */
+static void *s_stream_user = NULL;
+/* guarded by: g_audio_lock */
+static bool s_stream_task_started = false;
+/* accepted: atomic active flag read by audio_stream task and audio_jh7110_pump */
+static volatile bool s_stream_active = false;
+/* accepted: atomic flag set by audio_stream task while writing PWMDAC_WDATA */
+static volatile bool s_stream_draining = false;
+/* accepted: atomic volume mirror read by audio_stream task without taking g_audio_lock */
+static volatile int s_stream_vol = AUDIO_JH7110_DEFAULT_VOLUME;
 
 /* 256-entry pure fixed-point sine table (-32767 .. +32767) */
 static const int16_t s_sin_tab[256] = {
@@ -184,6 +209,7 @@ void audio_jh7110_set_volume(int percent) {
     if (percent > 100) percent = 100;
     ylock_acquire(&g_audio_lock);
     g_audio_volume = percent;
+    __atomic_store_n(&s_stream_vol, percent, __ATOMIC_RELEASE);
     ylock_release(&g_audio_lock);
 }
 
@@ -195,19 +221,22 @@ int audio_jh7110_get_volume(void) {
 }
 
 static void pwmdac_start_locked(uint32_t sample_rate) {
-    /* Adjust PWMDAC Core Clock divider if necessary for sample rate */
-    uint32_t div = 12u; /* default for 44.1k / 48k */
-    if (sample_rate <= 16000) {
-        div = 36u;
-    } else if (sample_rate <= 24000) {
-        div = 24u;
+    /* Core clock divider 12 gives ~12.288 MHz; 8-bit shift (256 ticks/sample)
+     * with CNT_N=3 yields 12.288 MHz / 256 / 3 = 16,000 Hz (matching Linux
+     * starfive_pwmdac.c). */
+    uint32_t cnt_n = 1u;
+    if (sample_rate <= 18000u) {
+        cnt_n = 3u;
+    } else if (sample_rate <= 26000u) {
+        cnt_n = 2u;
     }
-    REG32(CRG_CLK_PWMDAC_CORE) = (1u << 31) | (div & 0xFFFFFFu);
+    REG32(CRG_CLK_PWMDAC_CORE) = (1u << 31) | 12u;
 
     /* Un-mute pins and enable controller for playback */
     hw_pin_mute(false);
     uint32_t ctrl = PWMDAC_CTRL_ENABLE | PWMDAC_CTRL_SHIFT_10BIT |
-                    PWMDAC_CTRL_DUTY_CENTER | PWMDAC_CTRL_INVERT_MSB;
+                    PWMDAC_CTRL_DUTY_CENTER | PWMDAC_CTRL_CNT_N(cnt_n) |
+                    PWMDAC_CTRL_INVERT_MSB;
     REG32(PWMDAC_CTRL) = ctrl;
     g_audio_enabled = true;
 }
@@ -255,11 +284,149 @@ static void pwmdac_stop_locked(void) {
     g_audio_enabled = false;
 }
 
+static void stream_stop_locked(void) {
+    if (!__atomic_load_n(&s_stream_active, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&s_stream_active, false, __ATOMIC_RELEASE);
+    s_stream_fn = NULL;
+    s_stream_user = NULL;
+    while (__atomic_load_n(&s_stream_draining, __ATOMIC_ACQUIRE)) {
+        task_sleep_ms(1);
+    }
+    pwmdac_stop_locked();
+}
+
+static void audio_stream_task(void *arg) {
+    (void)arg;
+    while (1) {
+        if (!__atomic_load_n(&s_stream_active, __ATOMIC_ACQUIRE)) {
+            task_sleep_ms(10);
+            continue;
+        }
+
+        __atomic_store_n(&s_stream_draining, true, __ATOMIC_RELEASE);
+        if (__atomic_load_n(&s_stream_active, __ATOMIC_ACQUIRE)) {
+            uint32_t head = __atomic_load_n(&s_ring_head, __ATOMIC_ACQUIRE);
+            uint32_t tail = s_ring_tail;
+            int vol = __atomic_load_n(&s_stream_vol, __ATOMIC_RELAXED);
+            uint32_t written = 0;
+
+            while (tail != head && written < 256u &&
+                   (REG32(PWMDAC_SATAE) & 0x02u) == 0) {
+                uint32_t idx = (tail & AUDIO_RING_MASK) * 2u;
+                int16_t raw_l = s_stream_ring[idx];
+                int16_t raw_r = s_stream_ring[idx + 1u];
+                int16_t scaled_l = (int16_t)(((int32_t)raw_l * vol) / 100);
+                int16_t scaled_r = (int16_t)(((int32_t)raw_r * vol) / 100);
+                uint32_t frame_val = ((uint32_t)(uint16_t)scaled_l) |
+                                     (((uint32_t)(uint16_t)scaled_r) << 16);
+                REG32(PWMDAC_WDATA) = frame_val;
+                tail++;
+                written++;
+            }
+            if (written > 0) {
+                __atomic_store_n(&s_ring_tail, tail, __ATOMIC_RELEASE);
+            } else if (tail == head && (REG32(PWMDAC_SATAE) & 0x02u) == 0) {
+                /* Ring temporarily empty: feed silence rather than stalling FIFO */
+                REG32(PWMDAC_WDATA) = 0;
+            }
+        }
+        __atomic_store_n(&s_stream_draining, false, __ATOMIC_RELEASE);
+
+        /* JH7110 PWMDAC FIFO is 2 entries deep (125 us at 16 kHz); poll at
+         * 20 us cadence while streaming so the FIFO never underruns. */
+        time_delay_us(20);
+    }
+}
+
+bool audio_jh7110_start(audio_jh7110_render_fn render_fn, void *user, uint32_t sample_rate) {
+    if (!render_fn) return false;
+    if (!audio_jh7110_init()) return false;
+
+    ylock_acquire(&g_audio_lock);
+    stream_stop_locked();
+
+    __atomic_store_n(&s_ring_head, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_ring_tail, 0u, __ATOMIC_RELEASE);
+    s_stream_fn = render_fn;
+    s_stream_user = user;
+    __atomic_store_n(&s_stream_vol, g_audio_volume, __ATOMIC_RELEASE);
+
+    /* Pre-fill 2 chunks before enabling the hardware streamer */
+    uint32_t head = 0u;
+    for (int c = 0; c < 2; c++) {
+        memset(s_pump_tmp, 0, sizeof(s_pump_tmp));
+        render_fn(s_pump_tmp, AUDIO_JH7110_CHUNK_SAMPLES, user);
+        for (uint32_t i = 0; i < AUDIO_JH7110_CHUNK_SAMPLES; i++) {
+            uint32_t idx = ((head + i) & AUDIO_RING_MASK) * 2u;
+            s_stream_ring[idx]      = s_pump_tmp[i * 2u];
+            s_stream_ring[idx + 1u] = s_pump_tmp[i * 2u + 1u];
+        }
+        head += AUDIO_JH7110_CHUNK_SAMPLES;
+    }
+    __atomic_store_n(&s_ring_head, head, __ATOMIC_RELEASE);
+
+    if (!s_stream_task_started) {
+        if (task_create("audio_stream", audio_stream_task, NULL) >= 0) {
+            s_stream_task_started = true;
+        }
+    }
+
+    pwmdac_start_locked(sample_rate);
+    __atomic_store_n(&s_stream_active, true, __ATOMIC_RELEASE);
+    ylock_release(&g_audio_lock);
+
+    audio_jh7110_pump();
+    return true;
+}
+
+void audio_jh7110_pump(void) {
+    if (!__atomic_load_n(&s_stream_active, __ATOMIC_ACQUIRE)) return;
+    audio_jh7110_render_fn fn = s_stream_fn;
+    void *user = s_stream_user;
+    if (!fn) return;
+
+    while (__atomic_load_n(&s_stream_active, __ATOMIC_ACQUIRE)) {
+        uint32_t head = s_ring_head;
+        uint32_t tail = __atomic_load_n(&s_ring_tail, __ATOMIC_ACQUIRE);
+        uint32_t used = head - tail;
+        if (AUDIO_RING_FRAMES - used < AUDIO_JH7110_CHUNK_SAMPLES) break;
+
+        memset(s_pump_tmp, 0, sizeof(s_pump_tmp));
+        fn(s_pump_tmp, AUDIO_JH7110_CHUNK_SAMPLES, user);
+
+        for (uint32_t i = 0; i < AUDIO_JH7110_CHUNK_SAMPLES; i++) {
+            uint32_t idx = ((head + i) & AUDIO_RING_MASK) * 2u;
+            s_stream_ring[idx]      = s_pump_tmp[i * 2u];
+            s_stream_ring[idx + 1u] = s_pump_tmp[i * 2u + 1u];
+        }
+        __atomic_store_n(&s_ring_head, head + AUDIO_JH7110_CHUNK_SAMPLES, __ATOMIC_RELEASE);
+    }
+}
+
+void audio_jh7110_stop(void) {
+    ylock_acquire(&g_audio_lock);
+    stream_stop_locked();
+    ylock_release(&g_audio_lock);
+}
+
+void audio_jh7110_release(audio_jh7110_render_fn render_fn) {
+    ylock_acquire(&g_audio_lock);
+    if (s_stream_fn == render_fn) {
+        stream_stop_locked();
+    }
+    ylock_release(&g_audio_lock);
+}
+
+bool audio_jh7110_is_playing(void) {
+    return __atomic_load_n(&s_stream_active, __ATOMIC_ACQUIRE);
+}
+
 bool audio_jh7110_play_pcm(const int16_t *samples, uint32_t num_frames, uint32_t sample_rate) {
     if (!samples || num_frames == 0) return false;
     if (!audio_jh7110_init()) return false;
 
     ylock_acquire(&g_audio_lock);
+    stream_stop_locked();
     int vol = g_audio_volume;
     pwmdac_start_locked(sample_rate);
     pwmdac_write_frames_locked(samples, num_frames, vol);
@@ -285,6 +452,7 @@ void audio_jh7110_beep(uint32_t freq_hz, uint32_t duration_ms) {
     uint32_t played = 0;
 
     ylock_acquire(&g_audio_lock);
+    stream_stop_locked();
     int vol = g_audio_volume;
     pwmdac_start_locked(sample_rate);
 
@@ -367,6 +535,7 @@ bool audio_jh7110_play_wav(const char *path) {
     uint64_t offset = 44;
 
     ylock_acquire(&g_audio_lock);
+    stream_stop_locked();
     int vol = g_audio_volume;
     pwmdac_start_locked(srate);
 

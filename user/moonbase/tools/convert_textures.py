@@ -75,7 +75,7 @@ def main():
     with open(out_c, "w") as fc:
         fc.write('#include "moon_textures.h"\n')
         fc.write('#include <stdbool.h>\n\n')
-        fc.write('#if defined(CONFIG_BOARD_ESP32P4)\n')
+        fc.write('#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)\n')
         fc.write('#define BULK_BSS __attribute__((section(".bss.bulk")))\n')
         fc.write('#else\n')
         fc.write('#define BULK_BSS\n')

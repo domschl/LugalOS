@@ -135,7 +135,7 @@ The VisionFive 2 includes a full-size HDMI 2.0 port driven by the VeriSilicon DC
 * **Interactive Desktop & Window Controls:**
   * **Cursor Engine:** Thread-safe software arrow sprite rendered directly onto the back buffer before presentation with background save and restore.
   * **Click Hysteresis:** Sub-pixel movement damping distinguishes stationary clicks/taps from window drags, allowing reliable chess piece movement and Macintosh close box window dismissal.
-  * **Ribbon Tiling WM:** Full integration with LugalOS Ribbon window manager, supporting terminal splits, on-screen console logging, and graphical canvases (`chess touch`).
+  * **Ribbon Tiling WM:** Full integration with LugalOS Ribbon window manager, supporting terminal splits, on-screen console logging, graphical canvases (`chess touch`), and fullscreen RGB565 kernel-mode games (`moonbase`, `ceres`) with integer-scaled compositing across 1080p, 1440p, and 4K.
 * **Diagnostics:** Run `display`, `display mode [1080p|1440p|4k]`, `display test`, or `cursor` from `lsh`.
 
 ---
@@ -148,7 +148,7 @@ The VisionFive 2 onboard 3.5mm stereo audio jack is driven by the JH7110 interna
   * **Right Channel:** GPIO 34 mapped to GPO 29 (`PWMDAC_RIGHT`).
   * **Idle Carrier Suppression:** When idle or muted, GPIO 33/34 output drivers are tri-stated (`OEN_HIGH = 1`) and the PWMDAC modulator is clock-gated to eliminate high-frequency carrier whine. Active driving is enabled strictly during active PCM streaming or tone synthesis.
 * **Sample Rates & Tone Generation:**
-  * 16-bit stereo delta-sigma PWM modulation with internal sample rate converter (`APB = 100 MHz`).
+  * 16-bit stereo delta-sigma PWM modulation with internal sample rate converter (`APB = 100 MHz`) and non-blocking ring-buffered `audio_stream` playback at 16 kHz for `moonbase` and `ceres`.
   * Shell commands `audio beep [freq] [ms]`, `play FILE.WAV`, and `volume [0..100]` provide audio tone and WAV file playback.
 
 ---

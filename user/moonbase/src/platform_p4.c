@@ -15,11 +15,17 @@
 
 #include "lugalos_config.h"
 #include "kernel/lock.h"
+#if defined(CONFIG_BOARD_ESP32P4)
 #include "arch/esp32p4_intr.h"
 #include "drivers/audio_esp32p4.h"
 #include "drivers/dsi_esp32p4.h"
 #include "drivers/ppa_esp32p4.h"
+#elif defined(CONFIG_BOARD_VISIONFIVE2)
+#include "drivers/audio_jh7110.h"
+#include "drivers/dc8200_jh7110.h"
+#endif
 #include "drivers/lcdterm.h"
+#include "drivers/ribbon.h"
 #include "drivers/touch.h"
 #include "drivers/screen.h"
 #include "kernel/console.h"
@@ -34,7 +40,27 @@
 #include <stdarg.h>
 #include <string.h>
 
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+
 #if defined(CONFIG_BOARD_ESP32P4)
+#define MOON_AUDIO_CHUNK_SAMPLES AUDIO_P4_CHUNK_SAMPLES
+static inline void moon_cache_wb(const void *p, size_t len) { esp32p4_extmem_writeback((uintptr_t)p, len); }
+static inline void moon_cache_inv(const void *p, size_t len) { esp32p4_extmem_invalidate((uintptr_t)p, len); }
+static inline void moon_notify_dirty(int y0, int y1) { (void)y0; (void)y1; lcdterm_damage(); }
+static inline void moon_audio_start(void (*fn)(int16_t *, int, void *)) { audio_p4_start(fn, NULL); }
+static inline void moon_audio_pump(void) { audio_p4_pump(); }
+static inline void moon_audio_release(void (*fn)(int16_t *, int, void *)) { audio_p4_release(fn); }
+static inline void moon_audio_set_vol(int pct) { audio_p4_set_volume(pct); }
+#else
+#define MOON_AUDIO_CHUNK_SAMPLES AUDIO_JH7110_CHUNK_SAMPLES
+static inline void moon_cache_wb(const void *p, size_t len) { (void)p; (void)len; }
+static inline void moon_cache_inv(const void *p, size_t len) { (void)p; (void)len; }
+static inline void moon_notify_dirty(int y0, int y1) { jh7110_dc8200_canvas565_dirty(y0, y1); lcdterm_damage(); }
+static inline void moon_audio_start(void (*fn)(int16_t *, int, void *)) { audio_jh7110_start(fn, NULL, MOON_AMBIENT_SAMPLE_RATE); }
+static inline void moon_audio_pump(void) { audio_jh7110_pump(); }
+static inline void moon_audio_release(void (*fn)(int16_t *, int, void *)) { audio_jh7110_release(fn); }
+static inline void moon_audio_set_vol(int pct) { audio_jh7110_set_volume(pct); }
+#endif
 
 /* 35 KB game state in PSRAM, zero SRAM footprint.
  * single task: the one holding s_moon_session (moonbase_run()). */
@@ -92,11 +118,11 @@ static uint32_t  s_render_pages = 0;
 
 /* Audio streaming scratch buffer (mono synthesis before stereo fan-out)
  * single task: the one holding s_moon_session (moonbase_run()). */
-static int16_t s_moon_mono_buf[AUDIO_P4_CHUNK_SAMPLES];
+static int16_t s_moon_mono_buf[MOON_AUDIO_CHUNK_SAMPLES];
 
 static void moon_p4_audio_render(int16_t *stereo_buf, int samples, void *user) {
     (void)user;
-    if (samples > AUDIO_P4_CHUNK_SAMPLES) samples = AUDIO_P4_CHUNK_SAMPLES;
+    if (samples > MOON_AUDIO_CHUNK_SAMPLES) samples = MOON_AUDIO_CHUNK_SAMPLES;
     memset(s_moon_mono_buf, 0, (size_t)samples * sizeof(int16_t));
     moon_ambient_render(s_moon_mono_buf, samples);
     for (int i = 0; i < samples; i++) {
@@ -119,6 +145,12 @@ bool moon_platform_init(int width, int height, const char *title) {
     if (dsi_lcd_get_orientation() != 270) {
         dsi_lcd_set_orientation(270);
     }
+#elif defined(CONFIG_BOARD_VISIONFIVE2)
+    unsigned dw = 1920u, dh = 1080u;
+    jh7110_dc8200_get_res(&dw, &dh);
+    s_width = (int)dw;
+    s_height = (int)dh;
+    s_scale = (dw >= 3840u) ? 4 : 2; /* 960x540 @ 2x/4x (1080p/4K), 1280x720 @ 2x (1440p) */
 #else
     s_scale = 1;
     s_width = MOON_PRESET_LCD7B_W;  /* 1024 */
@@ -138,6 +170,7 @@ bool moon_platform_init(int width, int height, const char *title) {
     req[2 + nl] = '\0';
     uint8_t reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 3 + (uint32_t)nl, reply);
+    console_set_active_win_type(RIBBON_WIN_CANVAS);
     s_active = true; /* the terminal has lost its screen: from here on a failure must run the teardown */
 
     /* 2. Retrieve canvas backing buffer and slot ID */
@@ -182,11 +215,11 @@ bool moon_platform_init(int width, int height, const char *title) {
 
     /* Clear both framebuffers to black */
     memset(s_fb, 0, (size_t)s_stride * s_height * sizeof(uint16_t));
-    esp32p4_extmem_writeback((uintptr_t)s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
-    esp32p4_extmem_invalidate((uintptr_t)s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
+    moon_cache_wb(s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
+    moon_cache_inv(s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
     if (s_render_fb != s_fb) {
         memset(s_render_fb, 0, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
-        esp32p4_extmem_writeback((uintptr_t)s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
+        moon_cache_wb(s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
     }
     if (s_cid >= 0) {
         console_lock();
@@ -208,9 +241,9 @@ bool moon_platform_init(int width, int height, const char *title) {
     s_focused = s_shown = true;
     if (s_cid >= 0) window_claim(s_cid, WIN_CLAIM_POINTER);
 
-    /* Initialize ambient space synthesizer & start circular audio DMA streaming */
+    /* Initialize ambient space synthesizer & start audio streaming */
     moon_ambient_init();
-    audio_p4_start(moon_p4_audio_render, NULL);
+    moon_audio_start(moon_p4_audio_render);
 
     printk("[moonbase] Bare-metal platform initialized: %dx%d (virtual %dx%d, scale=%d, stride=%lu) at %p (render_fb=%p, cid=%d)\n",
            s_width, s_height, s_virtual_w, s_virtual_h, s_scale, (unsigned long)s_stride, (void *)s_fb, (void *)s_render_fb, s_cid);
@@ -226,7 +259,7 @@ void moon_platform_shutdown(void) {
 
     /* Stop the audio stream and mute the amplifier, unless another game
      * has taken the sound over meanwhile */
-    audio_p4_release(moon_p4_audio_render);
+    moon_audio_release(moon_p4_audio_render);
 
     if (s_cid >= 0) window_claim(s_cid, 0);  /* the pointer back to the window manager */
     while (console_has_char()) (void)keyseq_read_console();
@@ -248,6 +281,7 @@ void moon_platform_shutdown(void) {
     req[2 + nl] = '\0';
     uint8_t reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 3 + (uint32_t)nl, reply);
+    console_set_active_win_type(RIBBON_WIN_TERM);
 
     /* Restore original canvas backing pointer and full resolution if double-buffering swapped backing */
     if (s_cid >= 0 && s_canvas_fb_original) {
@@ -307,6 +341,7 @@ uint16_t* moon_platform_get_framebuffer(int *stride_pixels) {
     return s_render_fb ? s_render_fb : s_fb;
 }
 
+#if defined(CONFIG_BOARD_ESP32P4)
 /* 2x pixel doubling of virtual rows [y0, y1) of the 640x360 frame into the 1280x720 canvas, and
  * the cache write-back of destination. Rows are independent, so a partial update costs its rows only. */
 static void upscale_rows(int y0, int y1) {
@@ -341,6 +376,7 @@ static void upscale_rows(int y0, int y1) {
     esp32p4_extmem_writeback((uintptr_t)(s_fb + (size_t)y0 * 2 * s_stride),
                              (size_t)(y1 - y0) * 2 * s_stride * sizeof(uint16_t));
 }
+#endif
 
 void moon_platform_present(void) {
     if (!s_render_fb) return;
@@ -352,8 +388,7 @@ void moon_platform_present(void) {
      * 640x360 canvas by 2x and rotates it 90 deg CCW into fb_back() in a single
      * hardware DMA operation; only fall back to upscale_rows() if no canvas slot. */
     if (s_render_fb != s_fb && s_cid >= 0) {
-        esp32p4_extmem_writeback((uintptr_t)s_render_fb,
-                                 (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
+        moon_cache_wb(s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
         console_lock();
         console_frame_lock();
         uint16_t *tmp = s_fb;
@@ -361,16 +396,17 @@ void moon_platform_present(void) {
         s_render_fb = tmp;
         lcdterm_set_canvas565_geometry((uint8_t)s_cid, s_fb, (uint32_t)s_virtual_w,
                                        (uint16_t)s_virtual_w, (uint16_t)s_virtual_h);
-        lcdterm_damage();
+        moon_notify_dirty(0, s_virtual_h);
         console_frame_unlock();
         console_unlock();
+#if defined(CONFIG_BOARD_ESP32P4)
     } else if (s_scale == 2 && s_fb && s_render_fb && s_render_fb != s_fb) {
         upscale_rows(0, s_virtual_h);
         lcdterm_damage();
+#endif
     } else {
-        esp32p4_extmem_writeback((uintptr_t)s_render_fb,
-                                 (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
-        lcdterm_damage();
+        moon_cache_wb(s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
+        moon_notify_dirty(0, s_virtual_h);
     }
 
     /* Refill circular audio DMA buffer non-blockingly (~16.6ms frame cadence) */
@@ -378,11 +414,11 @@ void moon_platform_present(void) {
 }
 
 void moon_platform_pump_audio(void) {
-    audio_p4_pump();
+    moon_audio_pump();
 }
 
 void moon_platform_set_volume(int percent) {
-    audio_p4_set_volume(percent);
+    moon_audio_set_vol(percent);
 }
 
 /* The buffer currently on screen (after the front/back swap in moon_platform_present). */
@@ -396,11 +432,11 @@ void moon_platform_present_rows(int y0, int y1) {
         if (y0 < 0) y0 = 0;
         if (y1 > s_virtual_h) y1 = s_virtual_h;
         if (y0 < y1) {
-            esp32p4_extmem_writeback((uintptr_t)(s_fb + (size_t)y0 * s_virtual_w),
-                                     (size_t)(y1 - y0) * s_virtual_w * sizeof(uint16_t));
+            moon_cache_wb(s_fb + (size_t)y0 * s_virtual_w,
+                          (size_t)(y1 - y0) * s_virtual_w * sizeof(uint16_t));
         }
     }
-    lcdterm_damage();
+    moon_notify_dirty(y0, y1);
 }
 
 bool moon_platform_poll_event(moon_event_t *ev) {
@@ -443,7 +479,7 @@ bool moon_platform_poll_event(moon_event_t *ev) {
     }
 
     /* 2. Keyboard events via kernel keyseq decoder (VT escape sequences, arrow keys, etc.) */
-    if (console_canvas_has_key() || (console_active_win_type() == 2 && console_has_char())) {
+    if (console_canvas_has_key() || console_has_char()) {
         key_event_t ke = console_canvas_has_key() ? keyseq_read_canvas() : keyseq_read_console();
         memset(ev, 0, sizeof(*ev));
         ev->type = MOON_EVENT_KEY_DOWN;
@@ -637,12 +673,12 @@ static int moonbase_run_claimed(const char *args) {
                 if (!moon_note_state(&wev) && wev.type == WIN_EV_CLOSE_REQUEST) closed = true;
             if (closed) break;
             if (s_focused && s_shown) continue;
-            if (!paused) { audio_p4_release(moon_p4_audio_render); paused = true; }
+            if (!paused) { moon_audio_release(moon_p4_audio_render); paused = true; }
             moon_platform_delay_ms(50);
             last_time = moon_platform_get_ticks_ms();
             continue;
         }
-        if (paused) { audio_p4_start(moon_p4_audio_render, NULL); paused = false; }
+        if (paused) { moon_audio_start(moon_p4_audio_render); paused = false; }
 
         uint32_t now = moon_platform_get_ticks_ms();
         uint32_t delta = now - last_time;
@@ -696,10 +732,10 @@ static int moonbase_run_claimed(const char *args) {
 
 #else
 
-/* Stub for non-ESP32-P4 targets */
+/* Stub for non-ESP32-P4 / non-VisionFive 2 targets */
 int moonbase_run(const char *args) {
     (void)args;
-    cprintf("moonbase: requires ESP32-P4 target with RGB565 display.\n");
+    cprintf("moonbase: requires ESP32-P4 or VisionFive 2 target with RGB565 display.\n");
     return -1;
 }
 

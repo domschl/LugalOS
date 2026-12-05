@@ -1,7 +1,7 @@
 #include "moon_textures.h"
 #include <stdbool.h>
 
-#if defined(CONFIG_BOARD_ESP32P4)
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
 #define BULK_BSS __attribute__((section(".bss.bulk")))
 #else
 #define BULK_BSS

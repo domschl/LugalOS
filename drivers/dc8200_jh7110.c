@@ -112,6 +112,15 @@ static int g_srf_nr[2];
 static uint8_t g_srf_tag[2][4];
 static uint32_t g_srf_seq[2][4];
 static int g_srf_x0[2][4], g_srf_y0[2][4], g_srf_x1[2][4], g_srf_y1[2][4];
+/* Per-back-buffer tracking of composited RGB565 canvases. guarded by: g_dc_lock */
+static int g_c565_nc[2];
+static uint8_t g_c565_cid[2][4];
+static const uint16_t *g_c565_buf[2][4];
+static uint32_t g_c565_gen_drawn[2][4];
+static int g_c565_x0[2][4], g_c565_y0[2][4], g_c565_x1[2][4], g_c565_y1[2][4];
+/* accepted: monotonic generation counter bumped by game tasks, read by dc8200 flush */
+static volatile uint32_t g_c565_gen = 0;
+
 /* Per-back-buffer tracking of the screen overlay (title-bar menu, full-screen hint). guarded by: g_dc_lock */
 static bool g_ov_on[2];
 static int g_ov_x0[2], g_ov_y0[2], g_ov_x1[2], g_ov_y1[2];
@@ -125,6 +134,20 @@ static volatile bool g_cursor_moved;
 /* lcdterm_backend_t.pointer: the pacer draws the cursor at its next frame. */
 static void dc8200_pointer(void) {
     g_cursor_moved = true;
+}
+
+static void dc8200_frame_lock(void) {
+    ylock_acquire(&g_dc_lock);
+}
+
+static void dc8200_frame_unlock(void) {
+    ylock_release(&g_dc_lock);
+}
+
+void jh7110_dc8200_canvas565_dirty(int y0, int y1) {
+    (void)y0;
+    (void)y1;
+    __atomic_add_fetch(&g_c565_gen, 1u, __ATOMIC_RELEASE);
 }
 /* guarded by: g_dc_lock */
 static bool g_force[2] = { true, true };
@@ -242,6 +265,8 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
 
     g_dirty_y0[0] = 0; g_dirty_y1[0] = g_state.height;
     g_dirty_y0[1] = 0; g_dirty_y1[1] = g_state.height;
+    g_c565_nc[0] = 0;
+    g_c565_nc[1] = 0;
 
     /* 4. Load filter coefficients and color conversion tables */
     dc_write(DC_FRAMEBUFFER_SCALE_CONFIG, 0x33u);
@@ -503,6 +528,154 @@ static void dc8200_cursor_restore(uint16_t *fb, unsigned fb_w, unsigned fb_h, in
     }
 }
 
+/* Fast RV64 integer-scale RGB565 blitter from canvas backing to back buffer.
+ * Supports arbitrary clipping [clip_x0..clip_x1] x [clip_y0..clip_y1] for
+ * both full-canvas updates and minimal cursor-restore rectangles. */
+static void dc8200_blit_rgb565_scaled(uint16_t *dst, unsigned dst_stride_px,
+                                      int dst_x0, int dst_y0, int dst_w, int dst_h,
+                                      const uint16_t *src, uint32_t src_stride_px,
+                                      int src_w, int src_h,
+                                      int clip_x0, int clip_y0, int clip_x1, int clip_y1) {
+    if (!dst || !src || dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return;
+    if (clip_x0 > clip_x1 || clip_y0 > clip_y1) return;
+
+    int sx = dst_w / src_w;
+    int sy = dst_h / src_h;
+    bool uniform_int = (sx >= 1 && sx == sy && src_w * sx == dst_w && src_h * sy == dst_h);
+
+    if (!uniform_int) {
+        for (int dy = clip_y0; dy <= clip_y1; dy++) {
+            int ry = ((dy - dst_y0) * src_h) / dst_h;
+            if (ry < 0) ry = 0;
+            if (ry >= src_h) ry = src_h - 1;
+            const uint16_t *srow = src + (size_t)ry * src_stride_px;
+            uint16_t *drow = dst + (size_t)dy * dst_stride_px;
+            for (int dx = clip_x0; dx <= clip_x1; dx++) {
+                int rx = ((dx - dst_x0) * src_w) / dst_w;
+                if (rx < 0) rx = 0;
+                if (rx >= src_w) rx = src_w - 1;
+                drow[dx] = srow[rx];
+            }
+        }
+        return;
+    }
+
+    int scale = sx;
+    int span_w = clip_x1 - clip_x0 + 1;
+
+    if (scale == 1) {
+        size_t bytes = (size_t)span_w * sizeof(uint16_t);
+        int src_x_off = clip_x0 - dst_x0;
+        for (int dy = clip_y0; dy <= clip_y1; dy++) {
+            int ry = dy - dst_y0;
+            if ((unsigned)ry >= (unsigned)src_h) continue;
+            memcpy(dst + (size_t)dy * dst_stride_px + clip_x0,
+                   src + (size_t)ry * src_stride_px + src_x_off, bytes);
+        }
+        return;
+    }
+
+    for (int dy = clip_y0; dy <= clip_y1; ) {
+        int rel_y = dy - dst_y0;
+        int ry = rel_y / scale;
+        int band_rem = scale - (rel_y % scale);
+        int rows_left = clip_y1 - dy + 1;
+        int copy_rows = band_rem < rows_left ? band_rem : rows_left;
+        if ((unsigned)ry >= (unsigned)src_h) {
+            dy += copy_rows;
+            continue;
+        }
+
+        const uint16_t *srow = src + (size_t)ry * src_stride_px;
+        uint16_t *drow = dst + (size_t)dy * dst_stride_px;
+        int dx = clip_x0;
+
+        /* Unaligned leading pixels before first full scale-pixel group */
+        while (dx <= clip_x1 && ((dx - dst_x0) % scale) != 0) {
+            int rx = (dx - dst_x0) / scale;
+            drow[dx] = (rx >= 0 && rx < src_w) ? srow[rx] : 0;
+            dx++;
+        }
+
+        int rx = (dx - dst_x0) / scale;
+        int full_groups = (clip_x1 - dx + 1) / scale;
+        if (rx < 0) full_groups = 0;
+        if (rx + full_groups > src_w) full_groups = src_w - rx;
+
+        if (scale == 2 && full_groups > 0) {
+            int i = 0;
+            while (i + 2 <= full_groups && (((uintptr_t)(drow + dx + i * 2) & 7u) == 0)) {
+                uint64_t p0 = srow[rx + i];
+                uint64_t p1 = srow[rx + i + 1];
+                uint64_t packed = p0 | (p0 << 16) | (p1 << 32) | (p1 << 48);
+                *(uint64_t *)(drow + dx + i * 2) = packed;
+                i += 2;
+            }
+            for (; i < full_groups; i++) {
+                uint16_t p = srow[rx + i];
+                drow[dx + i * 2] = p;
+                drow[dx + i * 2 + 1] = p;
+            }
+            dx += full_groups * 2;
+        } else if (scale == 3 && full_groups > 0) {
+            for (int i = 0; i < full_groups; i++) {
+                uint16_t p = srow[rx + i];
+                uint16_t *dp = drow + dx + i * 3;
+                dp[0] = p;
+                dp[1] = p;
+                dp[2] = p;
+            }
+            dx += full_groups * 3;
+        } else if (scale == 4 && full_groups > 0) {
+            int i = 0;
+            if ((((uintptr_t)(drow + dx) & 7u) == 0)) {
+                for (; i < full_groups; i++) {
+                    uint64_t p = srow[rx + i];
+                    uint64_t packed = p | (p << 16) | (p << 32) | (p << 48);
+                    *(uint64_t *)(drow + dx + i * 4) = packed;
+                }
+            } else {
+                for (; i < full_groups; i++) {
+                    uint16_t p = srow[rx + i];
+                    uint16_t *dp = drow + dx + i * 4;
+                    dp[0] = p; dp[1] = p; dp[2] = p; dp[3] = p;
+                }
+            }
+            dx += full_groups * 4;
+        } else if (scale == 6 && full_groups > 0) {
+            for (int i = 0; i < full_groups; i++) {
+                uint16_t p = srow[rx + i];
+                uint16_t *dp = drow + dx + i * 6;
+                dp[0] = p; dp[1] = p; dp[2] = p;
+                dp[3] = p; dp[4] = p; dp[5] = p;
+            }
+            dx += full_groups * 6;
+        } else if (full_groups > 0) {
+            for (int i = 0; i < full_groups; i++) {
+                uint16_t p = srow[rx + i];
+                uint16_t *dp = drow + dx + i * scale;
+                for (int k = 0; k < scale; k++) dp[k] = p;
+            }
+            dx += full_groups * scale;
+        }
+
+        /* Trailing partial pixels */
+        while (dx <= clip_x1) {
+            int trx = (dx - dst_x0) / scale;
+            drow[dx] = (trx >= 0 && trx < src_w) ? srow[trx] : 0;
+            dx++;
+        }
+
+        /* Duplicate rendered scanline into remaining rows of this scale band */
+        size_t row_bytes = (size_t)span_w * sizeof(uint16_t);
+        for (int r = 1; r < copy_rows; r++) {
+            memcpy(dst + (size_t)(dy + r) * dst_stride_px + clip_x0,
+                   drow + clip_x0, row_bytes);
+        }
+        dy += copy_rows;
+    }
+}
+
 /* Fast conversion of 1-bpp text rows [y0, y1) into RGB565 back buffer */
 static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
     if (!g_state.initialized || !g_t1 || !g_t1_shadow[0] || !g_t1_shadow[1]) return;
@@ -677,6 +850,121 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
     }
     g_srf_nr[b_idx] = nr;
 
+    /* Composite RGB565 canvases (Moonbase Lambda, Ceres Alpha) over 1-bpp/GRAY8 layers */
+    uint8_t cids[4];
+    int cx0[4], cy0[4], cx1[4], cy1[4];
+    int nc = lcdterm_get_visible_canvases565(cids, cx0, cy0, cx1, cy1, 4);
+    uint32_t cur_c565_gen = __atomic_load_n(&g_c565_gen, __ATOMIC_ACQUIRE);
+
+    /* If an RGB565 canvas just disappeared from this buffer, repaint the 1-bpp
+     * terminal over its old rectangle immediately so no stale game frame lingers. */
+    if (nc == 0 && g_c565_nc[b_idx] > 0) {
+        for (int i = 0; i < g_c565_nc[b_idx]; i++) {
+            int py0 = g_c565_y0[b_idx][i];
+            int py1 = g_c565_y1[b_idx][i];
+            if (py0 < 0) py0 = 0;
+            if (py1 >= (int)g_state.height) py1 = (int)g_state.height - 1;
+            for (int y = py0; y <= py1; y++) {
+                const uint8_t *src = &g_t1[(uint32_t)y * bytes_per_row];
+                uint16_t *dst_b = &back[(uint32_t)y * g_state.width];
+                for (unsigned b = 0; b < bytes_per_row; b++) {
+                    const uint16_t *lut = g_lut565[src[b]];
+                    uint64_t *d64_b = (uint64_t *)(dst_b + b * 8);
+                    const uint64_t *s64 = (const uint64_t *)lut;
+                    d64_b[0] = s64[0];
+                    d64_b[1] = s64[1];
+                }
+            }
+            if ((unsigned)py0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)py0;
+            if ((unsigned)(py1 + 1) > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)(py1 + 1);
+        }
+        dirty = true;
+    }
+
+    int c_drawn = 0;
+    for (int i = 0; i < nc && c_drawn < 4; i++) {
+        uint32_t cstride = 0;
+        int cw = 0, ch = 0;
+        const uint16_t *cbuf = lcdterm_get_canvas565_backing(cids[i], &cstride, &cw, &ch);
+        if (!cbuf || cw <= 0 || ch <= 0) continue;
+
+        int sx0 = cx0[i], sy0 = cy0[i], sx1 = cx1[i], sy1 = cy1[i];
+        int cl_x0 = sx0 < 0 ? 0 : sx0;
+        int cl_y0 = sy0 < 0 ? 0 : sy0;
+        int cl_x1 = sx1 >= (int)g_state.width ? (int)g_state.width - 1 : sx1;
+        int cl_y1 = sy1 >= (int)g_state.height ? (int)g_state.height - 1 : sy1;
+        if (cl_x0 > cl_x1 || cl_y0 > cl_y1) continue;
+
+        bool c565_changed = force || c_drawn >= g_c565_nc[b_idx] ||
+                            g_c565_cid[b_idx][c_drawn] != cids[i] ||
+                            g_c565_buf[b_idx][c_drawn] != cbuf ||
+                            g_c565_gen_drawn[b_idx][c_drawn] != cur_c565_gen ||
+                            g_c565_x0[b_idx][c_drawn] != cl_x0 || g_c565_y0[b_idx][c_drawn] != cl_y0 ||
+                            g_c565_x1[b_idx][c_drawn] != cl_x1 || g_c565_y1[b_idx][c_drawn] != cl_y1;
+        bool t1_overlaps = (t1_dy0 < t1_dy1) &&
+                           ((int)t1_dy0 <= cl_y1) && ((int)t1_dy1 > cl_y0);
+        bool cur_overlaps = (g_cur_restored_y0 >= 0) &&
+                            (g_cur_restored_y0 <= cl_y1) && (g_cur_restored_y1 >= cl_y0) &&
+                            (g_cur_restored_x0 <= cl_x1) && (g_cur_restored_x1 >= cl_x0);
+        bool ov_gone_overlaps = ov_gone &&
+                                (g_ov_y0[b_idx] <= cl_y1) && (g_ov_y1[b_idx] >= cl_y0) &&
+                                (g_ov_x0[b_idx] <= cl_x1) && (g_ov_x1[b_idx] >= cl_x0);
+
+        if (c565_changed || t1_overlaps || cur_overlaps || ov_gone_overlaps) {
+            int blit_x0 = cl_x0, blit_x1 = cl_x1;
+            int blit_y0 = cl_y0, blit_y1 = cl_y1;
+            if (!c565_changed) {
+                int lo = cl_y1 + 1, hi = cl_y0 - 1;
+                if (t1_overlaps) {
+                    if ((int)t1_dy0 < lo) lo = (int)t1_dy0;
+                    if ((int)t1_dy1 - 1 > hi) hi = (int)t1_dy1 - 1;
+                }
+                if (cur_overlaps) {
+                    if (g_cur_restored_y0 < lo) lo = g_cur_restored_y0;
+                    if (g_cur_restored_y1 > hi) hi = g_cur_restored_y1;
+                }
+                if (ov_gone_overlaps) {
+                    if (g_ov_y0[b_idx] < lo) lo = g_ov_y0[b_idx];
+                    if (g_ov_y1[b_idx] > hi) hi = g_ov_y1[b_idx];
+                }
+                if (!t1_overlaps) {
+                    int xlo = cl_x1 + 1, xhi = cl_x0 - 1;
+                    if (cur_overlaps) {
+                        if (g_cur_restored_x0 < xlo) xlo = g_cur_restored_x0;
+                        if (g_cur_restored_x1 > xhi) xhi = g_cur_restored_x1;
+                    }
+                    if (ov_gone_overlaps) {
+                        if (g_ov_x0[b_idx] < xlo) xlo = g_ov_x0[b_idx];
+                        if (g_ov_x1[b_idx] > xhi) xhi = g_ov_x1[b_idx];
+                    }
+                    if (xlo > blit_x0) blit_x0 = xlo;
+                    if (xhi < blit_x1) blit_x1 = xhi;
+                }
+                if (lo > blit_y0) blit_y0 = lo;
+                if (hi < blit_y1) blit_y1 = hi;
+            }
+            dc8200_blit_rgb565_scaled(back, g_state.width,
+                                      sx0, sy0, sx1 - sx0 + 1, sy1 - sy0 + 1,
+                                      cbuf, cstride, cw, ch,
+                                      blit_x0, blit_y0, blit_x1, blit_y1);
+            if ((unsigned)blit_y0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)blit_y0;
+            if ((unsigned)(blit_y1 + 1) > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)(blit_y1 + 1);
+            if (c565_changed || t1_overlaps || ov_gone_overlaps) dirty = true;
+            if (ov && blit_x0 <= ox1 && blit_x1 >= ox0 && blit_y0 <= oy1 && blit_y1 >= oy0) {
+                srf_overlaps_ov = true;
+            }
+        }
+        g_c565_cid[b_idx][c_drawn] = cids[i];
+        g_c565_buf[b_idx][c_drawn] = cbuf;
+        g_c565_gen_drawn[b_idx][c_drawn] = cur_c565_gen;
+        g_c565_x0[b_idx][c_drawn] = cl_x0;
+        g_c565_y0[b_idx][c_drawn] = cl_y0;
+        g_c565_x1[b_idx][c_drawn] = cl_x1;
+        g_c565_y1[b_idx][c_drawn] = cl_y1;
+        c_drawn++;
+    }
+    g_c565_nc[b_idx] = c_drawn;
+
     /* Draw the screen overlay (title-bar menu, full-screen hint/bars) on top of surfaces */
     if (ov) {
         bool t1_overlaps_ov = (t1_dy0 < t1_dy1) && ((int)t1_dy0 <= oy1) && ((int)t1_dy1 > oy0);
@@ -765,6 +1053,7 @@ int jh7110_dc8200_term_start(void) {
 
     dc8200_build_lut(0x0000, 0xFFFF); /* Black text on white background default */
     cursor_set_restore_cb(dc8200_cursor_restore);
+    console_set_frame_lock(dc8200_frame_lock, dc8200_frame_unlock);
 
     /* Configure backend structure */
     memset(&g_backend, 0, sizeof(g_backend));
@@ -947,6 +1236,8 @@ int jh7110_dc8200_set_mode(hdmi_resolution_t res) {
 
     g_dirty_y0[0] = 0; g_dirty_y1[0] = g_state.height;
     g_dirty_y0[1] = 0; g_dirty_y1[1] = g_state.height;
+    g_c565_nc[0] = 0;
+    g_c565_nc[1] = 0;
 
     ylock_release(&g_dc_lock);
 

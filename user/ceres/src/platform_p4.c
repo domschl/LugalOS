@@ -15,11 +15,19 @@
 #include "lugalos_config.h"
 #include "kernel/event.h"
 #include "kernel/lock.h"
+#if defined(CONFIG_BOARD_ESP32P4)
 #include "arch/esp32p4_intr.h"
 #include "drivers/audio_esp32p4.h"
 #include "drivers/dsi_esp32p4.h"
 #include "drivers/ppa_esp32p4.h"
+#elif defined(CONFIG_BOARD_VISIONFIVE2)
+#include "drivers/audio_jh7110.h"
+#include "drivers/dc8200_jh7110.h"
+#include "drivers/usbkbd.h"
+#include "drivers/xhci.h"
+#endif
 #include "drivers/lcdterm.h"
+#include "drivers/ribbon.h"
 #include "drivers/screen.h"
 #include "kernel/console.h"
 #include "kernel/keyseq.h"
@@ -31,7 +39,29 @@
 #include <stdarg.h>
 #include <string.h>
 
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+
 #if defined(CONFIG_BOARD_ESP32P4)
+#define CERES_AUDIO_CHUNK_SAMPLES AUDIO_P4_CHUNK_SAMPLES
+static inline void ceres_cache_wb(const void *p, size_t len) { esp32p4_extmem_writeback((uintptr_t)p, len); }
+static inline void ceres_cache_inv(const void *p, size_t len) { esp32p4_extmem_invalidate((uintptr_t)p, len); }
+static inline void ceres_notify_dirty(void) { lcdterm_damage(); }
+static inline void ceres_audio_start(void (*fn)(int16_t *, int, void *)) { audio_p4_start(fn, NULL); }
+static inline void ceres_audio_pump(void) { audio_p4_pump(); }
+static inline void ceres_audio_release(void (*fn)(int16_t *, int, void *)) { audio_p4_release(fn); }
+static inline void ceres_audio_set_vol(int pct) { audio_p4_set_volume(pct); }
+static inline void ceres_raw_kbd_mode(bool en) { (void)en; }
+#else
+#define CERES_AUDIO_CHUNK_SAMPLES AUDIO_JH7110_CHUNK_SAMPLES
+static inline void ceres_cache_wb(const void *p, size_t len) { (void)p; (void)len; }
+static inline void ceres_cache_inv(const void *p, size_t len) { (void)p; (void)len; }
+static inline void ceres_notify_dirty(void) { jh7110_dc8200_canvas565_dirty(0, 0); lcdterm_damage(); }
+static inline void ceres_audio_start(void (*fn)(int16_t *, int, void *)) { audio_jh7110_start(fn, NULL, CERES_AUDIO_SAMPLE_RATE); }
+static inline void ceres_audio_pump(void) { audio_jh7110_pump(); }
+static inline void ceres_audio_release(void (*fn)(int16_t *, int, void *)) { audio_jh7110_release(fn); }
+static inline void ceres_audio_set_vol(int pct) { audio_jh7110_set_volume(pct); }
+static inline void ceres_raw_kbd_mode(bool en) { xhci_kbd_set_raw_mode(en); }
+#endif
 
 /* Game state in PSRAM, zero SRAM footprint.
  * single task: the one holding s_ceres_session (ceres_run()). */
@@ -124,11 +154,11 @@ static void p4_queue_push(const ceres_event_t *ev) {
 
 /* Audio streaming scratch buffer (mono synthesis before stereo fan-out)
  * single task: the one holding s_ceres_session (ceres_run()). */
-static int16_t s_ceres_mono_buf[AUDIO_P4_CHUNK_SAMPLES];
+static int16_t s_ceres_mono_buf[CERES_AUDIO_CHUNK_SAMPLES];
 
 static void ceres_p4_audio_render(int16_t *stereo_buf, int samples, void *user) {
     (void)user;
-    if (samples > AUDIO_P4_CHUNK_SAMPLES) samples = AUDIO_P4_CHUNK_SAMPLES;
+    if (samples > CERES_AUDIO_CHUNK_SAMPLES) samples = CERES_AUDIO_CHUNK_SAMPLES;
     memset(s_ceres_mono_buf, 0, (size_t)samples * sizeof(int16_t));
     ceres_sound_render(s_ceres_mono_buf, samples);
     ceres_ambient_render(s_ceres_mono_buf, samples);
@@ -185,6 +215,43 @@ static int alloc_held_slot(void) {
     return -1;
 }
 
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+static ceres_key_t map_hid_usage(uint8_t usage) {
+    switch (usage) {
+        case 0x52: return CERES_KEY_UP;
+        case 0x51: return CERES_KEY_DOWN;
+        case 0x50: return CERES_KEY_LEFT;
+        case 0x4F: return CERES_KEY_RIGHT;
+        case 0x29: return CERES_KEY_ESCAPE;
+        case 0x14: return CERES_KEY_Q;
+        case 0x2C: return CERES_KEY_SPACE;
+        case 0x28: return CERES_KEY_RETURN;
+        case 0x1A: return CERES_KEY_W;
+        case 0x04: return CERES_KEY_A;
+        case 0x16: return CERES_KEY_S;
+        case 0x07: return CERES_KEY_D;
+        case 0x05: return CERES_KEY_B;
+        case 0x0E: return CERES_KEY_K;
+        case 0x13: return CERES_KEY_P;
+        case 0x15: return CERES_KEY_R;
+        case 0x19: return CERES_KEY_V;
+        case 0x27: return CERES_KEY_0;
+        case 0x1E: return CERES_KEY_1;
+        case 0x1F: return CERES_KEY_2;
+        case 0x20: return CERES_KEY_3;
+        case 0x21: return CERES_KEY_4;
+        case 0x22: return CERES_KEY_5;
+        case 0x23: return CERES_KEY_6;
+        case 0x24: return CERES_KEY_7;
+        case 0x25: return CERES_KEY_8;
+        case 0x26: return CERES_KEY_9;
+        case 0x2D: return CERES_KEY_MINUS;
+        case 0x2E: return CERES_KEY_PLUS;
+        default:   return CERES_KEY_UNKNOWN;
+    }
+}
+#endif
+
 static ceres_key_t map_console_key(uint32_t raw_key) {
     switch (raw_key) {
         case KEY_UP:          return CERES_KEY_UP;
@@ -233,6 +300,12 @@ bool ceres_platform_init(int width, int height, const char *title) {
     if (dsi_lcd_get_orientation() != 270) {
         dsi_lcd_set_orientation(270);
     }
+#elif defined(CONFIG_BOARD_VISIONFIVE2)
+    unsigned dw = 1920u, dh = 1080u;
+    jh7110_dc8200_get_res(&dw, &dh);
+    s_width = (int)dw;
+    s_height = (int)dh;
+    s_scale = (dw >= 3840u) ? 6 : (dw >= 2560u) ? 4 : 3; /* exact 640x360 @ 1080p, 1440p, 4K */
 #else
     s_scale = 2;
     s_width = CERES_PRESET_LCD7B_W;  /* 1024 */
@@ -255,6 +328,7 @@ bool ceres_platform_init(int width, int height, const char *title) {
     req[2 + nl] = '\0';
     uint8_t reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 3 + (uint32_t)nl, reply);
+    console_set_active_win_type(RIBBON_WIN_CANVAS);
     s_active = true;
 
     /* 2. Retrieve canvas backing buffer and slot ID */
@@ -297,11 +371,11 @@ bool ceres_platform_init(int width, int height, const char *title) {
 
     /* 4. Clear both framebuffers to black */
     memset(s_fb, 0, (size_t)s_stride * s_height * sizeof(uint16_t));
-    esp32p4_extmem_writeback((uintptr_t)s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
-    esp32p4_extmem_invalidate((uintptr_t)s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
+    ceres_cache_wb(s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
+    ceres_cache_inv(s_fb, (size_t)s_stride * s_height * sizeof(uint16_t));
     if (s_render_fb != s_fb) {
         memset(s_render_fb, 0, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
-        esp32p4_extmem_writeback((uintptr_t)s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
+        ceres_cache_wb(s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
     }
     if (s_cid >= 0) {
         console_lock();
@@ -315,10 +389,11 @@ bool ceres_platform_init(int width, int height, const char *title) {
     printk("[ceres] Bare-metal platform initialized: %dx%d (virtual %dx%d, scale=%d) fb=%p render=%p cid=%d\n",
            s_width, s_height, s_virtual_w, s_virtual_h, s_scale, (void *)s_fb, (void *)s_render_fb, s_cid);
 
-    /* 5. Initialize audio subsystem & start non-blocking circular DMA streaming */
+    /* 5. Initialize audio subsystem & start non-blocking streaming */
     ceres_sound_init();
     ceres_ambient_init();
-    audio_p4_start(ceres_p4_audio_render, NULL);
+    ceres_audio_start(ceres_p4_audio_render);
+    ceres_raw_kbd_mode(true);
 
     return true;
 }
@@ -329,7 +404,8 @@ void ceres_platform_shutdown(void) {
 
     /* Stop the audio stream and mute the amplifier, unless another game
      * has taken the sound over meanwhile */
-    audio_p4_release(ceres_p4_audio_render);
+    ceres_raw_kbd_mode(false);
+    ceres_audio_release(ceres_p4_audio_render);
 
     p4_input_reset();
     while (console_has_char()) (void)keyseq_read_console();
@@ -344,6 +420,7 @@ void ceres_platform_shutdown(void) {
     req[2 + nl] = '\0';
     uint8_t reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 3 + (uint32_t)nl, reply);
+    console_set_active_win_type(RIBBON_WIN_TERM);
 
     if (s_cid >= 0 && s_canvas_fb_original) {
         console_lock();
@@ -406,8 +483,7 @@ void ceres_platform_present(void) {
 
     /* Write back rendered virtual frame and swap front/back canvas pointers */
     if (s_render_fb != s_fb && s_cid >= 0) {
-        esp32p4_extmem_writeback((uintptr_t)s_render_fb,
-                                 (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
+        ceres_cache_wb(s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
         console_lock();
         console_frame_lock();
         uint16_t *tmp = s_fb;
@@ -415,25 +491,38 @@ void ceres_platform_present(void) {
         s_render_fb = tmp;
         lcdterm_set_canvas565_geometry((uint8_t)s_cid, s_fb, (uint32_t)s_virtual_w,
                                        (uint16_t)s_virtual_w, (uint16_t)s_virtual_h);
-        lcdterm_damage();
+        ceres_notify_dirty();
         console_frame_unlock();
         console_unlock();
     } else {
-        esp32p4_extmem_writeback((uintptr_t)s_render_fb,
-                                 (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
-        lcdterm_damage();
+        ceres_cache_wb(s_render_fb, (size_t)s_virtual_w * s_virtual_h * sizeof(uint16_t));
+        ceres_notify_dirty();
     }
 
-    /* Refill circular audio DMA buffer non-blockingly (~16.6ms frame cadence) */
-    audio_p4_pump();
+    /* Refill audio stream buffer non-blockingly (~16.6ms frame cadence) */
+    ceres_audio_pump();
 }
 
 void ceres_platform_set_volume(int percent) {
-    audio_p4_set_volume(percent);
+    ceres_audio_set_vol(percent);
 }
 
 bool ceres_platform_poll_event(ceres_event_t *ev) {
     if (!ev) return false;
+
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    /* 0. Native USB HID raw make/break events (zero typematic lag for arcade controls) */
+    uint32_t raw_ev = 0;
+    while (xhci_kbd_pop_raw_event(&raw_ev)) {
+        ceres_key_t key = map_hid_usage((uint8_t)USBKBD_EV_USAGE(raw_ev));
+        if (key == CERES_KEY_UNKNOWN) continue;
+        memset(ev, 0, sizeof(*ev));
+        ev->type = (raw_ev & USBKBD_EV_MAKE) ? CERES_EVENT_KEY_DOWN : CERES_EVENT_KEY_UP;
+        ev->key = key;
+        ev->mods = (USBKBD_EV_MODS(raw_ev) & 0x22u) ? CERES_MOD_SHIFT : 0;
+        return true;
+    }
+#endif
 
     /* 1. Drain synthesized events from queue (e.g. key-up before opposite direction down) */
     if (s_event_head != s_event_tail) {
@@ -565,12 +654,12 @@ static int ceres_run_claimed(const char *args) {
          * stream stops with it, as moonbase's: an unrefilled DMA ring
          * replays its last second. */
         if (s_cid >= 0 && !(s_focused && s_shown)) {
-            if (!paused) { audio_p4_release(ceres_p4_audio_render); paused = true; }
+            if (!paused) { ceres_raw_kbd_mode(false); ceres_audio_release(ceres_p4_audio_render); paused = true; }
             ceres_platform_delay_ms(50);
             last_time = ceres_platform_get_ticks_ms();
             continue;
         }
-        if (paused) { audio_p4_start(ceres_p4_audio_render, NULL); paused = false; }
+        if (paused) { ceres_raw_kbd_mode(true); ceres_audio_start(ceres_p4_audio_render); paused = false; }
 
         uint32_t now = ceres_platform_get_ticks_ms();
         uint32_t delta = now - last_time;
@@ -585,16 +674,16 @@ static int ceres_run_claimed(const char *args) {
         ceres_game_update(&s_p4_game, delta);
 
         /* Pump audio continuously before and after rendering passes */
-        audio_p4_pump();
+        ceres_audio_pump();
 
         int stride = 0;
         uint16_t *fb = ceres_platform_get_framebuffer(&stride);
         if (fb) {
             ceres_game_render(&s_p4_game, fb, w, h, stride);
-            audio_p4_pump();
+            ceres_audio_pump();
             ceres_platform_present();
         }
-        audio_p4_pump();
+        ceres_audio_pump();
 
         /* 60 FPS frame delay (~16.6 ms) */
         uint32_t spent = ceres_platform_get_ticks_ms() - now;
@@ -611,10 +700,10 @@ static int ceres_run_claimed(const char *args) {
 
 #else
 
-/* Stub for non-ESP32-P4 targets */
+/* Stub for non-ESP32-P4 / non-VisionFive 2 targets */
 int ceres_run(const char *args) {
     (void)args;
-    cprintf("ceres: requires ESP32-P4 target with RGB565 display.\n");
+    cprintf("ceres: requires ESP32-P4 or VisionFive 2 target with RGB565 display.\n");
     return -1;
 }
 

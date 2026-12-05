@@ -40,6 +40,9 @@ int  jh7110_dc8200_term_task_start(void);
 /* Tear-free page flip on VSYNC */
 void jh7110_dc8200_flip(void);
 
+/* Notify DC8200 compositor that an RGB565 canvas has new pixel content */
+void jh7110_dc8200_canvas565_dirty(int y0, int y1);
+
 /* Test patterns & shell diagnostics */
 void jh7110_dc8200_test_pattern(void);
 void jh7110_dc8200_repaint(void);
