@@ -75,6 +75,7 @@
 #define XHCI_TRB_EVAL_CTX           13u
 #define XHCI_TRB_RESET_EP           14u
 #define XHCI_TRB_STOP_EP            15u
+#define XHCI_TRB_SET_TR_DEQ         16u
 #define XHCI_TRB_NOOP_CMD           23u
 #define XHCI_TRB_TRANSFER_EVENT     32u
 #define XHCI_TRB_CMD_COMPLETION     33u
@@ -166,6 +167,11 @@ typedef struct {
     uint8_t  port_num;          /* parent port number (1-based) */
     uint8_t  root_port;         /* root hub port (1-based) */
     uint8_t  parent_slot;       /* 0 if root hub */
+    uint32_t route_string;      /* xHCI route string for multi-tier hubs */
+    uint8_t  tier;              /* hub depth (0 = root port) */
+    uint8_t  tt_hub_slot;       /* nearest upstream HS hub slot for LS/FS split */
+    uint8_t  tt_port_num;       /* port on that HS hub (1-based) */
+    uint8_t  hub_ttt;           /* HS hub TT Think Time (0..3) */
     uint8_t  speed;
     uint16_t vid;
     uint16_t pid;
@@ -175,14 +181,21 @@ typedef struct {
     bool     is_hub;
     uint8_t  hub_num_ports;
     char     product_name[32];
-    /* Endpoint info for HID */
+    /* Endpoint info for HID (kept separate so composite devices keep both) */
     bool     has_hid_keyboard;
+    bool     kbd_is_boot;
+    uint8_t  kbd_iface;
+    uint8_t  kbd_ep_addr;
+    uint8_t  kbd_ep_dci;
+    uint16_t kbd_ep_mps;
+    uint8_t  kbd_ep_interval;
     bool     has_hid_mouse;
-    uint8_t  iface_num;
-    uint8_t  ep_in_addr;
-    uint8_t  ep_in_ctx_idx;
-    uint16_t ep_in_mps;
-    uint8_t  ep_in_interval;
+    bool     mouse_is_boot;
+    uint8_t  mouse_iface;
+    uint8_t  mouse_ep_addr;
+    uint8_t  mouse_ep_dci;
+    uint16_t mouse_ep_mps;
+    uint8_t  mouse_ep_interval;
     uint16_t mouse_rdesc_len;   /* its HID report descriptor's length (0: none given) */
 } xhci_device_t;
 

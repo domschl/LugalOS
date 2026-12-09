@@ -42,7 +42,7 @@ void cursor_set_restore_cb(cursor_restore_fn cb) {
     ylock_release(&g_cursor_lock);
 }
 
-static void cursor_restore_locked(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
+static void cursor_restore_locked(uint16_t *fb, unsigned fb_w, unsigned fb_h, unsigned stride_px) {
     cursor_fb_slot_t *slot = cursor_get_slot(fb);
     if (!slot->has_saved) return;
     if (s_restore_cb) {
@@ -53,26 +53,30 @@ static void cursor_restore_locked(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
             if (py < 0 || (unsigned)py >= fb_h) continue;
             for (int c = 0; c < CURSOR_W; c++) {
                 int px = slot->x + c;
-                if (px >= 0 && (unsigned)px < fb_w) fb[py * fb_w + px] = slot->bg[r][c];
+                if (px >= 0 && (unsigned)px < fb_w) fb[(size_t)py * stride_px + (size_t)px] = slot->bg[r][c];
             }
         }
     }
     slot->has_saved = false;
 }
 
-void cursor_restore(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
+void cursor_restore_stride(uint16_t *fb, unsigned fb_w, unsigned fb_h, unsigned stride_px) {
     if (!fb) return;
     ylock_acquire(&g_cursor_lock);
-    cursor_restore_locked(fb, fb_w, fb_h);
+    cursor_restore_locked(fb, fb_w, fb_h, stride_px);
     ylock_release(&g_cursor_lock);
 }
 
-void cursor_render(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
+void cursor_restore(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
+    cursor_restore_stride(fb, fb_w, fb_h, fb_w);
+}
+
+void cursor_render_stride(uint16_t *fb, unsigned fb_w, unsigned fb_h, unsigned stride_px) {
     if (!fb) return;
     int cx = 0, cy = 0;
     bool shown = console_pointer_shown(&cx, &cy);
     ylock_acquire(&g_cursor_lock);
-    cursor_restore_locked(fb, fb_w, fb_h);
+    cursor_restore_locked(fb, fb_w, fb_h, stride_px);
     if (!shown) {
         ylock_release(&g_cursor_lock);
         return;
@@ -85,7 +89,7 @@ void cursor_render(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
         for (int c = 0; c < CURSOR_W; c++) {
             int px = cx + c;
             if (px < 0 || (unsigned)px >= fb_w) continue;
-            uint16_t *p = &fb[py * fb_w + px];
+            uint16_t *p = &fb[(size_t)py * stride_px + (size_t)px];
             if (!s_restore_cb) slot->bg[r][c] = *p;
             uint16_t bit = (uint16_t)(0x8000u >> c);
             if (ink & bit) *p = 0x0000;
@@ -96,4 +100,8 @@ void cursor_render(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
     slot->y = cy;
     slot->has_saved = true;
     ylock_release(&g_cursor_lock);
+}
+
+void cursor_render(uint16_t *fb, unsigned fb_w, unsigned fb_h) {
+    cursor_render_stride(fb, fb_w, fb_h, fb_w);
 }

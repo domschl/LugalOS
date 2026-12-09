@@ -109,34 +109,35 @@ The StarFive JH7110 features two independent PLDA XpressRICH3 PCIe 2.0 Root Comp
 ## 7. VIA VL805 USB 3.0 xHCI Controller & USB HID Keyboard / Mouse
 
 The VisionFive 2 includes an onboard VIA Labs VL805-Q6 USB 3.0 Host Controller driving four physical USB Type-A connectors (dual-stacked `J11` and `J12`):
-* **Topology:** xHCI Root Port 1 connects at High-Speed (480M) to the onboard VIA Labs VL817 4-port USB 2.0 Hub (`2109:3431`). The 4 downstream hub ports connect to the physical Type-A ports.
-* **Over-Current Recovery:** Implements staggered port power sequencing with automatic inrush `C_PORT_OVER_CURRENT` unlatching and power re-assertion.
-* **USB HID Boot Keyboard:** Configured in Boot Protocol with typematic auto-repeat (500 ms delay, 33 ms repeat) and VT100 escape sequence translation, integrated directly into the LugalOS console input system (`console_input_present(WIN_INPUT_KEYBOARD, true)`).
-* **USB HID Boot Mouse:** Reports relative X/Y coordinate tracking, left/right/middle button states, and scroll wheel deltas (`console_input_present(WIN_INPUT_POINTER, true)`).
+* **Topology & Multi-Tier Hubs:** xHCI Root Port 1 connects at High-Speed (480M) to the onboard VIA Labs VL817 4-port USB 2.0 Hub (`2109:3431`), with up to 32 active device slots and multi-tier hub routing (`route_string`, Transaction Translator hub/port tracking) for external USB switches and nested hubs.
+* **Over-Current Recovery & Hotplug:** Implements staggered port power sequencing with automatic `C_PORT_OVER_CURRENT` unlatching, post-reset change-flag clearing, silent-disconnect detection, transient retry handling, and EP0/interrupt stall recovery (`Reset Endpoint` + `Set TR Dequeue Pointer`).
+* **USB HID Keyboards & Mice (Up to 4 Each):** Supports multiple concurrent HID keyboards and mice (including composite keyboard+mouse receivers with independent endpoint tracking and 64-byte DMA report buffers). Keyboards run in Boot Protocol with typematic auto-repeat (500 ms delay, 33 ms repeat) and VT100 escape translation (`console_input_present(WIN_INPUT_KEYBOARD, true)`); mice decode HID report descriptors (with Boot Protocol fallback) for relative X/Y, buttons, and wheel (`console_input_present(WIN_INPUT_POINTER, true)`).
 * **Diagnostics:** Run `usb`, `usb ports`, `usb tree`, `kbd`, or `mouse [test]` from `lsh`.
 
 ---
 
 ## 8. HDMI 2.0 Display, VeriSilicon DC8200 & Ribbon Workstation
 
-The VisionFive 2 includes a full-size HDMI 2.0 port driven by the VeriSilicon DC8200 display controller and an Innosilicon HDMI TX PHY, providing an interactive workstation desktop supporting dynamic modes up to 4K30:
+The VisionFive 2 includes a full-size HDMI 2.0 port driven by the VeriSilicon DC8200 display controller and an Innosilicon HDMI TX PHY, providing an interactive workstation desktop supporting dynamic modes up to UWQHD (`3440x1440p50`) and 4K30:
 * **Dynamic Resolution Modes:**
   * **1080p60 (1920x1080 @ 60 Hz):** 148.5 MHz pixel clock (`display mode 1080p`), standard desktop default.
-  * **1440p60 (2560x1440 @ 60 Hz):** 241.5 MHz pixel clock (`display mode 1440p`), wide Quad HD workstation canvas.
+  * **1440p60 (2560x1440 @ 60 Hz):** 241.5 MHz pixel clock (`display mode 1440p`), Quad HD workstation canvas.
+  * **UWQHD (3440x1440 @ 50 Hz):** 297.0 MHz pixel clock (`display mode uwqhd` / `3440x1440`), native 21:9 ultrawide workstation canvas (428-column Ribbon, 128-byte aligned `6912 B` stride), auto-selected when EDID DTD1 reports `3440x1440`.
   * **4K30 (3840x2160 @ 30 Hz):** 297.0 MHz TMDS clock (`display mode 4k`), ultra-high-resolution scanout on 4K monitors.
 * **Hardware Architecture:**
   * **Innosilicon HDMI PHY (`0x29590000`):** Configured via PLL post-dividers (`0x0C=0x12`, `0x10=0x01`, `0x14=0x25`) and pre-emphasis driver registers (`0x28=0x27`, `0x2C=0x22`, `0x30=0x24`) for clean 1.485-2.970 Gbps TMDS high-speed transmission.
-  * **DDC EDID (`i2c@13010000` / `0x50`):** Reads monitor capabilities and automatically selects native 1080p60, 1440p60, or 4K30 timing.
+  * **DDC EDID (`i2c@13010000` / `0x50`):** Reads monitor capabilities and automatically selects native 1080p60, 1440p60, `3440x1440p50` (UWQHD), or 4K30 timing.
   * **VeriSilicon DC8200 (`0x29400000`):** Configured with Primary Layer 0 scanout in DRAM, horizontal/vertical polyphase scaling filters, RGB-to-RGB matrix, and DP/DPI 24-bit bridge routing.
-* **Tear-Free Double Buffering & Dual-Shadow Tracking:**
-  * Uses double-buffered scanout memory with hardware shadow registers (`DC_FRAMEBUFFER_CONFIG_EX` bit 12) automatically latching `DC_FRAMEBUFFER_ADDRESS` on VBLANK in hardware.
-  * Dual 1-bpp shadow tracking (`g_t1_shadow[0]` and `g_t1_shadow[1]`) ensures dirty terminal rows are converted exclusively to the back buffer, completely eliminating scanout underrun bursts.
-  * 60 FPS frame pacer task (`lcdflush`) synchronizes USB mouse polling, terminal flush batches, and software cursor blits.
+* **Tear-Free Double Buffering, SMP Flush & Hardware Acceleration:**
+  * Uses double-buffered scanout memory with 128-byte aligned DMA strides (`6912 B` at `3440x1440`) and hardware shadow registers (`DC_FRAMEBUFFER_CONFIG_EX` bit 12) automatically latching `DC_FRAMEBUFFER_ADDRESS` on VBLANK in hardware.
+  * Dual 1-bpp shadow tracking (`g_t1_shadow[0]` and `g_t1_shadow[1]`) with alignment-safe 64-bit horizontal `[x0..x1]` dirty-span scanning, `uintptr_t` word scrolling (`drivers/fbtext.c`), and 4-core SMP parallel LUT conversion + `Flush64` across U74 Harts 1..4 (`dc_w1`..`dc_w3`), reducing full-frame `3440x1440` render+flush time from `15.1 ms` (66 FPS, 1-core) to `9.16 ms` (109 FPS, 4-core SMP) within the `20.0 ms` 50 Hz frame budget.
+  * Mode-aware frame pacer task (`lcdflush`) defers 1-bpp terminal flushes out of `console_lock` (keeping `console_lock` holds under 1 ms typical) and synchronizes USB mouse polling and hardware cursor updates.
 * **Interactive Desktop & Window Controls:**
-  * **Cursor Engine:** Thread-safe software arrow sprite rendered directly onto the back buffer before presentation with background save and restore.
+  * **Hardware Cursor Engine:** DC8200 Hardware Cursor Plane 0 (`0x1468u`/`0x146Cu`/`0x1470u`, 32x32 ARGB8888) updates pointer coordinates in-place with zero Layer-0 framebuffer writes, L2 cache flushes, or page flips.
+  * **Hardware Overlay Plane:** DC8200 Overlay Plane 0 (`0x1540u`) renders title-bar menus and full-screen hints independently over Layer 0 without dirtying or re-blitting underlying surfaces.
   * **Click Hysteresis:** Sub-pixel movement damping distinguishes stationary clicks/taps from window drags, allowing reliable chess piece movement and Macintosh close box window dismissal.
-  * **Ribbon Tiling WM:** Full integration with LugalOS Ribbon window manager, supporting terminal splits, on-screen console logging, graphical canvases (`chess touch`), and fullscreen RGB565 kernel-mode games (`moonbase`, `ceres`) with integer-scaled compositing across 1080p, 1440p, and 4K.
-* **Diagnostics:** Run `display`, `display mode [1080p|1440p|4k]`, `display test`, or `cursor` from `lsh`.
+  * **Ribbon Tiling WM:** Full integration with LugalOS Ribbon window manager (up to 428 columns at `3440x1440`), supporting terminal splits, on-screen console logging, graphical canvases (`chess touch`), and fullscreen RGB565 kernel-mode games (`moonbase`, `ceres`) with integer-scaled compositing across 1080p, 1440p, UWQHD, and 4K.
+* **Diagnostics:** Run `display`, `display mode [720p|1080p|1440p|uwqhd|4k30]`, `display bench`, `display test`, or `cursor` from `lsh`.
 
 ---
 

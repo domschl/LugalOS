@@ -27,6 +27,9 @@
 #include "kernel/lock.h"
 #include "kernel/printk.h"
 #include "lugalos_config.h"
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+#include "drivers/dc8200_jh7110.h"
+#endif
 
 /* Headless sensor/gateway/clock boards without an LCD panel have no touch
  * launcher window; keep zero static RAM overhead on those presets. */
@@ -1006,30 +1009,39 @@ void launcher_update(void) {
 }
 
 bool launcher_open(void) {
-    /* Allocate AA buffer on PSRAM-equipped P4 boards and VisionFive 2 if not yet allocated */
+    /* Allocate AA buffer on PSRAM-equipped P4 boards and VisionFive 2 if not yet allocated or screen grew */
 #if (defined(CONFIG_BOARD_ESP32P4) && defined(CONFIG_PSRAM_BYTES)) || defined(CONFIG_BOARD_VISIONFIVE2)
-    if (!s_launcher.aa_buf) {
+    {
 #if defined(CONFIG_BOARD_VISIONFIVE2)
-        int max_w = 1920;
-        int max_h = 1280;
+        unsigned sw = 0, sh = 0;
+        jh7110_dc8200_get_res(&sw, &sh);
+        int max_w = (sw > 1920u) ? (int)sw : 1920;
+        int max_h = (sh > 1440u) ? (int)sh : 1440;
 #else
         int max_w = 1280;
         int max_h = 1280;
 #endif
-        uint32_t bytes = (uint32_t)(max_w * max_h);
-        uint32_t pages = (bytes + 4095u) / 4096u;
-        uint8_t *buf = (uint8_t *)palloc_pages_bulk(pages);
-        uint8_t *buf2 = buf ? (uint8_t *)palloc_pages_bulk(pages) : NULL;   /* the back: optional */
-        if (buf) {
-            memset(buf, UGUI_GRAY_PAPER, bytes);
-            console_lock();
-            s_launcher.aa_buf = buf;
-            s_launcher.aa_back = buf2;
-            s_launcher.aa_stride = (uint32_t)max_w;
-            s_launcher.aa_w = max_w;
-            s_launcher.aa_h = max_h;
-            s_launcher.aa_pages = pages;
-            console_unlock();
+        if (!s_launcher.aa_buf || s_launcher.aa_w < max_w || s_launcher.aa_h < max_h) {
+            uint32_t bytes = (uint32_t)(max_w * max_h);
+            uint32_t pages = (bytes + 4095u) / 4096u;
+            uint8_t *buf = (uint8_t *)palloc_pages_bulk(pages);
+            uint8_t *buf2 = buf ? (uint8_t *)palloc_pages_bulk(pages) : NULL;   /* the back: optional */
+            if (buf) {
+                uint8_t *old_buf = s_launcher.aa_buf;
+                uint8_t *old_back = s_launcher.aa_back;
+                uint32_t old_pages = s_launcher.aa_pages;
+                memset(buf, UGUI_GRAY_PAPER, bytes);
+                console_lock();
+                s_launcher.aa_buf = buf;
+                s_launcher.aa_back = buf2;
+                s_launcher.aa_stride = (uint32_t)max_w;
+                s_launcher.aa_w = max_w;
+                s_launcher.aa_h = max_h;
+                s_launcher.aa_pages = pages;
+                console_unlock();
+                if (old_buf && old_pages) palloc_free(old_buf, old_pages);
+                if (old_back && old_pages) palloc_free(old_back, old_pages);
+            }
         }
     }
 #endif

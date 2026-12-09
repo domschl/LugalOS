@@ -5,11 +5,13 @@
 #include "drivers/hdmi_jh7110.h"
 #include "arch/jh7110_cache.h"
 #include "kernel/cursor.h"
+#include "kernel/cursor_shape.h"
 #include "kernel/pointer.h"
 #include "kernel/printk.h"
 #include "kernel/console.h"
 #include "kernel/palloc.h"
 #include "kernel/sched.h"
+#include "kernel/hart.h"
 #include "kernel/time.h"
 #include "kernel/lock.h"
 #include <string.h>
@@ -48,6 +50,27 @@
 #define DC_FRAMEBUFFER_TOP_LEFT         0x24D8u
 #define DC_FRAMEBUFFER_BOTTOM_RIGHT     0x24E0u
 #define DC_QOS_CONFIG                   0x1A38u
+
+/* Hardware Cursor 0 (Display 0) */
+#define DC_CURSOR_CONFIG                0x1468u
+#define DC_CURSOR_ADDRESS               0x146Cu
+#define DC_CURSOR_LOCATION              0x1470u
+#define DC_CURSOR_CLK_GATING            0x1484u
+#define DC_CURSOR_CFG_ENABLE_ARGB32     0x0000000Eu /* 32x32 ARGB8888, hotspot (0,0) */
+#define DC_CURSOR_CFG_DISABLE           0x00000008u
+
+/* Hardware Overlay Plane 0 (Layer 1, Display 0) */
+#define DC_OVERLAY_CONFIG               0x1540u
+#define DC_OVERLAY_CONFIG_EX            0x2540u
+#define DC_OVERLAY_BLEND_CONFIG         0x1580u
+#define DC_OVERLAY_ADDRESS              0x15C0u
+#define DC_OVERLAY_STRIDE               0x1600u
+#define DC_OVERLAY_TOP_LEFT             0x1640u
+#define DC_OVERLAY_BOTTOM_RIGHT         0x1680u
+#define DC_OVERLAY_SRC_GLOBAL_COLOR     0x16C0u
+#define DC_OVERLAY_DST_GLOBAL_COLOR     0x1700u
+#define DC_OVERLAY_SIZE                 0x17C0u
+#define DC_OVERLAY_BUF_PAGES            256u        /* 1 MB ARGB/RGB565 overlay backing */
 
 #define DC_FRAMEBUFFER_RGBTORGB_COEF0   0x1E20u
 #define DC_FRAMEBUFFER_RGBTORGB_COEF1   0x1E28u
@@ -96,13 +119,17 @@ static const int16_t k_rgb2yuv[12] = {
 /* single task: driver initialization and flip engine; guarded by: g_dc_lock */
 static dc8200_state_t g_state;
 static ylock_t g_dc_lock;
+/* guarded by: g_dc_lock */
+static uint32_t g_fb_pages = 0;
+/* guarded by: g_dc_lock */
+static uint32_t g_t1_pages = 0;
 
 /* 1-bpp text terminal frame buffer and shadows for dirty tracking */
 /* single task: lcdterm flush task; guarded by: console frame lock */
 static uint8_t *g_t1;
 static uint8_t *g_t1_shadow[2];
 static uint32_t g_t1_bytes;
-static uint16_t g_lut565[256][8];
+static uint16_t g_lut565[256][8] __attribute__((aligned(8)));
 static uint16_t g_gray565[256];
 static lcdterm_backend_t g_backend;
 static bool g_term_task_running = false;
@@ -151,9 +178,62 @@ void jh7110_dc8200_canvas565_dirty(int y0, int y1) {
 }
 /* guarded by: g_dc_lock */
 static bool g_force[2] = { true, true };
-/* Dirty row tracking for coherent L2 cache line flushes to DRAM. guarded by: g_dc_lock */
+/* accepted: set by console writers under console_lock, consumed per back buffer by dc8200 flush */
+static volatile bool g_t1_due[2] = { true, true };
+/* Dirty bounding-box tracking for coherent L2 cache line flushes to DRAM. guarded by: g_dc_lock */
+static unsigned g_dirty_x0[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
+static unsigned g_dirty_x1[2] = { 0, 0 };
 static unsigned g_dirty_y0[2] = { 0xFFFFFFFFu, 0xFFFFFFFFu };
 static unsigned g_dirty_y1[2] = { 0, 0 };
+
+/* Hardware Cursor 0 state. guarded by: g_dc_lock */
+static uint32_t *g_cursor_buf = NULL;
+static uint32_t  g_cursor_pa = 0;
+static bool      g_cursor_shown = false;
+static int       g_cursor_last_x = -1, g_cursor_last_y = -1;
+
+/* Hardware Overlay Plane 0 state. guarded by: g_dc_lock */
+static uint16_t *g_ov_buf = NULL;
+static uint32_t  g_ov_pa = 0;
+static bool      g_ov_hw_on = false;
+static int       g_ov_hw_x0 = 0, g_ov_hw_y0 = 0, g_ov_hw_x1 = -1, g_ov_hw_y1 = -1;
+
+/* 4-core SMP parallel rasterization & L2 flush workers (Harts 2..4). */
+#define DC_MAX_WORKERS 3
+enum { DC_JOB_CONVERT = 1, DC_JOB_FLUSH_L2 = 2 };
+
+typedef struct {
+    int            job_type;
+    const uint8_t *t1_src;
+    uint8_t       *t1_shadow;
+    uint16_t      *fb_dst;
+    unsigned       bytes_per_row;
+    unsigned       stride_px;
+    unsigned       row_start;
+    unsigned       row_end;
+    uintptr_t      pa_start;
+    uintptr_t      pa_end;
+    volatile bool  terminate;
+    bool           spawned;
+    int            hart;
+    int            pid;
+    uint8_t        _pad0[64];
+    volatile uint32_t req_seq;
+    uint8_t        _pad1[60];
+    volatile uint32_t ack_seq;
+    uint8_t        _pad2[60];
+} __attribute__((aligned(64))) dc8200_worker_t;
+
+/* guarded by: g_dc_lock */
+static dc8200_worker_t g_dc_workers[DC_MAX_WORKERS];
+/* guarded by: g_dc_lock */
+static bool     g_dc_workers_init = false;
+/* guarded by: g_dc_lock */
+static bool     g_dc_smp_spawning = false;
+/* guarded by: g_dc_lock */
+static int      g_dc_workers_active = 0;
+/* guarded by: g_dc_lock */
+static uint32_t g_dc_seq = 0;
 
 static inline void dc_write(uint32_t offset, uint32_t val) {
     REG32(DC8200_BASE_ADDR + offset) = val;
@@ -167,6 +247,262 @@ static inline void dc_set_clear(uint32_t offset, uint32_t set_bits, uint32_t clr
     uint32_t val = dc_read(offset);
     val = (val & ~clr_bits) | set_bits;
     dc_write(offset, val);
+}
+
+static inline void dc8200_mark_dirty(uint8_t b_idx, unsigned x0, unsigned y0, unsigned x1, unsigned y1) {
+    if (x0 < g_dirty_x0[b_idx]) g_dirty_x0[b_idx] = x0;
+    if (x1 > g_dirty_x1[b_idx]) g_dirty_x1[b_idx] = x1;
+    if (y0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = y0;
+    if (y1 > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = y1;
+}
+
+static void dc8200_convert_rows(const uint8_t *t1_src, uint8_t *t1_shadow, uint16_t *fb_dst,
+                                unsigned bytes_per_row, unsigned stride_px,
+                                unsigned row_start, unsigned row_end) {
+    for (unsigned y = row_start; y < row_end; y++) {
+        const uint8_t *src = &t1_src[y * bytes_per_row];
+        uint8_t *sh = &t1_shadow[y * bytes_per_row];
+        memcpy(sh, src, bytes_per_row);
+        uint16_t *dst_b = &fb_dst[y * stride_px];
+        for (unsigned b = 0; b < bytes_per_row; b++) {
+            const uint16_t *lut = g_lut565[src[b]];
+            uint64_t *d64_b = (uint64_t *)(dst_b + b * 8);
+            const uint64_t *s64 = (const uint64_t *)lut;
+            d64_b[0] = s64[0];
+            d64_b[1] = s64[1];
+        }
+    }
+}
+
+static void dc8200_worker_loop(void *arg) {
+    dc8200_worker_t *w = (dc8200_worker_t *)arg;
+    uint32_t last_seq = 0;
+    while (!w->terminate) {
+        uint32_t req = __atomic_load_n(&w->req_seq, __ATOMIC_ACQUIRE);
+        while (req == last_seq && !w->terminate) {
+            task_prepare_block();
+            req = __atomic_load_n(&w->req_seq, __ATOMIC_ACQUIRE);
+            if (req == last_seq && !w->terminate) {
+                task_block();
+                req = __atomic_load_n(&w->req_seq, __ATOMIC_ACQUIRE);
+            }
+        }
+        task_wait_done();
+        if (w->terminate) break;
+        if (w->job_type == DC_JOB_CONVERT) {
+            dc8200_convert_rows(w->t1_src, w->t1_shadow, w->fb_dst,
+                                w->bytes_per_row, w->stride_px,
+                                w->row_start, w->row_end);
+        } else if (w->job_type == DC_JOB_FLUSH_L2) {
+            jh7110_flush_l2_range(w->pa_start, w->pa_end);
+        }
+        last_seq = req;
+        __atomic_store_n(&w->ack_seq, req, __ATOMIC_RELEASE);
+    }
+}
+
+/* Must be called outside g_dc_lock (task_create_pinned logs via printk -> console_lock). */
+static void dc8200_smp_init(void) {
+    unsigned online = smp_harts_online();
+    if (online < 2u) return;
+
+    ylock_acquire(&g_dc_lock);
+    if (g_dc_workers_init || g_dc_smp_spawning || !g_term_task_running) {
+        ylock_release(&g_dc_lock);
+        return;
+    }
+    g_dc_smp_spawning = true;
+    bool cur_spawned[DC_MAX_WORKERS];
+    int cur_pids[DC_MAX_WORKERS];
+    for (int i = 0; i < DC_MAX_WORKERS; i++) {
+        cur_spawned[i] = g_dc_workers[i].spawned;
+        cur_pids[i] = g_dc_workers[i].pid;
+    }
+    ylock_release(&g_dc_lock);
+
+    int pids[DC_MAX_WORKERS];
+    bool spawned[DC_MAX_WORKERS];
+    int active = 0;
+    for (int i = 0; i < DC_MAX_WORKERS; i++) {
+        pids[i] = cur_spawned[i] ? cur_pids[i] : -1;
+        spawned[i] = cur_spawned[i];
+        int hart = i + 2; /* Harts 2, 3, 4 */
+        if (!spawned[i] && (unsigned)hart <= online + 1u) {
+            g_dc_workers[i].terminate = false;
+            g_dc_workers[i].req_seq = 0;
+            g_dc_workers[i].ack_seq = 0;
+            g_dc_workers[i].hart = hart;
+            g_dc_workers[i].pid = -1;
+            char name[12];
+            name[0] = 'd'; name[1] = 'c'; name[2] = '_'; name[3] = 'w';
+            name[4] = (char)('1' + i); name[5] = '\0';
+            pids[i] = task_create_pinned(name, dc8200_worker_loop,
+                                         &g_dc_workers[i], hart);
+            spawned[i] = (pids[i] >= 0);
+        }
+        if (spawned[i] && pids[i] >= 0) active++;
+    }
+
+    ylock_acquire(&g_dc_lock);
+    for (int i = 0; i < DC_MAX_WORKERS; i++) {
+        g_dc_workers[i].spawned = spawned[i];
+        g_dc_workers[i].pid = pids[i];
+    }
+    g_dc_workers_active = active;
+    if (active == DC_MAX_WORKERS) {
+        g_dc_workers_init = true;
+    }
+    g_dc_smp_spawning = false;
+    ylock_release(&g_dc_lock);
+}
+
+static void dc8200_smp_convert(const uint8_t *t1_src, uint8_t *t1_shadow, uint16_t *fb_dst,
+                               unsigned bytes_per_row, unsigned stride_px,
+                               unsigned y0, unsigned y1) {
+    unsigned rows = y1 - y0;
+    if (g_dc_workers_active <= 0 || rows < 64u) {
+        dc8200_convert_rows(t1_src, t1_shadow, fb_dst, bytes_per_row, stride_px, y0, y1);
+        return;
+    }
+    int total_cores = g_dc_workers_active + 1;
+    unsigned chunk = rows / (unsigned)total_cores;
+    uint32_t seq = ++g_dc_seq;
+    int dispatched = 0;
+    for (int i = 0; i < DC_MAX_WORKERS && dispatched < g_dc_workers_active; i++) {
+        if (!g_dc_workers[i].spawned || g_dc_workers[i].pid < 0) continue;
+        unsigned rs = y0 + (unsigned)(dispatched + 1) * chunk;
+        unsigned re = (dispatched == g_dc_workers_active - 1) ? y1 : (rs + chunk);
+        g_dc_workers[i].job_type = DC_JOB_CONVERT;
+        g_dc_workers[i].t1_src = t1_src;
+        g_dc_workers[i].t1_shadow = t1_shadow;
+        g_dc_workers[i].fb_dst = fb_dst;
+        g_dc_workers[i].bytes_per_row = bytes_per_row;
+        g_dc_workers[i].stride_px = stride_px;
+        g_dc_workers[i].row_start = rs;
+        g_dc_workers[i].row_end = re;
+        __atomic_store_n(&g_dc_workers[i].req_seq, seq, __ATOMIC_RELEASE);
+        task_unblock(g_dc_workers[i].pid);
+        dispatched++;
+    }
+    dc8200_convert_rows(t1_src, t1_shadow, fb_dst, bytes_per_row, stride_px, y0, y0 + chunk);
+    for (int i = 0; i < DC_MAX_WORKERS; i++) {
+        if (!g_dc_workers[i].spawned || g_dc_workers[i].pid < 0) continue;
+        while (__atomic_load_n(&g_dc_workers[i].ack_seq, __ATOMIC_ACQUIRE) != seq) {
+            for (volatile int spin = 0; spin < 32; spin++) __asm__ __volatile__("nop");
+        }
+    }
+}
+
+static void dc8200_smp_flush_l2(uintptr_t pa_start, uintptr_t pa_end) {
+    uintptr_t s = pa_start & ~(64UL - 1UL);
+    uintptr_t e = (pa_end + 63UL) & ~(64UL - 1UL);
+    if (e <= s) return;
+    if (g_dc_workers_active <= 0 || (e - s) < (512UL * 1024UL)) {
+        jh7110_flush_l2_range(s, e);
+        return;
+    }
+    int total_cores = g_dc_workers_active + 1;
+    uintptr_t chunk = ((e - s) / (uintptr_t)total_cores) & ~(64UL - 1UL);
+    if (chunk < 64UL) {
+        jh7110_flush_l2_range(s, e);
+        return;
+    }
+    uint32_t seq = ++g_dc_seq;
+    int dispatched = 0;
+    for (int i = 0; i < DC_MAX_WORKERS && dispatched < g_dc_workers_active; i++) {
+        if (!g_dc_workers[i].spawned || g_dc_workers[i].pid < 0) continue;
+        uintptr_t ps = s + (uintptr_t)(dispatched + 1) * chunk;
+        uintptr_t pe = (dispatched == g_dc_workers_active - 1) ? e : (ps + chunk);
+        g_dc_workers[i].job_type = DC_JOB_FLUSH_L2;
+        g_dc_workers[i].pa_start = ps;
+        g_dc_workers[i].pa_end = pe;
+        __atomic_store_n(&g_dc_workers[i].req_seq, seq, __ATOMIC_RELEASE);
+        task_unblock(g_dc_workers[i].pid);
+        dispatched++;
+    }
+    jh7110_flush_l2_range(s, s + chunk);
+    for (int i = 0; i < DC_MAX_WORKERS; i++) {
+        if (!g_dc_workers[i].spawned || g_dc_workers[i].pid < 0) continue;
+        while (__atomic_load_n(&g_dc_workers[i].ack_seq, __ATOMIC_ACQUIRE) != seq) {
+            for (volatile int spin = 0; spin < 32; spin++) __asm__ __volatile__("nop");
+        }
+    }
+}
+
+/* Hardware Cursor 0 update (called under g_dc_lock; pointer state fetched before locking). */
+static void dc8200_hw_cursor_update_pos(bool shown, int cx, int cy) {
+    if (!g_state.hw_cursor_active) return;
+    if (!shown) {
+        if (g_cursor_shown) {
+            dc_write(DC_CURSOR_CONFIG, DC_CURSOR_CFG_DISABLE);
+            dc_write(DC_CURSOR_LOCATION, 0x0FFF0FFFu);
+            g_cursor_shown = false;
+            g_state.hw_cursor_updates++;
+        }
+        return;
+    }
+    if (cx < 0) cx = 0;
+    if (cy < 0) cy = 0;
+    if (cx >= (int)g_state.width) cx = (int)g_state.width - 1;
+    if (cy >= (int)g_state.height) cy = (int)g_state.height - 1;
+    if (!g_cursor_shown || cx != g_cursor_last_x || cy != g_cursor_last_y) {
+        dc_write(DC_CURSOR_ADDRESS, g_cursor_pa);
+        dc_write(DC_CURSOR_LOCATION, ((uint32_t)cx & 0xFFFFu) | (((uint32_t)cy & 0xFFFFu) << 16));
+        dc_write(DC_CURSOR_CONFIG, DC_CURSOR_CFG_ENABLE_ARGB32);
+        g_cursor_shown = true;
+        g_cursor_last_x = cx;
+        g_cursor_last_y = cy;
+        g_state.hw_cursor_updates++;
+    }
+}
+
+/* Hardware Overlay Plane 0 helpers (called under g_dc_lock). */
+static void dc8200_hw_overlay_disable(void) {
+    if (!g_ov_hw_on) return;
+    dc_set_clear(DC_OVERLAY_CONFIG, 0u, (1u << 31));
+    dc_write(DC_OVERLAY_CONFIG, (4u << 16));
+    dc_set_clear(DC_OVERLAY_CONFIG, (1u << 31), 0u);
+    g_ov_hw_on = false;
+}
+
+static bool dc8200_hw_overlay_show(int ox0, int oy0, int ox1, int oy1) {
+    if (!g_ov_buf || ox0 > ox1 || oy0 > oy1) return false;
+    int ov_w = ox1 - ox0 + 1;
+    int ov_h = oy1 - oy0 + 1;
+    unsigned ov_stride_bytes = (((unsigned)ov_w * 2u) + 127u) & ~127u;
+    unsigned ov_stride_px = ov_stride_bytes / 2u;
+    uint32_t ov_bytes = (uint32_t)ov_stride_bytes * (uint32_t)ov_h;
+    if (ov_bytes > DC_OVERLAY_BUF_PAGES * 4096u) return false;
+
+    unsigned bytes_per_row = g_state.width / 8u;
+    for (int y = 0; y < ov_h; y++) {
+        const uint8_t *src = &g_t1[(uint32_t)(oy0 + y) * bytes_per_row];
+        uint16_t *dst = g_ov_buf + (uint32_t)y * ov_stride_px;
+        for (int x = 0; x < ov_w; x++) {
+            int sx = ox0 + x;
+            dst[x] = g_lut565[src[sx >> 3]][sx & 7];
+        }
+    }
+    jh7110_flush_l2_range(g_ov_pa, g_ov_pa + ov_bytes);
+
+    dc_set_clear(DC_OVERLAY_CONFIG, 0u, (1u << 31));
+    dc_write(DC_OVERLAY_ADDRESS, g_ov_pa);
+    dc_write(DC_OVERLAY_STRIDE, ov_stride_bytes);
+    dc_write(DC_OVERLAY_SIZE, (uint32_t)ov_w | ((uint32_t)ov_h << 15));
+    dc_write(DC_OVERLAY_TOP_LEFT, (uint32_t)ox0 | ((uint32_t)oy0 << 15));
+    dc_write(DC_OVERLAY_BOTTOM_RIGHT, (uint32_t)(ox0 + ov_w) | ((uint32_t)(oy0 + ov_h) << 15));
+    dc_write(DC_OVERLAY_SRC_GLOBAL_COLOR, 0xFF000000u);
+    dc_write(DC_OVERLAY_DST_GLOBAL_COLOR, 0xFF000000u);
+    dc_write(DC_OVERLAY_BLEND_CONFIG, 0x3548u);
+    dc_write(DC_OVERLAY_CONFIG_EX, 0x00000001u);
+    dc_write(DC_OVERLAY_CONFIG, (1u << 24) | (4u << 16));
+    dc_set_clear(DC_OVERLAY_CONFIG, (1u << 31), 0u);
+    g_ov_hw_on = true;
+    g_ov_hw_x0 = ox0;
+    g_ov_hw_y0 = oy0;
+    g_ov_hw_x1 = ox1;
+    g_ov_hw_y1 = oy1;
+    return true;
 }
 
 /* The pair the LUT maps to (drivers/paper.h). guarded by: g_dc_lock */
@@ -198,7 +534,8 @@ static void dc8200_build_lut(uint16_t fg, uint16_t bg) {
 
 static void dc8200_calc_timings(hdmi_resolution_t res,
                                 uint16_t *out_ha, uint16_t *out_ht, uint16_t *out_hss, uint16_t *out_hse,
-                                uint16_t *out_va, uint16_t *out_vt, uint16_t *out_vss, uint16_t *out_vse) {
+                                uint16_t *out_va, uint16_t *out_vt, uint16_t *out_vss, uint16_t *out_vse,
+                                bool *out_hsync_pos, bool *out_vsync_pos, uint8_t *out_hz) {
     switch (res) {
     case HDMI_RES_1280_720P_60HZ:
         *out_ha = 1280; *out_ht = 1650; *out_hss = 1390; *out_hse = 1430;
@@ -212,12 +549,18 @@ static void dc8200_calc_timings(hdmi_resolution_t res,
         *out_ha = 3840; *out_ht = 4400; *out_hss = 4016; *out_hse = 4104;
         *out_va = 2160; *out_vt = 2250; *out_vss = 2168; *out_vse = 2178;
         break;
+    case HDMI_RES_3440_1440P_50HZ:
+        *out_ha = 3440; *out_ht = 3960; *out_hss = 3616; *out_hse = 3704;
+        *out_va = 1440; *out_vt = 1500; *out_vss = 1448; *out_vse = 1458;
+        break;
     case HDMI_RES_1920_1080P_60HZ:
     default:
         *out_ha = 1920; *out_ht = 2200; *out_hss = 2008; *out_hse = 2052;
         *out_va = 1080; *out_vt = 1125; *out_vss = 1084; *out_vse = 1089;
         break;
     }
+    jh7110_hdmi_mode_sync_pol(res, out_hsync_pos, out_vsync_pos);
+    if (out_hz) *out_hz = jh7110_hdmi_mode_refresh_hz(res);
 }
 
 int jh7110_dc8200_init(hdmi_resolution_t res) {
@@ -232,23 +575,32 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
     /* 2. Determine display resolution and timing */
     uint16_t h_active, h_total, h_sync_start, h_sync_end;
     uint16_t v_active, v_total, v_sync_start, v_sync_end;
+    bool hsync_pos = true, vsync_pos = true;
+    uint8_t refresh_hz = 60;
     dc8200_calc_timings(res, &h_active, &h_total, &h_sync_start, &h_sync_end,
-                             &v_active, &v_total, &v_sync_start, &v_sync_end);
+                             &v_active, &v_total, &v_sync_start, &v_sync_end,
+                             &hsync_pos, &vsync_pos, &refresh_hz);
 
     g_state.width = h_active;
     g_state.height = v_active;
-    g_state.stride_bytes = (uint16_t)(g_state.width * 2u); /* RGB565 */
+    /* 128-byte pitch alignment required by DC8200 DMA */
+    g_state.stride_bytes = (uint16_t)(((g_state.width * 2u) + 127u) & ~127u);
+    g_state.stride_px = (uint16_t)(g_state.stride_bytes / 2u);
+    g_state.refresh_hz = refresh_hz;
+    g_state.active_res = res;
 
     /* 3. Allocate double-buffered scanout memory in DRAM */
     uint32_t fb_bytes = (uint32_t)g_state.stride_bytes * g_state.height;
     uint32_t pages = (fb_bytes + 4095u) / 4096u;
 
     void *p1 = palloc_pages_bulk(pages);
-    void *p2 = palloc_pages_bulk(pages);
+    void *p2 = p1 ? palloc_pages_bulk(pages) : NULL;
     if (!p1 || !p2) {
+        if (p1) palloc_free(p1, pages);
         printk("[DC8200] Failed to allocate %u bulk pages for scanout\n", pages * 2u);
         return -1;
     }
+    g_fb_pages = pages;
 
     g_state.front_fb_pa = (uint32_t)(uintptr_t)p1;
     g_state.back_fb_pa = (uint32_t)(uintptr_t)p2;
@@ -263,10 +615,36 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
     jh7110_flush_l2_range(g_state.front_fb_pa, g_state.front_fb_pa + fb_bytes);
     jh7110_flush_l2_range(g_state.back_fb_pa, g_state.back_fb_pa + fb_bytes);
 
+    g_dirty_x0[0] = 0; g_dirty_x1[0] = g_state.width;
+    g_dirty_x0[1] = 0; g_dirty_x1[1] = g_state.width;
     g_dirty_y0[0] = 0; g_dirty_y1[0] = g_state.height;
     g_dirty_y0[1] = 0; g_dirty_y1[1] = g_state.height;
     g_c565_nc[0] = 0;
     g_c565_nc[1] = 0;
+
+    /* Allocate 32x32 ARGB8888 Hardware Cursor 0 sprite buffer (1 page, 4 KB) */
+    g_cursor_buf = (uint32_t *)palloc_pages_bulk(1);
+    if (g_cursor_buf) {
+        g_cursor_pa = (uint32_t)(uintptr_t)g_cursor_buf;
+        memset(g_cursor_buf, 0, 4096u);
+        for (int r = 0; r < CURSOR_SHAPE_PX; r++) {
+            uint16_t ink = k_cursor_ink[r], fill = k_cursor_fill[r];
+            for (int c = 0; c < CURSOR_SHAPE_PX; c++) {
+                uint16_t bit = (uint16_t)(0x8000u >> c);
+                if (ink & bit) g_cursor_buf[r * 32 + c] = 0xFF000000u;
+                else if (fill & bit) g_cursor_buf[r * 32 + c] = 0xFFFFFFFFu;
+            }
+        }
+        jh7110_flush_l2_range(g_cursor_pa, g_cursor_pa + 4096u);
+        g_state.hw_cursor_active = true;
+    }
+
+    /* Allocate 1 MB backing buffer for DC8200 Layer-1 Hardware Overlay Plane 0 */
+    g_ov_buf = (uint16_t *)palloc_pages_bulk(DC_OVERLAY_BUF_PAGES);
+    if (g_ov_buf) {
+        g_ov_pa = (uint32_t)(uintptr_t)g_ov_buf;
+        g_state.hw_overlay_ready = true;
+    }
 
     /* 4. Load filter coefficients and color conversion tables */
     dc_write(DC_FRAMEBUFFER_SCALE_CONFIG, 0x33u);
@@ -299,9 +677,11 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
 
     /* 5. Program VTG video timing */
     dc_write(DC_DISPLAY_H, (uint32_t)h_active | ((uint32_t)h_total << 16));
-    dc_write(DC_DISPLAY_H_SYNC, (uint32_t)h_sync_start | ((uint32_t)h_sync_end << 15) | (1u << 30));
+    dc_write(DC_DISPLAY_H_SYNC, (uint32_t)h_sync_start | ((uint32_t)h_sync_end << 15) |
+                                (1u << 30) | (hsync_pos ? 0u : (1u << 31)));
     dc_write(DC_DISPLAY_V, (uint32_t)v_active | ((uint32_t)v_total << 16));
-    dc_write(DC_DISPLAY_V_SYNC, (uint32_t)v_sync_start | ((uint32_t)v_sync_end << 15) | (1u << 30));
+    dc_write(DC_DISPLAY_V_SYNC, (uint32_t)v_sync_start | ((uint32_t)v_sync_end << 15) |
+                                (1u << 30) | (vsync_pos ? 0u : (1u << 31)));
 
     /* 6. Configure display bridge and DPI/DP formats for Innosilicon HDMI TX */
     /* DSSCTRL (0x295B0000): enable display subsystem routing gates */
@@ -336,10 +716,10 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
     dc_write(0x1468u, 0x00000008u); /* Cursor 0 bypass */
     dc_write(0x24E8u, 0x00000008u); /* Cursor 1 bypass */
 
-    /* Position hardware cursors off-screen */
-    dc_write(0x1470u, 0x0FFF0FFFu);
+    /* Position hardware cursors off-screen and disable until pointer shown */
+    dc_write(DC_CURSOR_LOCATION, 0x0FFF0FFFu);
     dc_write(0x24F0u, 0x0FFF0FFFu);
-    dc_write(0x146Cu, 0x00000000u);
+    dc_write(DC_CURSOR_ADDRESS, g_cursor_pa);
     dc_write(0x24ECu, 0x00000000u);
 
     /* Disable/clear overlay planes 0..3 */
@@ -382,8 +762,8 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
     g_state.initialized = true;
     g_state.panel_started = true;
 
-    printk("[DC8200] VeriSilicon DC8200 Online (Rev 0x%04x, CID 0x%04x): %ux%u RGB565 @ 60 Hz\n",
-           g_state.revision, g_state.chip_cid, g_state.width, g_state.height);
+    printk("[DC8200] VeriSilicon DC8200 Online (Rev 0x%04x, CID 0x%04x): %ux%u RGB565 @ %u Hz\n",
+           g_state.revision, g_state.chip_cid, g_state.width, g_state.height, g_state.refresh_hz);
     printk("[DC8200] Front FB: 0x%08x (PA), Back FB: 0x%08x (PA), Size: %u KB x 2\n",
            g_state.front_fb_pa, g_state.back_fb_pa, fb_bytes / 1024u);
 
@@ -393,36 +773,56 @@ int jh7110_dc8200_init(hdmi_resolution_t res) {
 void jh7110_dc8200_flip(void) {
     if (!g_state.initialized) return;
 
-    ylock_acquire(&g_dc_lock);
+    /* Query pointer outside g_dc_lock to respect lock order (console_lock -> g_dc_lock) */
+    int ptr_x = 0, ptr_y = 0;
+    bool ptr_shown = console_pointer_shown(&ptr_x, &ptr_y);
 
-    /* Render mouse cursor onto back buffer before flip */
-    cursor_render(g_state.back_fb, g_state.width, g_state.height);
+    ylock_acquire(&g_dc_lock);
 
     uint8_t b_idx = g_state.back_idx;
 
-    /* Include mouse cursor row region in dirty cache lines */
-    int cx = 0, cy = 0;
-    if (console_pointer_shown(&cx, &cy)) {
-        int cy0 = cy < 0 ? 0 : cy;
-        int cy1 = cy + 16 > (int)g_state.height ? (int)g_state.height : cy + 16;
-        if ((unsigned)cy0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)cy0;
-        if ((unsigned)cy1 > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)cy1;
-    }
-    /* guarded by: g_dc_lock */
-    static int s_prev_cy[2] = { -1, -1 };
-    if (s_prev_cy[b_idx] >= 0) {
-        int cy0 = s_prev_cy[b_idx] < 0 ? 0 : s_prev_cy[b_idx];
-        int cy1 = s_prev_cy[b_idx] + 16 > (int)g_state.height ? (int)g_state.height : s_prev_cy[b_idx] + 16;
-        if ((unsigned)cy0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)cy0;
-        if ((unsigned)cy1 > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)cy1;
-    }
-    s_prev_cy[b_idx] = console_pointer_shown(&cx, &cy) ? cy : -1;
+    if (g_state.hw_cursor_active) {
+        dc8200_hw_cursor_update_pos(ptr_shown, ptr_x, ptr_y);
+    } else {
+        /* Software fallback cursor on back buffer */
+        cursor_render_stride(g_state.back_fb, g_state.width, g_state.height, g_state.stride_px);
 
-    /* Flush modified lines from SiFive L2 cache controller to DDR for DC8200 DMA scanout */
+        if (ptr_shown) {
+            int cy0 = ptr_y < 0 ? 0 : ptr_y;
+            int cy1 = ptr_y + 16 > (int)g_state.height ? (int)g_state.height : ptr_y + 16;
+            dc8200_mark_dirty(b_idx, 0, (unsigned)cy0, g_state.width, (unsigned)cy1);
+        }
+        /* guarded by: g_dc_lock */
+        static int s_prev_cy[2] = { -1, -1 };
+        if (s_prev_cy[b_idx] >= 0) {
+            int cy0 = s_prev_cy[b_idx] < 0 ? 0 : s_prev_cy[b_idx];
+            int cy1 = s_prev_cy[b_idx] + 16 > (int)g_state.height ? (int)g_state.height : s_prev_cy[b_idx] + 16;
+            dc8200_mark_dirty(b_idx, 0, (unsigned)cy0, g_state.width, (unsigned)cy1);
+        }
+        s_prev_cy[b_idx] = ptr_shown ? ptr_y : -1;
+    }
+
+    /* Flush modified lines/spans from SiFive L2 cache controller to DDR for DC8200 DMA scanout */
     if (g_dirty_y0[b_idx] < g_dirty_y1[b_idx]) {
-        uintptr_t flush_start = g_state.back_fb_pa + (uintptr_t)g_dirty_y0[b_idx] * g_state.stride_bytes;
-        uintptr_t flush_end   = g_state.back_fb_pa + (uintptr_t)g_dirty_y1[b_idx] * g_state.stride_bytes;
-        jh7110_flush_l2_range(flush_start, flush_end);
+        unsigned dy0 = g_dirty_y0[b_idx];
+        unsigned dy1 = g_dirty_y1[b_idx];
+        unsigned dx0 = g_dirty_x0[b_idx];
+        unsigned dx1 = g_dirty_x1[b_idx];
+        if (dx1 > g_state.width) dx1 = g_state.width;
+        if (dx0 < dx1 && ((dx1 - dx0) * 2u < (g_state.stride_bytes * 3u) / 5u)) {
+            uintptr_t x_off = (uintptr_t)dx0 * 2u;
+            uintptr_t x_end_off = (uintptr_t)dx1 * 2u;
+            for (unsigned y = dy0; y < dy1; y++) {
+                uintptr_t row_pa = g_state.back_fb_pa + (uintptr_t)y * g_state.stride_bytes;
+                jh7110_flush_l2_range(row_pa + x_off, row_pa + x_end_off);
+            }
+        } else {
+            uintptr_t flush_start = g_state.back_fb_pa + (uintptr_t)dy0 * g_state.stride_bytes;
+            uintptr_t flush_end   = g_state.back_fb_pa + (uintptr_t)dy1 * g_state.stride_bytes;
+            dc8200_smp_flush_l2(flush_start, flush_end);
+        }
+        g_dirty_x0[b_idx] = 0xFFFFFFFFu;
+        g_dirty_x1[b_idx] = 0;
         g_dirty_y0[b_idx] = 0xFFFFFFFFu;
         g_dirty_y1[b_idx] = 0;
     }
@@ -459,8 +859,7 @@ void jh7110_dc8200_test_pattern(void) {
     if (!g_state.initialized) return;
 
     ylock_acquire(&g_dc_lock);
-    g_dirty_y0[g_state.back_idx] = 0;
-    g_dirty_y1[g_state.back_idx] = g_state.height;
+    dc8200_mark_dirty(g_state.back_idx, 0, 0, g_state.width, g_state.height);
     ylock_release(&g_dc_lock);
 
     /* 8 standard SMPTE color bars in RGB565 */
@@ -479,7 +878,7 @@ void jh7110_dc8200_test_pattern(void) {
     unsigned bar_w = g_state.width / 8u;
 
     for (unsigned y = 0; y < g_state.height; y++) {
-        uint16_t *row = &fb[y * g_state.width];
+        uint16_t *row = &fb[y * g_state.stride_px];
         for (unsigned bar = 0; bar < 8; bar++) {
             uint16_t color = k_colors[bar];
             unsigned x_end = (bar == 7) ? g_state.width : (bar + 1) * bar_w;
@@ -515,7 +914,7 @@ static void dc8200_cursor_restore(uint16_t *fb, unsigned fb_w, unsigned fb_h, in
         if (py < 0 || (unsigned)py >= fb_h) continue;
 
         const uint8_t *src_row = &g_t1[py * bytes_per_row];
-        uint16_t *dst_row = &fb[py * fb_w];
+        uint16_t *dst_row = &fb[(size_t)py * g_state.stride_px];
 
         for (int b = b_start; b <= b_end; b++) {
             uint8_t val = src_row[b];
@@ -684,12 +1083,14 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
 
     ylock_acquire(&g_dc_lock);
 
-    /* Restore background under cursor on back buffer before modifying lines */
+    /* Restore background under software cursor only when HW cursor is inactive */
     g_cur_restored_x0 = -1;
     g_cur_restored_x1 = -1;
     g_cur_restored_y0 = -1;
     g_cur_restored_y1 = -1;
-    cursor_restore(g_state.back_fb, g_state.width, g_state.height);
+    if (!g_state.hw_cursor_active) {
+        cursor_restore_stride(g_state.back_fb, g_state.width, g_state.height, g_state.stride_px);
+    }
 
     unsigned bytes_per_row = g_state.width / 8u;
     uint8_t b_idx = g_state.back_idx;
@@ -697,35 +1098,69 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
     uint16_t *back = g_state.back_fb;
     bool force = g_force[b_idx];
     g_force[b_idx] = false;
+    bool t1_due = __atomic_exchange_n(&g_t1_due[b_idx], false, __ATOMIC_ACQ_REL);
     bool dirty = false;
     unsigned t1_dy0 = g_state.height, t1_dy1 = 0;
 
     if (force) {
-        g_dirty_y0[b_idx] = 0;
-        g_dirty_y1[b_idx] = g_state.height;
-    }
-
-    for (unsigned y = y0; y < y1; y++) {
-        const uint8_t *src = &g_t1[y * bytes_per_row];
-        uint8_t *sh = &shadow[y * bytes_per_row];
-
-        /* Check if row changed relative to this buffer */
-        if (!force && memcmp(src, sh, bytes_per_row) == 0) continue;
-        memcpy(sh, src, bytes_per_row);
+        dc8200_smp_convert(g_t1, shadow, back, bytes_per_row, g_state.stride_px, y0, y1);
         dirty = true;
-        if (y < t1_dy0) t1_dy0 = y;
-        if (y + 1 > t1_dy1) t1_dy1 = y + 1;
-        if (y < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = y;
-        if (y + 1 > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = y + 1;
+        t1_dy0 = y0;
+        t1_dy1 = y1;
+        dc8200_mark_dirty(b_idx, 0, 0, g_state.width, g_state.height);
+    } else if (t1_due) {
+        for (unsigned y = y0; y < y1; y++) {
+            const uint8_t *src = &g_t1[y * bytes_per_row];
+            uint8_t *sh = &shadow[y * bytes_per_row];
 
-        uint16_t *dst_b = &back[y * g_state.width];
-        for (unsigned b = 0; b < bytes_per_row; b++) {
-            uint8_t val = src[b];
-            const uint16_t *lut = g_lut565[val];
-            uint64_t *d64_b = (uint64_t *)(dst_b + b * 8);
-            const uint64_t *s64 = (const uint64_t *)lut;
-            d64_b[0] = s64[0];
-            d64_b[1] = s64[1];
+            /* Alignment-safe horizontal dirty byte span [b_lo .. b_hi]:
+             * bytes_per_row is not always 8-byte aligned (e.g. 430 B at 3440px). */
+            unsigned b_lo = 0;
+            while (b_lo < bytes_per_row && (((uintptr_t)(src + b_lo)) & 7u) != 0) {
+                if (src[b_lo] != sh[b_lo]) break;
+                b_lo++;
+            }
+            if (b_lo < bytes_per_row && (((uintptr_t)(src + b_lo) | (uintptr_t)(sh + b_lo)) & 7u) == 0) {
+                while (b_lo + 8u <= bytes_per_row &&
+                       *(const uint64_t *)(src + b_lo) == *(const uint64_t *)(sh + b_lo)) {
+                    b_lo += 8u;
+                }
+            }
+            while (b_lo < bytes_per_row && src[b_lo] == sh[b_lo]) {
+                b_lo++;
+            }
+            if (b_lo >= bytes_per_row) continue;
+
+            unsigned b_hi = bytes_per_row;
+            while (b_hi > b_lo && (((uintptr_t)(src + b_hi)) & 7u) != 0) {
+                if (src[b_hi - 1u] != sh[b_hi - 1u]) break;
+                b_hi--;
+            }
+            if (b_hi >= b_lo + 8u && (((uintptr_t)(src + b_hi) | (uintptr_t)(sh + b_hi)) & 7u) == 0) {
+                while (b_hi >= b_lo + 8u &&
+                       *(const uint64_t *)(src + b_hi - 8u) == *(const uint64_t *)(sh + b_hi - 8u)) {
+                    b_hi -= 8u;
+                }
+            }
+            while (b_hi > b_lo && src[b_hi - 1u] == sh[b_hi - 1u]) {
+                b_hi--;
+            }
+
+            memcpy(sh + b_lo, src + b_lo, b_hi - b_lo);
+            dirty = true;
+            if (y < t1_dy0) t1_dy0 = y;
+            if (y + 1u > t1_dy1) t1_dy1 = y + 1u;
+            dc8200_mark_dirty(b_idx, b_lo * 8u, y, b_hi * 8u, y + 1u);
+
+            uint16_t *dst_b = &back[y * g_state.stride_px];
+            for (unsigned b = b_lo; b < b_hi; b++) {
+                uint8_t val = src[b];
+                const uint16_t *lut = g_lut565[val];
+                uint64_t *d64_b = (uint64_t *)(dst_b + b * 8);
+                const uint64_t *s64 = (const uint64_t *)lut;
+                d64_b[0] = s64[0];
+                d64_b[1] = s64[1];
+            }
         }
     }
 
@@ -820,9 +1255,13 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
             int blit_w = blit_x1 - blit_x0 + 1;
             for (int y = blit_y0; y <= blit_y1; y++) {
                 const uint8_t *src_line = aa_buf + (uint32_t)(y - sy0) * aa_stride + src_x_off;
-                uint16_t *dst_line = &back[(uint32_t)y * g_state.width + (uint32_t)blit_x0];
+                uint16_t *dst_line = &back[(uint32_t)y * g_state.stride_px + (uint32_t)blit_x0];
                 int x = 0;
-                while (x + 4 <= blit_w && (((uintptr_t)(dst_line + x) & 7u) == 0)) {
+                while (x < blit_w && (((uintptr_t)(dst_line + x) & 7u) != 0)) {
+                    dst_line[x] = g_gray565[src_line[x]];
+                    x++;
+                }
+                while (x + 4 <= blit_w) {
                     uint64_t p = (uint64_t)g_gray565[src_line[x]] |
                                  ((uint64_t)g_gray565[src_line[x + 1]] << 16) |
                                  ((uint64_t)g_gray565[src_line[x + 2]] << 32) |
@@ -834,8 +1273,8 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
                     dst_line[x] = g_gray565[src_line[x]];
                 }
             }
-            if ((unsigned)blit_y0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)blit_y0;
-            if ((unsigned)(blit_y1 + 1) > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)(blit_y1 + 1);
+            dc8200_mark_dirty(b_idx, (unsigned)blit_x0, (unsigned)blit_y0,
+                              (unsigned)(blit_x1 + 1), (unsigned)(blit_y1 + 1));
             if (srf_changed || t1_overlaps || ov_gone_overlaps) dirty = true;
             if (ov && blit_x0 <= ox1 && blit_x1 >= ox0 && blit_y0 <= oy1 && blit_y1 >= oy0) {
                 srf_overlaps_ov = true;
@@ -866,7 +1305,7 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
             if (py1 >= (int)g_state.height) py1 = (int)g_state.height - 1;
             for (int y = py0; y <= py1; y++) {
                 const uint8_t *src = &g_t1[(uint32_t)y * bytes_per_row];
-                uint16_t *dst_b = &back[(uint32_t)y * g_state.width];
+                uint16_t *dst_b = &back[(uint32_t)y * g_state.stride_px];
                 for (unsigned b = 0; b < bytes_per_row; b++) {
                     const uint16_t *lut = g_lut565[src[b]];
                     uint64_t *d64_b = (uint64_t *)(dst_b + b * 8);
@@ -875,8 +1314,7 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
                     d64_b[1] = s64[1];
                 }
             }
-            if ((unsigned)py0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)py0;
-            if ((unsigned)(py1 + 1) > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)(py1 + 1);
+            dc8200_mark_dirty(b_idx, 0, (unsigned)py0, g_state.width, (unsigned)(py1 + 1));
         }
         dirty = true;
     }
@@ -943,12 +1381,12 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
                 if (lo > blit_y0) blit_y0 = lo;
                 if (hi < blit_y1) blit_y1 = hi;
             }
-            dc8200_blit_rgb565_scaled(back, g_state.width,
+            dc8200_blit_rgb565_scaled(back, g_state.stride_px,
                                       sx0, sy0, sx1 - sx0 + 1, sy1 - sy0 + 1,
                                       cbuf, cstride, cw, ch,
                                       blit_x0, blit_y0, blit_x1, blit_y1);
-            if ((unsigned)blit_y0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)blit_y0;
-            if ((unsigned)(blit_y1 + 1) > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)(blit_y1 + 1);
+            dc8200_mark_dirty(b_idx, (unsigned)blit_x0, (unsigned)blit_y0,
+                              (unsigned)(blit_x1 + 1), (unsigned)(blit_y1 + 1));
             if (c565_changed || t1_overlaps || ov_gone_overlaps) dirty = true;
             if (ov && blit_x0 <= ox1 && blit_x1 >= ox0 && blit_y0 <= oy1 && blit_y1 >= oy0) {
                 srf_overlaps_ov = true;
@@ -965,38 +1403,63 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
     }
     g_c565_nc[b_idx] = c_drawn;
 
-    /* Draw the screen overlay (title-bar menu, full-screen hint/bars) on top of surfaces */
-    if (ov) {
+    /* Route screen overlay (title-bar menu, full-screen hint/bars) to Layer-1 HW overlay when available */
+    bool ov_hw_handled = false;
+    if (ov && g_state.hw_overlay_ready) {
         bool t1_overlaps_ov = (t1_dy0 < t1_dy1) && ((int)t1_dy0 <= oy1) && ((int)t1_dy1 > oy0);
-        bool cur_overlaps_ov = (g_cur_restored_y0 >= 0) &&
-                               (g_cur_restored_y0 <= oy1) && (g_cur_restored_y1 >= oy0) &&
-                               (g_cur_restored_x0 <= ox1) && (g_cur_restored_x1 >= ox0);
-        if (force || ov_changed || t1_overlaps_ov || cur_overlaps_ov || srf_overlaps_ov) {
-            for (int y = oy0; y <= oy1; y++) {
-                const uint8_t *src = &g_t1[(uint32_t)y * bytes_per_row];
-                uint16_t *dst_line = &back[(uint32_t)y * g_state.width];
-                for (int x = ox0; x <= ox1; x++) {
-                    dst_line[x] = g_lut565[src[x >> 3]][x & 7];
-                }
-            }
-            if ((unsigned)oy0 < g_dirty_y0[b_idx]) g_dirty_y0[b_idx] = (unsigned)oy0;
-            if ((unsigned)(oy1 + 1) > g_dirty_y1[b_idx]) g_dirty_y1[b_idx] = (unsigned)(oy1 + 1);
-            if (force || ov_changed || t1_overlaps_ov) dirty = true;
+        bool ov_hw_changed = !g_ov_hw_on || ox0 != g_ov_hw_x0 || oy0 != g_ov_hw_y0 ||
+                             ox1 != g_ov_hw_x1 || oy1 != g_ov_hw_y1;
+        if (ov_hw_changed || force || t1_overlaps_ov) {
+            ov_hw_handled = dc8200_hw_overlay_show(ox0, oy0, ox1, oy1);
+        } else {
+            ov_hw_handled = true;
         }
-    } else if (ov_gone) {
-        dirty = true;
+    } else if (!ov && g_ov_hw_on) {
+        dc8200_hw_overlay_disable();
     }
-    g_ov_on[b_idx] = ov;
-    g_ov_x0[b_idx] = ox0;
-    g_ov_y0[b_idx] = oy0;
-    g_ov_x1[b_idx] = ox1;
-    g_ov_y1[b_idx] = oy1;
+
+    if (ov_hw_handled) {
+        g_ov_on[b_idx] = false;
+    } else {
+        if (ov) {
+            bool t1_overlaps_ov = (t1_dy0 < t1_dy1) && ((int)t1_dy0 <= oy1) && ((int)t1_dy1 > oy0);
+            bool cur_overlaps_ov = (g_cur_restored_y0 >= 0) &&
+                                   (g_cur_restored_y0 <= oy1) && (g_cur_restored_y1 >= oy0) &&
+                                   (g_cur_restored_x0 <= ox1) && (g_cur_restored_x1 >= ox0);
+            if (force || ov_changed || t1_overlaps_ov || cur_overlaps_ov || srf_overlaps_ov) {
+                for (int y = oy0; y <= oy1; y++) {
+                    const uint8_t *src = &g_t1[(uint32_t)y * bytes_per_row];
+                    uint16_t *dst_line = &back[(uint32_t)y * g_state.stride_px];
+                    for (int x = ox0; x <= ox1; x++) {
+                        dst_line[x] = g_lut565[src[x >> 3]][x & 7];
+                    }
+                }
+                dc8200_mark_dirty(b_idx, (unsigned)ox0, (unsigned)oy0,
+                                  (unsigned)(ox1 + 1), (unsigned)(oy1 + 1));
+                if (force || ov_changed || t1_overlaps_ov) dirty = true;
+            }
+        } else if (ov_gone) {
+            dirty = true;
+        }
+        g_ov_on[b_idx] = ov;
+        g_ov_x0[b_idx] = ox0;
+        g_ov_y0[b_idx] = oy0;
+        g_ov_x1[b_idx] = ox1;
+        g_ov_y1[b_idx] = oy1;
+    }
 
     if (dirty) {
         g_term_dirty = true;
     }
 
     ylock_release(&g_dc_lock);
+}
+
+static void jh7110_dc8200_term_flush(unsigned y0, unsigned y1) {
+    __atomic_store_n(&g_t1_due[0], true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_t1_due[1], true, __ATOMIC_RELEASE);
+    if (g_term_task_running) return;
+    jh7110_dc8200_flush(y0, y1);
 }
 
 static void jh7110_dc8200_sync_post(void) {
@@ -1044,12 +1507,15 @@ int jh7110_dc8200_term_start(void) {
     }
     memset(mem, 0, g_t1_bytes);
     g_t1 = mem;
+    g_t1_pages = pages;
     g_t1_shadow[0] = mem + g_t1_bytes;
     g_t1_shadow[1] = mem + 2u * g_t1_bytes;
     memset(g_t1_shadow[0], 0, g_t1_bytes);
     memset(g_t1_shadow[1], 0, g_t1_bytes);
     g_force[0] = true;
     g_force[1] = true;
+    __atomic_store_n(&g_t1_due[0], true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_t1_due[1], true, __ATOMIC_RELEASE);
 
     dc8200_build_lut(0x0000, 0xFFFF); /* Black text on white background default */
     cursor_set_restore_cb(dc8200_cursor_restore);
@@ -1058,12 +1524,12 @@ int jh7110_dc8200_term_start(void) {
     /* Configure backend structure */
     memset(&g_backend, 0, sizeof(g_backend));
     g_backend.name = "JH7110-HDMI";
-    g_backend.text_test_title = "StarFive VisionFive 2 HDMI 1080p60 Workstation";
+    g_backend.text_test_title = "StarFive VisionFive 2 HDMI Workstation";
     g_backend.fb = g_t1;
     g_backend.w = g_state.width;
     g_backend.h = g_state.height;
     g_backend.stride = g_state.width / 8u;
-    g_backend.flush = jh7110_dc8200_flush;
+    g_backend.flush = jh7110_dc8200_term_flush;
     g_backend.sync_post = jh7110_dc8200_sync_post;
     g_backend.pointer = dc8200_pointer;
     g_backend.dpi = mon && mon->dpi ? mon->dpi : 96u;   /* the monitor's EDID size; 96 without one */
@@ -1091,10 +1557,16 @@ int jh7110_dc8200_term_start(void) {
 static void dc8200_pacer_task(void *arg) {
     (void)arg;
     bool mouse_was = false;
+    dc8200_smp_init();
 
     while (1) {
-        /* 60 Hz frame pacer: ~16.6 ms */
-        time_delay_us(16666);
+        /* Mode-aware frame pacer (~16 ms @ 60 Hz, ~20 ms @ 50 Hz) */
+        uint32_t hz = g_state.refresh_hz ? g_state.refresh_hz : 60u;
+        task_sleep_ms(1000u / hz);
+
+        if (!g_dc_workers_init && smp_harts_online() >= 2u) {
+            dc8200_smp_init();
+        }
 
         /* Poll USB host controller and mouse */
         xhci_poll();
@@ -1112,12 +1584,21 @@ static void dc8200_pacer_task(void *arg) {
         mouse_was = mouse_now;
         bool mouse_changed = __atomic_exchange_n(&g_cursor_moved, false, __ATOMIC_ACQ_REL);
 
+        /* Hardware cursor updates in-place with zero Layer-0 redraw or page flip */
+        if (mouse_changed && g_state.hw_cursor_active) {
+            int ptr_x = 0, ptr_y = 0;
+            bool ptr_shown = console_pointer_shown(&ptr_x, &ptr_y);
+            ylock_acquire(&g_dc_lock);
+            dc8200_hw_cursor_update_pos(ptr_shown, ptr_x, ptr_y);
+            ylock_release(&g_dc_lock);
+        }
+
         /* Redraw terminal dirty regions and synchronize back buffer */
         if (!lcdterm_is_animating()) {
             lcdterm_screen_flush();
             jh7110_dc8200_flush(0, g_state.height);
 
-            if (mouse_changed || g_term_dirty) {
+            if (g_term_dirty || (!g_state.hw_cursor_active && mouse_changed)) {
                 jh7110_dc8200_flip();
                 g_term_dirty = false;
             }
@@ -1154,44 +1635,71 @@ int jh7110_dc8200_set_mode(hdmi_resolution_t res) {
     if (!g_state.initialized) return -1;
     ylock_acquire(&g_dc_lock);
 
-    /* 1. Stop DC8200 panel */
+    /* 1. Determine new dimensions and timing before tearing down old buffers */
+    uint16_t h_active, h_total, h_sync_start, h_sync_end;
+    uint16_t v_active, v_total, v_sync_start, v_sync_end;
+    bool hsync_pos = true, vsync_pos = true;
+    uint8_t refresh_hz = 60;
+    dc8200_calc_timings(res, &h_active, &h_total, &h_sync_start, &h_sync_end,
+                        &v_active, &v_total, &v_sync_start, &v_sync_end,
+                        &hsync_pos, &vsync_pos, &refresh_hz);
+
+    uint16_t new_stride_bytes = (uint16_t)(((h_active * 2u) + 127u) & ~127u);
+    uint16_t new_stride_px = (uint16_t)(new_stride_bytes / 2u);
+    uint32_t fb_bytes = (uint32_t)new_stride_bytes * v_active;
+    uint32_t new_fb_pages = (fb_bytes + 4095u) / 4096u;
+    uint32_t new_t1_bytes = (uint32_t)(h_active / 8u) * v_active;
+    uint32_t new_t1_pages = ((new_t1_bytes * 3u) + 4095u) / 4096u;
+
+    /* 2. Allocate new scanout and 1-bpp terminal buffers before stopping panel */
+    void *p1 = palloc_pages_bulk(new_fb_pages);
+    void *p2 = p1 ? palloc_pages_bulk(new_fb_pages) : NULL;
+    uint8_t *tmem = (p1 && p2) ? (uint8_t *)palloc_pages_bulk(new_t1_pages) : NULL;
+    if (!p1 || !p2 || !tmem) {
+        if (p1) palloc_free(p1, new_fb_pages);
+        if (p2) palloc_free(p2, new_fb_pages);
+        if (tmem) palloc_free(tmem, new_t1_pages);
+        ylock_release(&g_dc_lock);
+        printk("[DC8200] Failed to allocate bulk pages for mode change\n");
+        return -1;
+    }
+
+    /* 3. Disable HW overlay and stop DC8200 panel, then switch HDMI TX */
+    dc8200_hw_overlay_disable();
     dc_write(DC_DISPLAY_PANEL_START, 0x00000000u);
     g_state.panel_started = false;
 
-    /* 2. Configure HDMI TX for new mode */
     if (jh7110_hdmi_set_mode(res) != 0) {
         dc_write(DC_DISPLAY_PANEL_START, 0x00000001u);
         g_state.panel_started = true;
+        palloc_free(p1, new_fb_pages);
+        palloc_free(p2, new_fb_pages);
+        palloc_free(tmem, new_t1_pages);
         ylock_release(&g_dc_lock);
         return -1;
     }
 
-    /* 3. Determine new dimensions and timing */
-    uint16_t h_active, h_total, h_sync_start, h_sync_end;
-    uint16_t v_active, v_total, v_sync_start, v_sync_end;
-    dc8200_calc_timings(res, &h_active, &h_total, &h_sync_start, &h_sync_end,
-                        &v_active, &v_total, &v_sync_start, &v_sync_end);
+    /* 4. Save old allocations to free after switching pointers */
+    void *old_front = g_state.front_fb;
+    void *old_back = g_state.back_fb;
+    uint32_t old_fb_pages = g_fb_pages;
+    uint8_t *old_t1 = g_t1;
+    uint32_t old_t1_pages = g_t1_pages;
 
     g_state.width = h_active;
     g_state.height = v_active;
-    g_state.stride_bytes = (uint16_t)(g_state.width * 2u);
+    g_state.stride_bytes = new_stride_bytes;
+    g_state.stride_px = new_stride_px;
+    g_state.refresh_hz = refresh_hz;
+    g_state.active_res = res;
 
-    /* 4. Allocate new scanout memory */
-    uint32_t fb_bytes = (uint32_t)g_state.stride_bytes * g_state.height;
-    uint32_t pages = (fb_bytes + 4095u) / 4096u;
-    void *p1 = palloc_pages_bulk(pages);
-    void *p2 = palloc_pages_bulk(pages);
-    if (!p1 || !p2) {
-        printk("[DC8200] Failed to allocate bulk pages for mode change\n");
-        ylock_release(&g_dc_lock);
-        return -1;
-    }
     g_state.front_fb_pa = (uint32_t)(uintptr_t)p1;
     g_state.back_fb_pa = (uint32_t)(uintptr_t)p2;
     g_state.front_idx = 0;
     g_state.back_idx = 1;
     g_state.front_fb = (uint16_t *)(uintptr_t)g_state.front_fb_pa;
     g_state.back_fb = (uint16_t *)(uintptr_t)g_state.back_fb_pa;
+    g_fb_pages = new_fb_pages;
 
     memset(g_state.front_fb, 0xFF, fb_bytes);
     memset(g_state.back_fb, 0xFF, fb_bytes);
@@ -1200,9 +1708,11 @@ int jh7110_dc8200_set_mode(hdmi_resolution_t res) {
 
     /* 5. Reconfigure VTG and layer */
     dc_write(DC_DISPLAY_H, (uint32_t)h_active | ((uint32_t)h_total << 16));
-    dc_write(DC_DISPLAY_H_SYNC, (uint32_t)h_sync_start | ((uint32_t)h_sync_end << 15) | (1u << 30));
+    dc_write(DC_DISPLAY_H_SYNC, (uint32_t)h_sync_start | ((uint32_t)h_sync_end << 15) |
+                                (1u << 30) | (hsync_pos ? 0u : (1u << 31)));
     dc_write(DC_DISPLAY_V, (uint32_t)v_active | ((uint32_t)v_total << 16));
-    dc_write(DC_DISPLAY_V_SYNC, (uint32_t)v_sync_start | ((uint32_t)v_sync_end << 15) | (1u << 30));
+    dc_write(DC_DISPLAY_V_SYNC, (uint32_t)v_sync_start | ((uint32_t)v_sync_end << 15) |
+                                (1u << 30) | (vsync_pos ? 0u : (1u << 31)));
 
     dc_write(DC_FRAMEBUFFER_ADDRESS, g_state.front_fb_pa);
     dc_write(DC_FRAMEBUFFER_STRIDE, g_state.stride_bytes);
@@ -1210,39 +1720,56 @@ int jh7110_dc8200_set_mode(hdmi_resolution_t res) {
     dc_write(DC_FRAMEBUFFER_TOP_LEFT, 0u);
     dc_write(DC_FRAMEBUFFER_BOTTOM_RIGHT, (uint32_t)g_state.width | ((uint32_t)g_state.height << 15));
 
-    /* 6. Reallocate 1-bpp text frame for lcdterm */
-    g_t1_bytes = (uint32_t)(g_state.width / 8u) * g_state.height;
-    uint32_t tpages = ((g_t1_bytes * 3u) + 4095u) / 4096u;
-    uint8_t *mem = (uint8_t *)palloc_pages_bulk(tpages);
-    if (mem) {
-        memset(mem, 0, g_t1_bytes);
-        g_t1 = mem;
-        g_t1_shadow[0] = mem + g_t1_bytes;
-        g_t1_shadow[1] = mem + 2u * g_t1_bytes;
-        memset(g_t1_shadow[0], 0, g_t1_bytes);
-        memset(g_t1_shadow[1], 0, g_t1_bytes);
-        g_force[0] = true;
-        g_force[1] = true;
-        g_backend.fb = g_t1;
-        g_backend.w = g_state.width;
-        g_backend.h = g_state.height;
-        g_backend.stride = g_state.width / 8u;
-        (void)lcdterm_reinit(&g_backend);
-    }
+    /* 6. Install new 1-bpp text frame for lcdterm */
+    g_t1_bytes = new_t1_bytes;
+    g_t1_pages = new_t1_pages;
+    memset(tmem, 0, g_t1_bytes);
+    g_t1 = tmem;
+    g_t1_shadow[0] = tmem + g_t1_bytes;
+    g_t1_shadow[1] = tmem + 2u * g_t1_bytes;
+    memset(g_t1_shadow[0], 0, g_t1_bytes);
+    memset(g_t1_shadow[1], 0, g_t1_bytes);
+    g_force[0] = true;
+    g_force[1] = true;
+    __atomic_store_n(&g_t1_due[0], true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_t1_due[1], true, __ATOMIC_RELEASE);
+    g_backend.fb = g_t1;
+    g_backend.w = g_state.width;
+    g_backend.h = g_state.height;
+    g_backend.stride = g_state.width / 8u;
+    (void)lcdterm_reinit(&g_backend);
 
-    /* 7. Restart panel */
+    /* 7. Restart panel and reset per-buffer compositor state */
     dc_write(DC_DISPLAY_PANEL_START, 0x00000001u);
     g_state.panel_started = true;
 
+    g_dirty_x0[0] = 0; g_dirty_x1[0] = g_state.width;
+    g_dirty_x0[1] = 0; g_dirty_x1[1] = g_state.width;
     g_dirty_y0[0] = 0; g_dirty_y1[0] = g_state.height;
     g_dirty_y0[1] = 0; g_dirty_y1[1] = g_state.height;
-    g_c565_nc[0] = 0;
-    g_c565_nc[1] = 0;
+    g_srf_nr[0] = 0; g_srf_nr[1] = 0;
+    g_c565_nc[0] = 0; g_c565_nc[1] = 0;
+    g_ov_on[0] = false; g_ov_on[1] = false;
+    g_cursor_last_x = -1;
+    g_cursor_last_y = -1;
+
+    /* 8. Free previous buffers */
+    if (old_front && old_fb_pages) palloc_free(old_front, old_fb_pages);
+    if (old_back && old_fb_pages) palloc_free(old_back, old_fb_pages);
+    if (old_t1 && old_t1_pages) palloc_free(old_t1, old_t1_pages);
 
     ylock_release(&g_dc_lock);
 
-    printk("[DC8200] Display mode switched to %s (%ux%u)\n",
-           jh7110_hdmi_mode_name(res), g_state.width, g_state.height);
+    {
+        int ptr_x = 0, ptr_y = 0;
+        bool ptr_shown = console_pointer_shown(&ptr_x, &ptr_y);
+        ylock_acquire(&g_dc_lock);
+        dc8200_hw_cursor_update_pos(ptr_shown, ptr_x, ptr_y);
+        ylock_release(&g_dc_lock);
+    }
+
+    printk("[DC8200] Display mode switched to %s (%ux%u @ %u Hz, stride %u B)\n",
+           jh7110_hdmi_mode_name(res), g_state.width, g_state.height, g_state.refresh_hz, g_state.stride_bytes);
     jh7110_dc8200_repaint();
     return 0;
 }
@@ -1250,6 +1777,9 @@ int jh7110_dc8200_set_mode(hdmi_resolution_t res) {
 void jh7110_dc8200_cmd_status(void) {
     ylock_acquire(&g_dc_lock);
     dc8200_state_t st = g_state;
+    uint16_t fg = g_fg, bg = g_bg;
+    bool ov_on = g_ov_hw_on;
+    int workers = g_dc_workers_active;
     ylock_release(&g_dc_lock);
 
     uint32_t loc = dc_read(DC_DISPLAY_CURRENT_LOCATION);
@@ -1259,11 +1789,8 @@ void jh7110_dc8200_cmd_status(void) {
             st.initialized ? "ONLINE" : "OFFLINE",
             st.panel_started ? "RUNNING" : "STOPPED");
     cprintf("  Hardware Rev:     0x%04x (CID: 0x%04x)\n", st.revision, st.chip_cid);
-    cprintf("  Active Scanout:   %ux%u @ 60 Hz (RGB565, stride %u B)\n",
-            st.width, st.height, st.stride_bytes);
-    ylock_acquire(&g_dc_lock);
-    uint16_t fg = g_fg, bg = g_bg;
-    ylock_release(&g_dc_lock);
+    cprintf("  Active Scanout:   %ux%u @ %u Hz (RGB565, stride %u B)\n",
+            st.width, st.height, st.refresh_hz ? st.refresh_hz : 60u, st.stride_bytes);
     cprintf("  Colours:          fg 0x%04x bg 0x%04x\n", (unsigned)fg, (unsigned)bg);
     cprintf("  Front Buffer PA:  0x%08x (VA: 0x%lx, Slot %u)\n",
             st.front_fb_pa, (unsigned long)(uintptr_t)st.front_fb, st.front_idx);
@@ -1271,8 +1798,14 @@ void jh7110_dc8200_cmd_status(void) {
             st.back_fb_pa, (unsigned long)(uintptr_t)st.back_fb, st.back_idx);
     cprintf("  Current Scanline: Y=%u, X=%u (reg 0x%08x)\n",
             (unsigned)(loc >> 16), (unsigned)(loc & 0xFFFF), (unsigned)loc);
-    cprintf("  Performance:      %u frames flipped, %u VSYNC pulses\n",
-            st.frames_flipped, st.vsync_count);
+    cprintf("  Hardware Cursor:  %s (%u updates)\n",
+            st.hw_cursor_active ? "Plane 0 (32x32 ARGB8888)" : "Software fallback",
+            st.hw_cursor_updates);
+    cprintf("  Hardware Overlay: %s\n",
+            st.hw_overlay_ready ? (ov_on ? "Plane 0 (0x1540, ACTIVE)" : "Plane 0 (0x1540, IDLE)")
+                                : "Software fallback");
+    cprintf("  Performance:      %u frames flipped, %u VSYNC pulses (%u SMP workers)\n",
+            st.frames_flipped, st.vsync_count, (unsigned)workers);
 }
 
 void jh7110_dc8200_set_colours(uint16_t ink, uint16_t paper) {
@@ -1288,6 +1821,8 @@ void jh7110_dc8200_repaint(void) {
     ylock_acquire(&g_dc_lock);
     g_force[0] = true;
     g_force[1] = true;
+    __atomic_store_n(&g_t1_due[0], true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_t1_due[1], true, __ATOMIC_RELEASE);
     ylock_release(&g_dc_lock);
 
     /* Flush and flip both buffers so neither has stale data */
@@ -1335,7 +1870,7 @@ void jh7110_dc8200_cmd_bench(void) {
         const uint8_t *src = g_t1;
         for (unsigned y = 0; y < g_state.height; y++) {
             const uint8_t *src_row = &src[y * bytes_per_row];
-            uint16_t *dst_row = &dst[y * g_state.width];
+            uint16_t *dst_row = &dst[y * g_state.stride_px];
             for (unsigned b = 0; b < bytes_per_row; b++) {
                 uint8_t val = src_row[b];
                 const uint16_t *lut = g_lut565[val];
@@ -1352,9 +1887,36 @@ void jh7110_dc8200_cmd_bench(void) {
     cprintf("  LUT Conversion:   %lu us/frame (%lu MB/s)\n",
             (unsigned long)conv_us_per_frame, (unsigned long)conv_mb_s);
 
-    /* 3. Combined Frame Throughput */
+    /* 3. 4-Core SMP Parallel L2 Flush & LUT Conversion Benchmark */
+    dc8200_smp_init();
+    ylock_acquire(&g_dc_lock);
+    int smp_cores = g_dc_workers_active + 1;
+    t0 = time_get_us();
+    for (int i = 0; i < flush_iters; i++) {
+        dc8200_smp_flush_l2(g_state.back_fb_pa, g_state.back_fb_pa + fb_bytes);
+    }
+    t1 = time_get_us();
+    uint64_t smp_flush_us = (t1 - t0) / (uint64_t)flush_iters;
+
+    t0 = time_get_us();
+    for (int it = 0; it < conv_iters; it++) {
+        dc8200_smp_convert(g_t1, g_t1_shadow[g_state.back_idx], g_state.back_fb,
+                           g_state.width / 8u, g_state.stride_px, 0, g_state.height);
+    }
+    t1 = time_get_us();
+    uint64_t smp_conv_us = (t1 - t0) / (uint64_t)conv_iters;
+    ylock_release(&g_dc_lock);
+
+    /* 4. Combined Frame Throughput (1-Core vs SMP) */
     uint64_t total_us = flush_us_per_frame + conv_us_per_frame;
     uint64_t max_fps = 1000000ULL / (total_us > 0 ? total_us : 1);
-    cprintf("  Max Render Rate:  %lu FPS (render budget: %lu us, 60Hz limit: 16666 us)\n",
-            (unsigned long)max_fps, (unsigned long)total_us);
+    uint64_t smp_total_us = smp_flush_us + smp_conv_us;
+    uint64_t smp_fps = 1000000ULL / (smp_total_us > 0 ? smp_total_us : 1);
+    uint32_t hz = g_state.refresh_hz ? g_state.refresh_hz : 60u;
+    uint32_t budget_us = 1000000u / hz;
+    cprintf("  SMP (%d-core) Flush:%lu us/frame, LUT: %lu us/frame\n",
+            smp_cores, (unsigned long)smp_flush_us, (unsigned long)smp_conv_us);
+    cprintf("  Max Render Rate:  %lu FPS (1-core: %lu us) | %lu FPS (%d-core SMP: %lu us, %uHz limit: %u us)\n",
+            (unsigned long)max_fps, (unsigned long)total_us,
+            (unsigned long)smp_fps, smp_cores, (unsigned long)smp_total_us, hz, budget_us);
 }

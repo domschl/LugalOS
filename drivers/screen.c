@@ -1508,7 +1508,7 @@ LCDTERM_UTEXT static void menu_build(screen_t *scr, uint8_t idx, int px, int y) 
     scr->menu_hl = -1;
     scr->menu_dim = scr->menu_tick = scr->menu_sep = 0;
     uint8_t f = ribbon_col_first(r, idx), e = ribbon_col_end(r, idx);
-    uint8_t full = ribbon_size_full(r);
+    ribbon_size_t full = ribbon_size_full(r);
     if (axis_y(scr)) {
         menu_add(scr, MI_ONEUP, false, w->size >= full, false);
         menu_add(scr, MI_PAIR, false, w->size < full, false);
@@ -2204,7 +2204,7 @@ void screen_init(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsigned 
 void screen_init_rot(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsigned h, bool rotates) {
     canvas1_init(&scr->cv, fb, stride, w, h);
     canvas1_init(&scr->c_backing, 0, 0, 0, 0);
-    scr->full_cols = (uint8_t)SCREEN_TEXT_COLS(w);
+    scr->full_cols = (ribbon_size_t)SCREEN_TEXT_COLS(w);
     scr->damage = 0;
     scr->store = 0;
     scr->store_ok = 0;
@@ -2248,7 +2248,7 @@ void screen_init_rot(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsig
 
     uint16_t cap_cols = (uint16_t)SCREEN_SHADOW_COLS(w, h, rotates);
     uint16_t cap_rows = (uint16_t)SCREEN_SHADOW_ROWS(w, h, rotates);
-    scr->cap_cols = (uint8_t)cap_cols;
+    scr->cap_cols = (ribbon_size_t)cap_cols;
     scr->cap_rows = (uint8_t)cap_rows;
     scr->fs_overlay = 0;
     scr->menu_type = RIBBON_WIN_EMPTY;
@@ -2298,7 +2298,7 @@ void screen_init_rot(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsig
 void screen_reorient(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsigned h) {
     uint8_t alone = 0;                               /* bit i: window i had the screen to itself */
     bool was_y = axis_y(scr);
-    uint8_t full = ribbon_size_full(&scr->ribbon);
+    ribbon_size_t full = ribbon_size_full(&scr->ribbon);
     for (uint8_t i = 0; i < scr->ribbon.count && !was_y; i++)
         scr->ribbon.wins[i].x_size = scr->ribbon.wins[i].size;    /* a stack's width, for the turn back */
     for (uint8_t i = 0; i < scr->ribbon.count; i++)
@@ -2306,12 +2306,12 @@ void screen_reorient(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsig
             alone |= (uint8_t)(1u << i);   /* alone on the screen; a stack's windows were not */
 
     canvas1_init(&scr->cv, fb, stride, w, h);
-    scr->full_cols = (uint8_t)SCREEN_TEXT_COLS(w);
+    scr->full_cols = (ribbon_size_t)SCREEN_TEXT_COLS(w);
     scr->ribbon.screen_w = (uint16_t)w;
     scr->ribbon.screen_h = (uint16_t)h;
     screen_axis_from_shape(scr);
     full = ribbon_size_full(&scr->ribbon);
-    uint8_t half = ribbon_size_half(&scr->ribbon);
+    ribbon_size_t half = ribbon_size_half(&scr->ribbon);
     for (uint8_t i = 0; i < scr->ribbon.count; i++) {
         ribbon_win_t *w = &scr->ribbon.wins[i];
         w->size = (alone & (1u << i)) ? full : half;
@@ -2455,7 +2455,7 @@ LCDTERM_UTEXT bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vid,
     }
 
     int C = (int)(scr->cv.w / 8u);
-    uint8_t text_cols = 0;
+    ribbon_size_t text_cols = 0;
     /* D7: the text side's share of the pair (drivers/ribbon.h). */
     if (layout == SCREEN_LAYOUT_SPLIT_WIDE) {
         text_cols = RIBBON_COLS_TWO_FIFTHS(scr->cv.w);
@@ -2469,13 +2469,13 @@ LCDTERM_UTEXT bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vid,
         if (8 * (C - 1 - (int)text_cols) - 14 < 4 + 24) return false;   /* no room for a canvas */
     }
 
-    uint8_t canvas_cols = (layout == SCREEN_LAYOUT_CANVAS || layout == SCREEN_LAYOUT_FULLSCREEN)
-                          ? scr->full_cols : (uint8_t)(scr->full_cols - text_cols - 2u);
+    ribbon_size_t canvas_cols = (layout == SCREEN_LAYOUT_CANVAS || layout == SCREEN_LAYOUT_FULLSCREEN)
+                                ? scr->full_cols : (ribbon_size_t)(scr->full_cols - text_cols - 2u);
     if (axis_y(scr)) {
         /* Down the screen every split is the top/bottom pair. */
         bool alone = layout == SCREEN_LAYOUT_CANVAS || layout == SCREEN_LAYOUT_FULLSCREEN;
         text_cols = alone ? 0 : ribbon_size_half(&scr->ribbon);
-        canvas_cols = alone ? ribbon_size_full(&scr->ribbon) : (uint8_t)(ribbon_size_pair(&scr->ribbon) - text_cols);
+        canvas_cols = alone ? ribbon_size_full(&scr->ribbon) : (ribbon_size_t)(ribbon_size_pair(&scr->ribbon) - text_cols);
     }
 
     int cid = -1;
@@ -3061,8 +3061,8 @@ LCDTERM_UTEXT static bool grab_move(screen_t *scr, int x, int y) {
     if (scr->grab_kind == SCREEN_GRAB_WIDTH) {
         int want = (x - fx0 + 1 - 7) / (int)FONT_CELL_W;           /* columns: a frame spans 8c + 7 px (16c + 7) */
         uint16_t sw = r->screen_w;
-        uint8_t presets[4] = { RIBBON_COLS_TWO_FIFTHS(sw), RIBBON_COLS_HALF(sw), RIBBON_COLS_TWO_THIRDS(sw), ribbon_size_full(r) };
-        uint8_t best = presets[0];
+        ribbon_size_t presets[4] = { RIBBON_COLS_TWO_FIFTHS(sw), RIBBON_COLS_HALF(sw), RIBBON_COLS_TWO_THIRDS(sw), ribbon_size_full(r) };
+        ribbon_size_t best = presets[0];
         for (unsigned k = 1; k < 4u; k++) {
             int d = want - (int)presets[k], db = want - (int)best;
             if ((d < 0 ? -d : d) < (db < 0 ? -db : db)) best = presets[k];
@@ -3851,7 +3851,11 @@ LCDTERM_UTEXT void screen_canvas_vterm(screen_t *scr, uint8_t vid, const uint8_t
             reply[0] = 0;
             reply[1] = w->type;
             reply[2] = w->vterm_id;
+#if RIBBON_MAX_COLS > 255u
+            reply[3] = (uint8_t)(w->size > 255u ? 255u : w->size);
+#else
             reply[3] = w->size;
+#endif
             int32_t m0 = w->m0, m1 = w->m1;
             if (i == fs_win(scr)) { m0 = 0; m1 = (int32_t)scr->cv.w + 1; }   /* full screen: content the screen's width */
             reply[4] = (uint8_t)(m0 & 0xff);

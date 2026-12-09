@@ -16,6 +16,7 @@ typedef enum {
     HDMI_RES_1920_1080P_60HZ = 1,
     HDMI_RES_2560_1440P_60HZ = 2,
     HDMI_RES_3840_2160P_30HZ = 3,
+    HDMI_RES_3440_1440P_50HZ = 4,
 } hdmi_resolution_t;
 
 typedef struct {
@@ -38,6 +39,8 @@ typedef struct {
 int  jh7110_hdmi_init(void);
 int  jh7110_hdmi_set_mode(hdmi_resolution_t res);
 const char *jh7110_hdmi_mode_name(hdmi_resolution_t res);
+uint8_t jh7110_hdmi_mode_refresh_hz(hdmi_resolution_t res);
+void    jh7110_hdmi_mode_sync_pol(hdmi_resolution_t res, bool *hsync_pos, bool *vsync_pos);
 
 /* Check monitor connection and status */
 bool jh7110_hdmi_is_connected(void);

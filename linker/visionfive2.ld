@@ -5,7 +5,7 @@ MEMORY
 {
     /* Stock OpenSBI v1.0 reserves 0x40000000..0x4007FFFF. Loading at 0x40200000
      * matches the standard 2 MB superpage alignment expected by U-Boot's booti. */
-    RAM (rwx) : ORIGIN = 0x40200000, LENGTH = 128M
+    RAM (rwx) : ORIGIN = 0x40200000, LENGTH = 256M
 }
 
 SECTIONS

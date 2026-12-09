@@ -112,8 +112,8 @@ static const hdmi_phy_reg_t k_pll_cfg_1440p[] = {
     {0x1a0, 0x00},
 };
 
-/* PLL configuration for 4K30 (3840x2160 @ 30 Hz, 297.0 MHz pixel clock) */
-static const hdmi_phy_reg_t k_pll_cfg_4k30[] = {
+/* PLL configuration for 297.0 MHz pixel clock (3440x1440p50 & 4K30) */
+static const hdmi_phy_reg_t k_pll_cfg_297m[] = {
     {0x1a0, 0x01},
     {0x1aa, 0x0f},
     {0x1a1, 0x01},
@@ -141,6 +141,9 @@ typedef struct {
     uint32_t pix_clk_khz;
     uint8_t  pix_div;
     uint8_t  vic;
+    uint8_t  refresh_hz;
+    bool     hsync_pos;
+    bool     vsync_pos;
     const char *name;
     const hdmi_phy_reg_t *pll_cfg;
     size_t pll_cfg_count;
@@ -150,26 +153,37 @@ static const hdmi_mode_desc_t k_hdmi_modes[] = {
     [HDMI_RES_1280_720P_60HZ] = {
         .h_active = 1280, .h_sync_start = 1390, .h_sync_end = 1430, .h_total = 1650,
         .v_active = 720,  .v_sync_start = 725,  .v_sync_end = 730,  .v_total = 750,
-        .pix_clk_khz = 74250, .pix_div = 16, .vic = 4, .name = "720p60",
+        .pix_clk_khz = 74250, .pix_div = 16, .vic = 4, .refresh_hz = 60,
+        .hsync_pos = true, .vsync_pos = true, .name = "720p60",
         .pll_cfg = k_pll_cfg_720p, .pll_cfg_count = sizeof(k_pll_cfg_720p)/sizeof(k_pll_cfg_720p[0])
     },
     [HDMI_RES_1920_1080P_60HZ] = {
         .h_active = 1920, .h_sync_start = 2008, .h_sync_end = 2052, .h_total = 2200,
         .v_active = 1080, .v_sync_start = 1084, .v_sync_end = 1089, .v_total = 1125,
-        .pix_clk_khz = 148500, .pix_div = 8, .vic = 16, .name = "1080p60",
+        .pix_clk_khz = 148500, .pix_div = 8, .vic = 16, .refresh_hz = 60,
+        .hsync_pos = true, .vsync_pos = true, .name = "1080p60",
         .pll_cfg = k_pll_cfg_1080p, .pll_cfg_count = sizeof(k_pll_cfg_1080p)/sizeof(k_pll_cfg_1080p[0])
     },
     [HDMI_RES_2560_1440P_60HZ] = {
         .h_active = 2560, .h_sync_start = 2608, .h_sync_end = 2640, .h_total = 2720,
         .v_active = 1440, .v_sync_start = 1443, .v_sync_end = 1448, .v_total = 1481,
-        .pix_clk_khz = 241500, .pix_div = 5, .vic = 0, .name = "1440p60",
+        .pix_clk_khz = 241500, .pix_div = 5, .vic = 0, .refresh_hz = 60,
+        .hsync_pos = true, .vsync_pos = false, .name = "1440p60",
         .pll_cfg = k_pll_cfg_1440p, .pll_cfg_count = sizeof(k_pll_cfg_1440p)/sizeof(k_pll_cfg_1440p[0])
     },
     [HDMI_RES_3840_2160P_30HZ] = {
         .h_active = 3840, .h_sync_start = 4016, .h_sync_end = 4104, .h_total = 4400,
         .v_active = 2160, .v_sync_start = 2168, .v_sync_end = 2178, .v_total = 2250,
-        .pix_clk_khz = 297000, .pix_div = 4, .vic = 95, .name = "4K30",
-        .pll_cfg = k_pll_cfg_4k30, .pll_cfg_count = sizeof(k_pll_cfg_4k30)/sizeof(k_pll_cfg_4k30[0])
+        .pix_clk_khz = 297000, .pix_div = 4, .vic = 95, .refresh_hz = 30,
+        .hsync_pos = true, .vsync_pos = true, .name = "4K30",
+        .pll_cfg = k_pll_cfg_297m, .pll_cfg_count = sizeof(k_pll_cfg_297m)/sizeof(k_pll_cfg_297m[0])
+    },
+    [HDMI_RES_3440_1440P_50HZ] = {
+        .h_active = 3440, .h_sync_start = 3616, .h_sync_end = 3704, .h_total = 3960,
+        .v_active = 1440, .v_sync_start = 1448, .v_sync_end = 1458, .v_total = 1500,
+        .pix_clk_khz = 297000, .pix_div = 4, .vic = 0, .refresh_hz = 50,
+        .hsync_pos = true, .vsync_pos = false, .name = "3440x1440p50",
+        .pll_cfg = k_pll_cfg_297m, .pll_cfg_count = sizeof(k_pll_cfg_297m)/sizeof(k_pll_cfg_297m[0])
     },
 };
 
@@ -407,9 +421,11 @@ static void jh7110_hdmi_parse_edid(const uint8_t *edid, hdmi_monitor_info_t *inf
     }
 
     /* Target resolution selection based on native DTD.
-     * Default to 1080p60 for optimal 60 Hz desktop framerate, crisp 238-column UI,
-     * and smooth graphics. High-DPI modes (1440p, 4K30) can be selected via `display mode`. */
-    if (info->active_w >= 1920 && info->active_h >= 1080) {
+     * Auto-select native 3440x1440p50 on UWQHD monitors; otherwise default to
+     * 1080p60 (or 720p60). 1440p60 and 4K30 can be selected via `display mode`. */
+    if (info->active_w == 3440 && info->active_h == 1440) {
+        info->target_res = HDMI_RES_3440_1440P_50HZ;
+    } else if (info->active_w >= 1920 && info->active_h >= 1080) {
         info->target_res = HDMI_RES_1920_1080P_60HZ;
     } else {
         info->target_res = HDMI_RES_1280_720P_60HZ;
@@ -489,7 +505,8 @@ static int jh7110_hdmi_configure_phy(hdmi_resolution_t res) {
     hdmi_writeb(0x52u, 0x00u);
 
     /* 7. Configure external video receiver timing (accepts parallel stream from DC8200) */
-    hdmi_writeb(0x08u, 0x0Du); /* EXTERNAL_VIDEO(1) | HSYNC_POS | VSYNC_POS */
+    uint8_t reg08 = (uint8_t)(0x01u | (m->hsync_pos ? 0x04u : 0x00u) | (m->vsync_pos ? 0x08u : 0x00u));
+    hdmi_writeb(0x08u, reg08); /* EXTERNAL_VIDEO(1) | per-mode HSYNC/VSYNC polarity */
     hdmi_writeb(0x09u, (uint8_t)(m->h_total & 0xFFu));
     hdmi_writeb(0x0Au, (uint8_t)((m->h_total >> 8) & 0xFFu));
     uint16_t h_blank = m->h_total - m->h_active;
@@ -615,6 +632,19 @@ const char *jh7110_hdmi_mode_name(hdmi_resolution_t res) {
     return k_hdmi_modes[res].name;
 }
 
+uint8_t jh7110_hdmi_mode_refresh_hz(hdmi_resolution_t res) {
+    if ((unsigned)res >= sizeof(k_hdmi_modes) / sizeof(k_hdmi_modes[0])) return 60u;
+    return k_hdmi_modes[res].refresh_hz;
+}
+
+void jh7110_hdmi_mode_sync_pol(hdmi_resolution_t res, bool *hsync_pos, bool *vsync_pos) {
+    if ((unsigned)res >= sizeof(k_hdmi_modes) / sizeof(k_hdmi_modes[0])) {
+        res = HDMI_RES_1920_1080P_60HZ;
+    }
+    if (hsync_pos) *hsync_pos = k_hdmi_modes[res].hsync_pos;
+    if (vsync_pos) *vsync_pos = k_hdmi_modes[res].vsync_pos;
+}
+
 bool jh7110_hdmi_is_connected(void) {
     return g_hdmi_info.connected;
 }
@@ -631,12 +661,15 @@ void jh7110_hdmi_cmd_status(void) {
     cprintf("  Driver State:     %s\n", g_hdmi_initialized ? "ONLINE" : "OFFLINE");
     cprintf("  Hot Plug Detect:  %s (status=0x%02x, gpio15=%u)\n",
             ((st & HDMI_STATUS_HOTPLUG) || gpio_hpd) ? "CONNECTED" : "DISCONNECTED", st, gpio_hpd ? 1 : 0);
+    hdmi_resolution_t active = g_hdmi_info.target_res;
+    if ((unsigned)active >= sizeof(k_hdmi_modes) / sizeof(k_hdmi_modes[0])) {
+        active = HDMI_RES_1920_1080P_60HZ;
+    }
+    const hdmi_mode_desc_t *m = &k_hdmi_modes[active];
     cprintf("  Resolution:       %ux%u @ %u Hz (%s)\n",
-            g_hdmi_info.active_w, g_hdmi_info.active_h,
-            (g_hdmi_info.target_res == HDMI_RES_3840_2160P_30HZ) ? 30 : 60,
-            jh7110_hdmi_mode_name(g_hdmi_info.target_res));
+            m->h_active, m->v_active, m->refresh_hz, m->name);
     cprintf("  Pixel Clock:      %u.%03u MHz\n",
-            g_hdmi_info.pixel_clock_khz / 1000u, g_hdmi_info.pixel_clock_khz % 1000u);
+            m->pix_clk_khz / 1000u, m->pix_clk_khz % 1000u);
     cprintf("  Monitor Size:     %u cm x %u cm (%u DPI)\n",
             g_hdmi_info.width_cm, g_hdmi_info.height_cm, g_hdmi_info.dpi);
     if (g_hdmi_info.edid_valid) {
@@ -666,10 +699,11 @@ void jh7110_hdmi_cmd_edid(void) {
             g_hdmi_info.pixel_clock_khz / 1000u, g_hdmi_info.pixel_clock_khz % 1000u);
     cprintf("Raw EDID Hex Dump:\n");
     for (int r = 0; r < 128; r += 16) {
-        cprintf("  %02x: ", r);
-        for (int c = 0; c < 16; c++) {
-            cprintf("%02x ", g_hdmi_info.raw_edid[r + c]);
+        char line[80];
+        int pos = ksnprintf(line, sizeof(line), "  %02x:", r);
+        for (int c = 0; c < 16 && pos < (int)sizeof(line) - 4; c++) {
+            pos += ksnprintf(line + pos, sizeof(line) - (size_t)pos, " %02x", g_hdmi_info.raw_edid[r + c]);
         }
-        cprintf("\n");
+        cprintf("%s\n", line);
     }
 }

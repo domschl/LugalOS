@@ -65,6 +65,14 @@
 #endif
 #endif
 
+#if (defined(__riscv_xlen) && (__riscv_xlen == 64)) || defined(LUGALOS_HOST_TEST)
+typedef uint16_t ribbon_size_t;
+#define RIBBON_MAX_COLS 512u
+#else
+typedef uint8_t ribbon_size_t;
+#define RIBBON_MAX_COLS 240u
+#endif
+
 #define RIBBON_BORDER_PAD          (FONT_CELL_W == 16u ? 12 : 4)
 
 /* A terminal is never narrower than this (ribbon_layout() widens it). A
@@ -72,11 +80,11 @@
  * left of the pair, or the split is refused: only on screens far smaller
  * than either panel -- at 800 and 1024 the smallest share is 38. */
 #define RIBBON_TERM_MIN_COLS       (FONT_CELL_W == 16 ? 12u : 20u)
-#define RIBBON_COLS_FULL(w)        (((unsigned)(w) / (unsigned)FONT_CELL_W - 2u > 240u) ? 240u : (uint8_t)((unsigned)(w) / (unsigned)FONT_CELL_W - 2u))
-#define RIBBON_COLS_PAIR(w)        (((unsigned)(w) / (unsigned)FONT_CELL_W - 4u > 238u) ? 238u : ((unsigned)(w) / (unsigned)FONT_CELL_W - 4u))
-#define RIBBON_COLS_TWO_THIRDS(w)  ((uint8_t)(2u * RIBBON_COLS_PAIR(w) / 3u))
-#define RIBBON_COLS_HALF(w)        ((uint8_t)(RIBBON_COLS_PAIR(w) / 2u))
-#define RIBBON_COLS_TWO_FIFTHS(w)  ((uint8_t)(2u * RIBBON_COLS_PAIR(w) / 5u))
+#define RIBBON_COLS_FULL(w)        (((unsigned)(w) / (unsigned)FONT_CELL_W - 2u > RIBBON_MAX_COLS) ? (ribbon_size_t)RIBBON_MAX_COLS : (ribbon_size_t)((unsigned)(w) / (unsigned)FONT_CELL_W - 2u))
+#define RIBBON_COLS_PAIR(w)        (((unsigned)(w) / (unsigned)FONT_CELL_W - 4u > (RIBBON_MAX_COLS - 2u)) ? (ribbon_size_t)(RIBBON_MAX_COLS - 2u) : (ribbon_size_t)((unsigned)(w) / (unsigned)FONT_CELL_W - 4u))
+#define RIBBON_COLS_TWO_THIRDS(w)  ((ribbon_size_t)(2u * (unsigned)RIBBON_COLS_PAIR(w) / 3u))
+#define RIBBON_COLS_HALF(w)        ((ribbon_size_t)((unsigned)RIBBON_COLS_PAIR(w) / 2u))
+#define RIBBON_COLS_TWO_FIFTHS(w)  ((ribbon_size_t)(2u * (unsigned)RIBBON_COLS_PAIR(w) / 5u))
 
 typedef enum {
     RIBBON_WIN_EMPTY    = 0,
@@ -124,11 +132,11 @@ enum {
 typedef struct {
     uint8_t  type;       /* ribbon_win_type_t */
     uint8_t  vterm_id;   /* for RIBBON_WIN_TERM: associated vterm ID */
-    uint8_t  size;       /* along the major axis: text columns (X) or rows (Y) */
+    ribbon_size_t size;  /* along the major axis: text columns (X) or rows (Y) */
     uint8_t  flags;      /* RIBBON_FLAG_* */
     int16_t  owner_pid;  /* owning process PID, or -1 if unowned/kernel */
     uint8_t  share;      /* in a stack: RIBBON_SHARE_* */
-    uint8_t  x_size;     /* down a portrait screen: its column's width across, for the turn back */
+    ribbon_size_t x_size; /* down a portrait screen: its column's width across, for the turn back */
     int32_t  m0;         /* the frame's first pixel along the major axis, in ribbon coordinates */
     int32_t  m1;         /* ... and its last (the 2 px shadow follows) */
     char     title[RIBBON_TITLE_MAX];  /* window title */
@@ -174,16 +182,16 @@ bool ribbon_set_axis(ribbon_t *r, uint8_t axis, uint16_t y_pad0, uint16_t y_extr
 
 /* Sizes along the major axis: one window alone (full), two side by side or
  * one above the other (pair: their sizes add up to it), and half a pair. */
-uint8_t ribbon_size_full(const ribbon_t *r);
-uint8_t ribbon_size_pair(const ribbon_t *r);
-uint8_t ribbon_size_half(const ribbon_t *r);
+ribbon_size_t ribbon_size_full(const ribbon_t *r);
+ribbon_size_t ribbon_size_pair(const ribbon_t *r);
+ribbon_size_t ribbon_size_half(const ribbon_t *r);
 
 /* Recompute m0 and m1 for all windows in sequence */
 void ribbon_layout(ribbon_t *r);
 
 /* Insert a new window at idx (0..count). If idx >= count, appends at count.
  * Returns the index where the window was placed, or -1 if full. */
-int ribbon_insert(ribbon_t *r, uint8_t idx, uint8_t type, uint8_t vterm_id, uint8_t size, const char *title);
+int ribbon_insert(ribbon_t *r, uint8_t idx, uint8_t type, uint8_t vterm_id, ribbon_size_t size, const char *title);
 
 /* Remove window at idx. Returns true on success. */
 bool ribbon_remove(ribbon_t *r, uint8_t idx);
@@ -296,7 +304,7 @@ bool ribbon_height(ribbon_t *r, int dir);
  * across, rows down); its height preset in its stack (RIBBON_SHARE_THIRD
  * .. _TWO_THIRDS). And the preset window idx's rows match now, or
  * RIBBON_NONE (alone, or a share no preset gives). */
-bool    ribbon_set_width(ribbon_t *r, uint8_t size);
+bool    ribbon_set_width(ribbon_t *r, ribbon_size_t size);
 bool    ribbon_set_height(ribbon_t *r, uint8_t share);
 uint8_t ribbon_share_now(const ribbon_t *r, uint8_t idx);
 

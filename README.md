@@ -49,7 +49,7 @@
 
 | Preset Name | Architecture | SoC / Board | Clock | RAM & Cache | Display & UI | Storage & Net | Role |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`visionfive2`** | RV64GC (4x U74) | StarFive VisionFive 2 v1.3B | 1.5 GHz | 8 GiB LPDDR4 (Sv39 MMU) | 1920x1080 HDMI (DC8200) | M.2 NVMe, SDIO1, GbE, xHCI USB 3 | 64-bit Desktop Workstation |
+| **`visionfive2`** | RV64GC (4x U74) | StarFive VisionFive 2 v1.3B | 1.5 GHz | 8 GiB LPDDR4 (Sv39 MMU) | Up to 3440x1440 HDMI (DC8200) | M.2 NVMe, SDIO1, GbE, xHCI USB 3 | 64-bit Desktop Workstation |
 | **`rp2350-terminal`** | RV32 Hazard3 | Waveshare RP2350-LCD-7 | 150 MHz | 520 KB SRAM + 8 MB PSRAM | 7" 800x480 RGB LCD, GT911 Touch | SD/SPI, Dual CDC USB | Workstation Terminal |
 | **`esp32p4-lcd7b`** | RV32 Dual-Core | ESP32-P4-WIFI6-LCD-7B (rev v3.2) | 400 MHz | 768 KB L2MEM + 32 MB PSRAM | 7" 1024x600 MIPI-DSI, GT911 Touch | SDMMC, USB Host, Wi-Fi 6 | High-Perf Ribbon Workstation |
 | **`esp32p4-tab5`** | RV32 Dual-Core | M5Stack Tab5 (rev v1.3) | 360-400 MHz | 768 KB L2MEM + 32 MB PSRAM | 5" 720x1280 MIPI-DSI, ST7121 Touch | SDMMC, USB Host, Dual Expander | 5" Portable Tablet / Reader |

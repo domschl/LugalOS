@@ -16,10 +16,12 @@
 
 void cursor_init(void);
 
-/* The cursor onto fb (fb_w x fb_h RGB565), first taken off where fb had it. */
+/* The cursor onto fb (fb_w x fb_h RGB565, stride_px pixels/row), first taken off where fb had it. */
 void cursor_render(uint16_t *fb, unsigned fb_w, unsigned fb_h);
+void cursor_render_stride(uint16_t *fb, unsigned fb_w, unsigned fb_h, unsigned stride_px);
 /* The cursor taken off fb, what was under it put back. */
 void cursor_restore(uint16_t *fb, unsigned fb_w, unsigned fb_h);
+void cursor_restore_stride(uint16_t *fb, unsigned fb_w, unsigned fb_h, unsigned stride_px);
 
 /* What puts back fb's pixels under a cursor at (x, y), when the backend can
  * redraw them from its own source (the 1-bpp terminal frame); without one,

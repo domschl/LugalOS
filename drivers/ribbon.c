@@ -105,25 +105,25 @@ LCDTERM_UTEXT static int32_t ax_len(const ribbon_t *r) {
     return AXIS_Y(r) ? (int32_t)r->screen_h : (int32_t)r->screen_w;
 }
 
-LCDTERM_UTEXT uint8_t ribbon_size_full(const ribbon_t *r) {
+LCDTERM_UTEXT ribbon_size_t ribbon_size_full(const ribbon_t *r) {
     if (!r) return 1;
     if (AXIS_Y(r)) return r->y_full ? r->y_full : 1u;
     return RIBBON_COLS_FULL(r->screen_w);
 }
 
-LCDTERM_UTEXT uint8_t ribbon_size_pair(const ribbon_t *r) {
+LCDTERM_UTEXT ribbon_size_t ribbon_size_pair(const ribbon_t *r) {
     if (!r) return 2;
     if (AXIS_Y(r)) {
         /* Two windows and the gap in the length one window takes alone. */
         int32_t px = ax_cell(r) * (int32_t)ribbon_size_full(r) - ax_extra(r) - RIBBON_GAP;
         int32_t units = px / ax_cell(r);
-        return (uint8_t)(units < 2 * (int32_t)RIBBON_ROWS_MIN ? 2 * (int32_t)RIBBON_ROWS_MIN : units);
+        return (ribbon_size_t)(units < 2 * (int32_t)RIBBON_ROWS_MIN ? 2 * (int32_t)RIBBON_ROWS_MIN : units);
     }
-    return (uint8_t)RIBBON_COLS_PAIR(r->screen_w);
+    return RIBBON_COLS_PAIR(r->screen_w);
 }
 
-LCDTERM_UTEXT uint8_t ribbon_size_half(const ribbon_t *r) {
-    return (uint8_t)(ribbon_size_pair(r) / 2u);
+LCDTERM_UTEXT ribbon_size_t ribbon_size_half(const ribbon_t *r) {
+    return (ribbon_size_t)(ribbon_size_pair(r) / 2u);
 }
 
 /* --- Columns ---------------------------------------------------------------
@@ -228,7 +228,7 @@ LCDTERM_UTEXT void ribbon_layout(ribbon_t *r) {
     if (!r) return;
     int32_t cur = ax_pad0(r);
     int32_t cell = ax_cell(r), extra = ax_extra(r);
-    uint8_t max_size = ribbon_size_full(r);
+    ribbon_size_t max_size = ribbon_size_full(r);
     if (r->count > 0) r->wins[0].flags &= (uint8_t)~RIBBON_FLAG_STACKED;
     for (uint8_t i = 0; i < r->count; i++) {
         ribbon_win_t *w = &r->wins[i];
@@ -242,8 +242,8 @@ LCDTERM_UTEXT void ribbon_layout(ribbon_t *r) {
             w->m1 = above->m1;
             continue;
         }
-        uint8_t size = w->size;
-        uint8_t min_size = AXIS_Y(r) ? RIBBON_ROWS_MIN : (w->type == RIBBON_WIN_TERM ? RIBBON_TERM_MIN_COLS : 1u);
+        ribbon_size_t size = w->size;
+        ribbon_size_t min_size = AXIS_Y(r) ? RIBBON_ROWS_MIN : (w->type == RIBBON_WIN_TERM ? RIBBON_TERM_MIN_COLS : 1u);
         if (size < min_size) size = min_size;
         if (size > max_size) size = max_size;
         w->size = size;
@@ -289,7 +289,7 @@ LCDTERM_UTEXT int32_t ribbon_compute_viewport(const ribbon_t *r, uint8_t idx, in
     return target;
 }
 
-LCDTERM_UTEXT int ribbon_insert(ribbon_t *r, uint8_t idx, uint8_t type, uint8_t vterm_id, uint8_t size, const char *title) {
+LCDTERM_UTEXT int ribbon_insert(ribbon_t *r, uint8_t idx, uint8_t type, uint8_t vterm_id, ribbon_size_t size, const char *title) {
     if (!r || r->count >= RIBBON_MAX_WINDOWS) return -1;
     if (idx > r->count) idx = r->count;
     while (idx < r->count && STACKED(r, idx)) idx++;   /* a new window starts a column, after this one */
@@ -474,7 +474,7 @@ LCDTERM_UTEXT bool ribbon_focus_step(ribbon_t *r, int dir) {
 }
 
 /* A width for the active window's column (every window in it). */
-LCDTERM_UTEXT static void col_set_size(ribbon_t *r, uint8_t size) {
+LCDTERM_UTEXT static void col_set_size(ribbon_t *r, ribbon_size_t size) {
     uint8_t a = r->active_idx;
     for (uint8_t i = ribbon_col_first(r, a), e = ribbon_col_end(r, a); i < e; i++) r->wins[i].size = size;
     settle(r);
@@ -483,17 +483,17 @@ LCDTERM_UTEXT static void col_set_size(ribbon_t *r, uint8_t size) {
 LCDTERM_UTEXT bool ribbon_resize_active(ribbon_t *r, bool expand) {
     if (!r || r->count == 0 || r->active_idx >= r->count) return false;
     ribbon_win_t *w = &r->wins[r->active_idx];
-    uint8_t cur = w->size;
-    uint8_t next = cur;
-    uint8_t full = ribbon_size_full(r);
-    uint8_t half = ribbon_size_half(r);
+    ribbon_size_t cur = w->size;
+    ribbon_size_t next = cur;
+    ribbon_size_t full = ribbon_size_full(r);
+    ribbon_size_t half = ribbon_size_half(r);
 
     if (AXIS_Y(r)) {
         /* Down the screen: one window alone, or one of a pair. */
         next = expand ? (cur < half ? half : full) : (cur > half ? half : cur);
     } else {
-        uint8_t c2_5 = RIBBON_COLS_TWO_FIFTHS(r->screen_w);
-        uint8_t c2_3 = RIBBON_COLS_TWO_THIRDS(r->screen_w);
+        ribbon_size_t c2_5 = RIBBON_COLS_TWO_FIFTHS(r->screen_w);
+        ribbon_size_t c2_3 = RIBBON_COLS_TWO_THIRDS(r->screen_w);
         if (expand) {
             if (cur < c2_5) next = c2_5;
             else if (cur < half) next = half;
@@ -515,7 +515,7 @@ LCDTERM_UTEXT bool ribbon_cycle_active(ribbon_t *r) {
     if (!r || r->count == 0 || r->active_idx >= r->count) return false;
     if (ribbon_resize_active(r, true)) return true;
     ribbon_win_t *w = &r->wins[r->active_idx];
-    uint8_t first = AXIS_Y(r) ? ribbon_size_half(r) : RIBBON_COLS_TWO_FIFTHS(r->screen_w);
+    ribbon_size_t first = AXIS_Y(r) ? ribbon_size_half(r) : RIBBON_COLS_TWO_FIFTHS(r->screen_w);
     if (w->size == first) return false;
     col_set_size(r, first);
     return true;
@@ -581,7 +581,7 @@ LCDTERM_UTEXT bool ribbon_move_stack(ribbon_t *r, int dir) {
     return false;
 }
 
-LCDTERM_UTEXT bool ribbon_set_width(ribbon_t *r, uint8_t size) {
+LCDTERM_UTEXT bool ribbon_set_width(ribbon_t *r, ribbon_size_t size) {
     if (!r || r->active_idx >= r->count || size == 0) return false;
     col_set_size(r, size);
     return true;
@@ -915,6 +915,10 @@ void ribbon_selftest(void) {
     bool round = ribbon_cycle_active(&r) && r.wins[0].size == 49 && ribbon_cycle_active(&r) &&
                  r.wins[0].size == 62 && ribbon_cycle_active(&r) && r.wins[0].size == 82;
     st_expect("Cmd+R at 1024: 126 -> 49 -> 62 -> 82, round", round, &fails);
+#if RIBBON_MAX_COLS >= 428
+    st_expect("UWQHD at 3440: full 428, half 213",
+              RIBBON_COLS_FULL(3440) == 428 && RIBBON_COLS_HALF(3440) == 213, &fails);
+#endif
 
     /* Stacks, at the RP2350-LCD-7's geometry (800 x 480, 16 px rows, windows
      * from y 22, 20 px of title bar and borders besides the rows, 27 rows

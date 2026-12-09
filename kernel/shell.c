@@ -7777,10 +7777,12 @@ static void parse_and_eval_cmd(const char *cmd_line) {
             res = HDMI_RES_1280_720P_60HZ;
         } else if (strcmp(m, "1440p") == 0 || strcmp(m, "1440p60") == 0) {
             res = HDMI_RES_2560_1440P_60HZ;
+        } else if (strcmp(m, "uwqhd") == 0 || strcmp(m, "3440x1440") == 0 || strcmp(m, "wide") == 0) {
+            res = HDMI_RES_3440_1440P_50HZ;
         } else if (strcmp(m, "4k") == 0 || strcmp(m, "4k30") == 0 || strcmp(m, "2160p") == 0) {
             res = HDMI_RES_3840_2160P_30HZ;
         } else {
-            cprintf("Usage: display mode [1080p|1440p|4k30|720p]\n");
+            cprintf("Usage: display mode [720p|1080p|1440p|uwqhd|4k30]\n");
             return;
         }
         if (jh7110_dc8200_set_mode(res) == 0) {

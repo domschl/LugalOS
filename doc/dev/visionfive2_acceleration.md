@@ -29,17 +29,20 @@ The StarFive JH7110 SoC integrates an **Imagination PowerVR BXS-4-64 MC1** GPU c
 
 The VeriSilicon DC8200 display processor provides native hardware offloading that relieves the CPU from scanout rasterization and compositing overhead:
 
-### 1. Hardware Cursor Engine 0 (`0x1468u`)
+### 1. Hardware Cursor Engine 0 (`0x1468u`, `0x146Cu`, `0x1470u`)
 * The DC8200 incorporates dedicated hardware cursor planes (Cursor 0 at `0x1468u`, Cursor 1 at `0x24E8u`).
-* When active, a 16x16 or 32x32 cursor sprite is stored directly in the display controller's SRAM.
-* Moving the mouse updates the cursor position registers (`0x1470u` / `DC_DISPLAY_CURSOR0_XY`) in hardware during VBLANK.
-* The hardware mixer overlays the cursor over the active scanout plane at scanout time, eliminating dirty rectangle tracking, background save/restore buffers, and CPU blit operations.
+* Cursor 0 is configured with a 32x32 ARGB8888 sprite (`DC_CURSOR_CONFIG = 0x0Eu`) in a 4 KB L2-flushed DMA buffer (`0x146Cu`).
+* Moving the USB mouse updates `DC_CURSOR_LOCATION` (`0x1470u`) in-place, eliminating Layer-0 dirty tracking, background save/restore, L2 flushes, and page flips.
 
-### 2. Multi-Plane Overlay Compositing
+### 2. Multi-Plane Overlay Compositing & 4-Core SMP Flush
 * The DC8200 supports multiple independent overlay planes:
-  * **Layer 0 (Base Scanout Plane):** Full-screen desktop workspace (1080p, 1440p, or 4K RGB565).
-  * **Layer 1 (Overlay Plane, `0x1540u`):** Hardware popup menus, modals, or on-screen keyboard rendered independently without dirtying the desktop window buffer.
-  * **Polyphase Scaling Filters (`0x2500u..0x2510u`):** Hardware Lanczos/bicubic polyphase filter engines enabling real-time upscaling (e.g. 1080p to 4K) with zero CPU cycles.
+  * **Layer 0 (Base Scanout Plane):** Full-screen desktop workspace (1080p60, 1440p60, native `3440x1440p50` UWQHD with 128-byte aligned `6912 B` stride, or 4K30 RGB565).
+  * **Layer 1 (Overlay Plane 0, `0x1540u`):** Hardware popup menus and full-screen hints rendered into a dedicated 1 MB RGB565 overlay buffer (`0x15C0u`-`0x17C0u`, opaque `BLEND_PIXEL_NONE` `0x3548u`) without dirtying Layer 0.
+  * **Horizontal Dirty Spans & 4-Core SMP Parallel Flush:** Narrow edits convert and `Flush64` only `[x0..x1]` byte spans using alignment-safe 64-bit diff scanning (for non-8-byte-aligned strides such as `430 B` at `3440px`) and `uintptr_t` word scrolling (`drivers/fbtext.c`); large/full-frame updates dispatch across persistent worker tasks (`dc_w1`..`dc_w3` on Harts 2..4) plus Hart 1.
+  * **Deferred Paced Terminal Flush:** `jh7110_dc8200_term_flush()` marks per-buffer dirty flags and defers 1-bpp conversion to `dc8200_pacer_task()` (`lcdflush`), keeping `console_lock` holds under `1 ms` typical (`9.497 ms` max at boot).
+  * **Measured VisionFive 2 DC8200 Pipeline Throughput (`display bench`):**
+    * `1920x1080` (4,050 KB): 1-core `5,861 us` (170 FPS) -> **4-core SMP `3,409 us` (293 FPS)**.
+    * `3440x1440` (9,720 KB): 1-core `14,865-15,129 us` (66-67 FPS) -> **4-core SMP `9,155-9,255 us` (108-109 FPS)** vs `20,000 us` 50 Hz frame budget.
 
 ---
 

@@ -17,6 +17,9 @@ typedef struct {
     uint16_t width;
     uint16_t height;
     uint16_t stride_bytes;
+    uint16_t stride_px;
+    uint8_t  refresh_hz;
+    hdmi_resolution_t active_res;
     uint8_t  front_idx;
     uint8_t  back_idx;
     uint32_t front_fb_pa;
@@ -27,6 +30,9 @@ typedef struct {
     uint32_t vsync_count;
     uint32_t revision;
     uint32_t chip_cid;
+    bool     hw_cursor_active;
+    uint32_t hw_cursor_updates;
+    bool     hw_overlay_ready;
 } dc8200_state_t;
 
 /* Bring up DC8200 display controller, VTG, and Layer 0 DMA scanout */

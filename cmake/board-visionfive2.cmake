@@ -5,9 +5,9 @@
 set(CONFIG_BOARD_DESC        "StarFive VisionFive 2 v1.3B (JH7110)")
 
 # Fast page zone: 8192 pages = 32 MB in main DRAM above _kernel_end.
-# Bulk page zone: 16384 pages = 64 MB right above the fast zone.
+# Bulk page zone: 32768 pages = 128 MB right above the fast zone.
 set(CONFIG_PALLOC_MAX_PAGES  8192)
-set(CONFIG_PALLOC_BULK_PAGES 16384)
+set(CONFIG_PALLOC_BULK_PAGES 32768)
 
 # DesignWare DW-APB-UART0 at 0x10000000 (32-bit registers on 4-byte stride,
 # PLIC source 32). Clocks and pinmux are configured by SPL/U-Boot (24 MHz).

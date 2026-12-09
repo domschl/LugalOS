@@ -694,9 +694,43 @@ int lcdterm_init(const lcdterm_backend_t *be) {
 }
 
 int lcdterm_reinit(const lcdterm_backend_t *be) {
-    if (!be || !be->fb || !g_scr) return -1;
+    if (!be || !be->fb || !g_scr || (be->w % 8u) != 0) return -1;
     g_be = be;
-    screen_reorient(g_scr, be->fb, be->stride, be->w, be->h);
+
+    uint32_t need_state_pages = pow2_pages(SCREEN_BYTES_ROT(be->w, be->h, be->rotates), STATE_PAGES_MIN);
+    uint32_t need_state_bytes = need_state_pages * 4096u;
+    uint32_t need_block_pages = pow2_pages(need_state_bytes + SCREEN_STORE_BYTES(be->w, be->h),
+                                           STORE_BLOCK_PAGES_MIN);
+    uint16_t need_cols = (uint16_t)SCREEN_SHADOW_COLS(be->w, be->h, be->rotates);
+    uint16_t need_rows = (uint16_t)SCREEN_SHADOW_ROWS(be->w, be->h, be->rotates);
+
+    if (need_state_bytes > g_state_bytes || (need_block_pages * 4096u) > g_scr_bytes ||
+        need_cols > g_scr->cap_cols || need_rows > g_scr->cap_rows) {
+        screen_t *new_scr = (screen_t *)palloc_pages_bulk_aligned(need_block_pages, need_block_pages);
+        if (new_scr && !palloc_is_bulk(new_scr)) {
+            palloc_free(new_scr, need_block_pages);
+            new_scr = NULL;
+        }
+        uint32_t new_scr_bytes = need_block_pages * 4096u;
+        bool stores = (new_scr != NULL);
+        if (!new_scr) {
+            new_scr = (screen_t *)palloc_pages_aligned(need_state_pages, need_state_pages);
+            new_scr_bytes = need_state_bytes;
+        }
+        if (!new_scr) return -1;
+
+        screen_t *old_scr = g_scr;
+        uint32_t old_scr_bytes = g_scr_bytes;
+        screen_init_rot(new_scr, be->fb, be->stride, be->w, be->h, be->rotates);
+        if (stores)
+            screen_set_store(new_scr, (uint8_t *)new_scr + need_state_bytes, new_scr_bytes - need_state_bytes);
+        g_scr = new_scr;
+        g_state_bytes = need_state_bytes;
+        g_scr_bytes = new_scr_bytes;
+        if (old_scr && old_scr_bytes) palloc_free(old_scr, old_scr_bytes / 4096u);
+    } else {
+        screen_reorient(g_scr, be->fb, be->stride, be->w, be->h);
+    }
     damage(0, be->h);
     return 0;
 }

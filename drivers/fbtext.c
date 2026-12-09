@@ -31,28 +31,31 @@ LCDTERM_UTEXT static void bytes_move_down(uint8_t *dst, const uint8_t *src, uint
  * text window inside frames starts a byte in from the buffer's edge, so its
  * rows are never word-aligned as a whole, but their middles are. */
 LCDTERM_UTEXT static void row_zero(uint8_t *d, uint32_t n) {
-    while (n && ((uintptr_t)d & 3u)) { *d++ = 0; n--; }
-    uint32_t *dw = (uint32_t *)(void *)d;
-    for (uint32_t i = 0; i < n / 4u; i++) dw[i] = 0;
-    d += n & ~3u;
-    for (uint32_t i = 0; i < (n & 3u); i++) d[i] = 0;
+    const uintptr_t align = sizeof(uintptr_t) - 1u;
+    while (n && ((uintptr_t)d & align)) { *d++ = 0; n--; }
+    uintptr_t *dw = (uintptr_t *)(void *)d;
+    uint32_t words = n / (uint32_t)sizeof(uintptr_t);
+    for (uint32_t i = 0; i < words; i++) dw[i] = 0;
+    uint32_t done = words * (uint32_t)sizeof(uintptr_t);
+    d += done;
+    n -= done;
+    for (uint32_t i = 0; i < n; i++) d[i] = 0;
 }
 
 LCDTERM_UTEXT static void row_copy(uint8_t *d, const uint8_t *s, uint32_t n) {     /* d < s */
-    while (n && ((uintptr_t)d & 3u)) { *d++ = *s++; n--; }
-    if (((uintptr_t)s & 3u) == 0) {
-        uint32_t *dw = (uint32_t *)(void *)d;
-        const uint32_t *sw = (const uint32_t *)(const void *)s;
-        for (uint32_t i = 0; i < n / 4u; i++) dw[i] = sw[i];
-        d += n & ~3u;
-        s += n & ~3u;
-        n &= 3u;
+    const uintptr_t align = sizeof(uintptr_t) - 1u;
+    while (n && ((uintptr_t)d & align)) { *d++ = *s++; n--; }
+    if (((uintptr_t)s & align) == 0) {
+        uintptr_t *dw = (uintptr_t *)(void *)d;
+        const uintptr_t *sw = (const uintptr_t *)(const void *)s;
+        uint32_t words = n / (uint32_t)sizeof(uintptr_t);
+        for (uint32_t i = 0; i < words; i++) dw[i] = sw[i];
+        uint32_t done = words * (uint32_t)sizeof(uintptr_t);
+        d += done;
+        s += done;
+        n -= done;
     }
     bytes_move_down(d, s, n);
-}
-
-LCDTERM_UTEXT static bool word_ok(const void *p, uint32_t stride) {
-    return (((uintptr_t)p | stride) & 3u) == 0;
 }
 
 LCDTERM_UTEXT void fbtext_init(fbtext_t *t, void *fb, uint32_t stride, unsigned cols, unsigned rows) {
@@ -147,10 +150,9 @@ LCDTERM_UTEXT void fbtext_clear_rows(fbtext_t *t, unsigned row, unsigned n) {
     uint32_t px_rows = (uint32_t)n * FONT_CELL_H;
     uint8_t *p = t->fb + (uint32_t)row * FONT_CELL_H * t->stride;
     uint32_t width_bytes = (uint32_t)t->cols * FONT_CELL_BYTES;
-    if (word_ok(t->fb, t->stride) && width_bytes == t->stride) {
+    if (width_bytes == t->stride) {
         /* The grid spans whole pixel rows: clear them as one run of words. */
-        uint32_t *w = (uint32_t *)(void *)p;
-        for (uint32_t i = 0; i < px_rows * t->stride / 4u; i++) w[i] = 0;
+        row_zero(p, px_rows * t->stride);
         return;
     }
     for (uint32_t y = 0; y < px_rows; y++) {
@@ -168,11 +170,9 @@ LCDTERM_UTEXT void fbtext_scroll_up(fbtext_t *t, unsigned n) {
     uint32_t line = FONT_CELL_H * t->stride;
     uint32_t width_bytes = (uint32_t)t->cols * FONT_CELL_BYTES;
     uint8_t *row0 = t->fb - t->xbyte;
-    if (t->whole_rows && word_ok(row0, t->stride)) {
+    if (t->whole_rows) {
         /* The rows beside the window move with it, unchanged (37.1a). */
-        uint32_t *d = (uint32_t *)(void *)row0;
-        const uint32_t *src = (const uint32_t *)(const void *)(row0 + (uint32_t)n * line);
-        for (uint32_t i = 0; i < (uint32_t)(t->rows - n) * line / 4u; i++) d[i] = src[i];
+        row_copy(row0, row0 + (uint32_t)n * line, (uint32_t)(t->rows - n) * line);
     } else if (width_bytes != t->stride) {
         /* A window narrower than the buffer: move only its own bytes of
          * each pixel row, top to bottom (the source is below). */
@@ -181,15 +181,10 @@ LCDTERM_UTEXT void fbtext_scroll_up(fbtext_t *t, unsigned n) {
         const uint8_t *src = t->fb + (uint32_t)n * line;
         for (uint32_t y = 0; y < px_rows; y++, d += t->stride, src += t->stride)
             row_copy(d, src, width_bytes);
-    } else if (word_ok(t->fb, t->stride)) {
+    } else {
         /* Upward, so the source is always ahead of the destination: a
          * forward copy is correct although the two overlap. */
-        uint32_t bytes = (uint32_t)(t->rows - n) * line;
-        uint32_t *d = (uint32_t *)(void *)t->fb;
-        const uint32_t *src = (const uint32_t *)(const void *)(t->fb + (uint32_t)n * line);
-        for (uint32_t i = 0; i < bytes / 4u; i++) d[i] = src[i];
-    } else {
-        bytes_move_down(t->fb, t->fb + (uint32_t)n * line, (uint32_t)(t->rows - n) * line);
+        row_copy(t->fb, t->fb + (uint32_t)n * line, (uint32_t)(t->rows - n) * line);
     }
     fbtext_clear_rows(t, t->rows - n, n);
 }

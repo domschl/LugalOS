@@ -544,7 +544,7 @@ def test_usb_hid_keyboard_mouse(ser: serial.Serial) -> tuple[str, bool, str]:
 def test_hdmi_phy_and_edid(ser: serial.Serial, boot_log: str) -> tuple[str, bool, str]:
     name = "hdmi: Innosilicon HDMI 2.0 TX PHY, hot-plug detect & DDC I2C EDID query"
     out_hdmi = run_cmd(ser, "hdmi", timeout_s=10.0)
-    out_edid = run_cmd(ser, "hdmi edid", timeout_s=10.0)
+    out_edid = run_cmd(ser, "hdmi edid", timeout_s=20.0)
     checks = [
         ("Driver State ONLINE", "Driver State:     ONLINE" in out_hdmi),
         ("Hot Plug Detect CONNECTED", "Hot Plug Detect:  CONNECTED" in out_hdmi),
@@ -558,12 +558,15 @@ def test_hdmi_phy_and_edid(ser: serial.Serial, boot_log: str) -> tuple[str, bool
 
 
 def test_dc8200_display_controller(ser: serial.Serial) -> tuple[str, bool, str]:
-    name = "dc8200: VeriSilicon DC8200 display controller, High-DPI mode switching & page flipping"
+    name = "dc8200: VeriSilicon DC8200 display controller, UWQHD/High-DPI mode switching, HW cursor & overlay"
     out = run_cmd(ser, "display status", timeout_s=10.0)
+    out_uwqhd = run_cmd(ser, "display mode uwqhd", timeout_s=10.0)
+    out_stuw = run_cmd(ser, "display status", timeout_s=10.0)
     out_1440 = run_cmd(ser, "display mode 1440p", timeout_s=10.0)
     out_st1440 = run_cmd(ser, "display status", timeout_s=10.0)
     out_1080 = run_cmd(ser, "display mode 1080p", timeout_s=10.0)
     out_st1080 = run_cmd(ser, "display status", timeout_s=10.0)
+    _ = run_cmd(ser, "display mode uwqhd", timeout_s=10.0)
 
     checks = [
         ("Driver State ONLINE", "Driver State:     ONLINE" in out),
@@ -571,14 +574,17 @@ def test_dc8200_display_controller(ser: serial.Serial) -> tuple[str, bool, str]:
         ("Hardware Rev 0x5720", "Hardware Rev:     0x5720" in out),
         ("Front Buffer PA present", "Front Buffer PA:  0x" in out),
         ("Back Buffer PA present", "Back Buffer PA:   0x" in out),
+        ("Hardware Cursor Plane 0", "Hardware Cursor:  Plane 0" in out),
+        ("Hardware Overlay Plane 0", "Hardware Overlay: Plane 0" in out),
         ("VSYNC page flipping active", "frames flipped" in out and "VSYNC pulses" in out),
+        ("Switch to UWQHD", ("switched to 3440x1440p50" in out_uwqhd or "3440x1440" in out_uwqhd) and "3440x1440" in out_stuw and "stride 6912 B" in out_stuw),
         ("Switch to 1440p", ("switched to 1440p60" in out_1440 or "1440p" in out_1440) and "2560x1440" in out_st1440),
         ("Switch to 1080p", ("switched to 1080p60" in out_1080 or "1080p" in out_1080) and "1920x1080" in out_st1080),
     ]
     failed = [label for label, ok in checks if not ok]
     if failed:
-        return (name, False, f"failed: {', '.join(failed)}; out_1440={out_1440!r}, out_st1440={out_st1440!r}")
-    return (name, True, "DC8200 Rev 0x5720 running dynamic scanout (1080p/1440p/4K) with active VSYNC page flips")
+        return (name, False, f"failed: {', '.join(failed)}; out_uwqhd={out_uwqhd!r}, out_1440={out_1440!r}")
+    return (name, True, "DC8200 Rev 0x5720 running dynamic scanout (1080p/1440p/UWQHD) with HW cursor, overlay & VSYNC flips")
 
 
 def test_audio_pwmdac(ser: serial.Serial) -> tuple[str, bool, str]:

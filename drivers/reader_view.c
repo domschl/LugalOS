@@ -538,8 +538,16 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
     }
 #endif
 
+    canvas1_t *c = get_reader_canvas(rid);
+    if (r->aa_buf && c && (c->w > r->aa_w || c->h > r->aa_h)) {
+        palloc_free(r->aa_buf, r->aa_pages);
+        r->aa_buf = NULL;
+        r->aa_pages = 0;
+        r->aa_w = 0;
+        r->aa_h = 0;
+        r->aa_stride = 0;
+    }
     if (!r->aa_buf) {
-        canvas1_t *c = get_reader_canvas(rid);
         uint32_t aa_w = (c && c->w > 1280u) ? c->w : 1280u;
         uint32_t aa_h = (c && c->h > 1280u) ? c->h : 1280u;
         uint32_t pages = (aa_w * aa_h + 4095u) / 4096u;
