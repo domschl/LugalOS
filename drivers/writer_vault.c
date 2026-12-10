@@ -141,7 +141,7 @@ static void sort_entries_slice(writer_vault_entry_t *entries, uint32_t first, ui
 }
 
 typedef struct {
-    char rel[192];
+    char rel[256];
 } prev_exp_t;
 
 static void relink_children(writer_vault_t *v, int16_t parent_idx, uint32_t first, uint32_t last) {
@@ -235,7 +235,7 @@ static bool scan_single_dir(writer_vault_t *v, int16_t parent_idx) {
     if (fd < 0) return false;
 
     uint32_t first = v->entry_count;
-    char name[64];
+    char name[96];
     vfs_stat_t st;
     bool hit_cap = false;
     for (uint32_t idx = 0;; idx++) {
@@ -368,7 +368,7 @@ bool writer_vault_toggle_dir(writer_vault_t *v, int entry_idx) {
     if (v->entries[entry_idx].expanded) {
         v->entries[entry_idx].expanded = 0u;
     } else {
-        char rel[192];
+        char rel[256];
         ksnprintf(rel, sizeof(rel), "%s", v->entries[entry_idx].rel_path);
         v->entries[entry_idx].expanded = 1u;
         if (!v->entries[entry_idx].scanned) {
@@ -405,6 +405,29 @@ int writer_vault_find_path(const writer_vault_t *v, const char *full_path) {
         if (strcmp(buf, full_path) == 0) return (int)i;
     }
     return -1;
+}
+
+void writer_vault_row_tree_info(const writer_vault_t *v, int vis_idx,
+                                uint8_t *out_is_last, uint16_t *out_anc_mask) {
+    if (out_is_last) *out_is_last = 1u;
+    if (out_anc_mask) *out_anc_mask = 0u;
+    if (!v || vis_idx < 0 || (uint32_t)vis_idx >= v->vis_count) return;
+    uint16_t ei = v->vis_map[vis_idx];
+    if (ei >= v->entry_count) return;
+
+    const writer_vault_entry_t *e = &v->entries[ei];
+    if (out_is_last) *out_is_last = (e->next_sibling < 0) ? 1u : 0u;
+
+    uint16_t mask = 0u;
+    int16_t p = e->parent_idx;
+    while (p >= 0 && (uint32_t)p < v->entry_count) {
+        const writer_vault_entry_t *pe = &v->entries[p];
+        if (pe->depth < 16u && pe->next_sibling >= 0) {
+            mask |= (uint16_t)(1u << pe->depth);
+        }
+        p = pe->parent_idx;
+    }
+    if (out_anc_mask) *out_anc_mask = mask;
 }
 
 static void normalize_path(const char *in, char *out, size_t cap) {
@@ -539,7 +562,7 @@ bool writer_vault_create_note(writer_vault_t *v, const char *dir_rel, const char
                               char *out_full_path, size_t cap) {
     if (!v || !v->active || !is_valid_item_name(name)) return false;
 
-    char fname[72];
+    char fname[104];
     if (strchr(name, '.')) {
         ksnprintf(fname, sizeof(fname), "%s", name);
     } else {
@@ -599,7 +622,7 @@ bool writer_vault_rename(writer_vault_t *v, int entry_idx, const char *new_name,
     const char *slash = find_last_slash(e->rel_path);
     if (slash) {
         size_t dlen = (size_t)(slash - e->rel_path);
-        char dir_rel[192];
+        char dir_rel[256];
         if (dlen >= sizeof(dir_rel)) dlen = sizeof(dir_rel) - 1u;
         memcpy(dir_rel, e->rel_path, dlen);
         dir_rel[dlen] = '\0';

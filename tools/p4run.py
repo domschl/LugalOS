@@ -209,12 +209,15 @@ def board_ports(name):
     key = "LUGALOS_P4_%s_" % name.upper().replace("-", "_")
     console = cfg.get(key + "PORT")
     reset = cfg.get(key + "RESET_PORT")
-    if not console and name.lower() == "tab5":
+    if console and "," in console:
+        cands = [c.strip() for c in console.split(",") if c.strip()]
+        console = next((c for c in cands if os.path.exists(c)), cands[0] if cands else None)
+    if (not console or not os.path.exists(console)) and name.lower() == "tab5":
         for dev, vid, pid, _ in usb_ports():
             if (vid, pid) in JTAG:
                 console = dev
                 break
-        if not console:
+        if not console or not os.path.exists(console):
             hits = sorted(glob.glob("/dev/serial/by-id/*USB_JTAG*"))
             if hits:
                 console = hits[0]

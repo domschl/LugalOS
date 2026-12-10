@@ -33,8 +33,8 @@ typedef enum {
 } writer_vault_filter_t;
 
 typedef struct {
-    char     rel_path[192];
-    char     name[64];
+    char     rel_path[256];
+    char     name[96];
     uint8_t  depth;
     uint8_t  is_dir;
     uint8_t  expanded;
@@ -72,6 +72,8 @@ bool writer_vault_toggle_dir(writer_vault_t *v, int entry_idx);
 
 void writer_vault_full_path(const writer_vault_t *v, int entry_idx, char *out, size_t cap);
 int  writer_vault_find_path(const writer_vault_t *v, const char *full_path);
+void writer_vault_row_tree_info(const writer_vault_t *v, int vis_idx,
+                                uint8_t *out_is_last, uint16_t *out_anc_mask);
 
 int  writer_vault_resolve_link(const writer_vault_t *v, const char *cur_full_path,
                                const char *target, char *out_full_path, size_t cap);

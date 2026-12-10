@@ -224,6 +224,26 @@ void ugui_list_row(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r,
                    const char *prefix, const char *title, const char *right_meta,
                    uint16_t id, int16_t index, bool selected);
 
+enum {
+    UGUI_TREE_ICON_FOLDER      = 0,
+    UGUI_TREE_ICON_FOLDER_OPEN = 1,
+    UGUI_TREE_ICON_DOC         = 2,
+    UGUI_TREE_ICON_BOOK        = 3,
+};
+
+typedef struct {
+    uint8_t  depth;      /* 0 = root child, 1..7 = nested */
+    uint8_t  is_dir;     /* 1 = directory, 0 = file */
+    uint8_t  expanded;   /* 1 = expanded, 0 = collapsed */
+    uint8_t  is_last;    /* 1 = last sibling under parent */
+    uint16_t anc_mask;   /* bit d: 1 if ancestor at depth d has a following sibling */
+    uint8_t  icon_kind;  /* UGUI_TREE_ICON_* */
+} ugui_tree_node_t;
+
+void ugui_tree_row(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r,
+                   const ugui_tree_node_t *node, const char *label,
+                   uint16_t id, int16_t index, bool selected);
+
 void ugui_scrollbar(const ugui_surface_t *s, ugui_rect_t track, int scroll_y,
                     int total_h, int view_h);
 

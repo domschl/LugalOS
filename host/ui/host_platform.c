@@ -41,6 +41,7 @@ static const host_profile_info_t k_profiles[] = {
 static host_profile_info_t s_prof;
 static char s_sd_root[512];
 static char s_repo_sd_root[512];
+static char s_repo_fonts_root[512];
 static canvas1_t s_canvas;
 static uint8_t *s_canvas_buf = NULL;
 static uint32_t s_canvas_pages = 0;
@@ -105,15 +106,46 @@ static void detect_repo_sd_root(void) {
     const char *env = getenv("LUGALOS_SD_ROOT");
     if (env && env[0]) {
         snprintf(s_repo_sd_root, sizeof(s_repo_sd_root), "%s", env);
-        return;
-    }
-    struct stat st;
-    if (stat("tools/sd_root", &st) == 0 && S_ISDIR(st.st_mode)) {
-        snprintf(s_repo_sd_root, sizeof(s_repo_sd_root), "tools/sd_root");
-    } else if (stat("../../tools/sd_root", &st) == 0 && S_ISDIR(st.st_mode)) {
-        snprintf(s_repo_sd_root, sizeof(s_repo_sd_root), "../../tools/sd_root");
     } else {
-        s_repo_sd_root[0] = '\0';
+        struct stat st;
+        if (stat("tools/sd_root", &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(s_repo_sd_root, sizeof(s_repo_sd_root), "tools/sd_root");
+        } else if (stat("../../tools/sd_root", &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(s_repo_sd_root, sizeof(s_repo_sd_root), "../../tools/sd_root");
+        } else {
+            s_repo_sd_root[0] = '\0';
+        }
+    }
+
+    s_repo_fonts_root[0] = '\0';
+    char exe[512];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n > 0) {
+        exe[n] = '\0';
+        char *hit = strstr(exe, "/host/ui/bin/");
+        if (hit) {
+            *hit = '\0';
+            char cand[512];
+            snprintf(cand, sizeof(cand), "%s/tools/fonts", exe);
+            struct stat st;
+            if (stat(cand, &st) == 0 && S_ISDIR(st.st_mode)) {
+                snprintf(s_repo_fonts_root, sizeof(s_repo_fonts_root), "%s", cand);
+            }
+            if (!s_repo_sd_root[0]) {
+                snprintf(cand, sizeof(cand), "%s/tools/sd_root", exe);
+                if (stat(cand, &st) == 0 && S_ISDIR(st.st_mode)) {
+                    snprintf(s_repo_sd_root, sizeof(s_repo_sd_root), "%s", cand);
+                }
+            }
+        }
+    }
+    if (!s_repo_fonts_root[0]) {
+        struct stat st;
+        if (stat("tools/fonts", &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(s_repo_fonts_root, sizeof(s_repo_fonts_root), "tools/fonts");
+        } else if (stat("../../tools/fonts", &st) == 0 && S_ISDIR(st.st_mode)) {
+            snprintf(s_repo_fonts_root, sizeof(s_repo_fonts_root), "../../tools/fonts");
+        }
     }
 }
 
@@ -373,6 +405,10 @@ static bool resolve_vfs_path(const char *path, char *out, size_t out_sz, bool fo
         }
         if (s_repo_sd_root[0]) {
             snprintf(out, out_sz, "%s/%s", s_repo_sd_root, rel);
+            if (access(out, F_OK) == 0) return true;
+        }
+        if (!for_write && strncmp(rel, "fonts/", 6) == 0 && s_repo_fonts_root[0]) {
+            snprintf(out, out_sz, "%s/%s", s_repo_fonts_root, rel + 6);
             if (access(out, F_OK) == 0) return true;
         }
         if (s_sd_root[0]) {

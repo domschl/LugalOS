@@ -67,7 +67,7 @@
     "drivers/tsl2591.c": 140,
     "drivers/uart_16550.c": 1967,
     "drivers/uart_net.c": 14836,
-    "drivers/ugui.c": 80,
+    "drivers/ugui.c": 208,
     "drivers/usb_crc.c": 16,
     "drivers/usbkbd.c": 886,
     "drivers/view.c": 1056,
@@ -205,7 +205,7 @@
     "chess": 46906,
     "clock-app": 616,
     "crypto": 4890,
-    "display": 253922,
+    "display": 254050,
     "drivers": 152719,
     "fs": 2217,
     "httpd": 184,
@@ -224,6 +224,6 @@
     "usb": 902,
     "vfs": 4382
   },
-  "ram_code": 1595390,
-  "total": 8334526
+  "ram_code": 1598610,
+  "total": 8337874
 }

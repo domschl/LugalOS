@@ -78,7 +78,7 @@
     "drivers/ttf_ot.c": 24,
     "drivers/uart_16550.c": 2759,
     "drivers/uart_net.c": 14836,
-    "drivers/ugui.c": 144,
+    "drivers/ugui.c": 336,
     "drivers/usb_crc.c": 16,
     "drivers/usbkbd.c": 886,
     "drivers/uxbench.c": 622,
@@ -242,7 +242,7 @@
     "chess": 46930,
     "clock-app": 608,
     "crypto": 4938,
-    "display": 467718,
+    "display": 467910,
     "drivers": 493517,
     "fs": 2217,
     "httpd": 184,
@@ -260,6 +260,6 @@
     "usb": 902,
     "vfs": 5255
   },
-  "ram_code": 990534,
-  "total": 8855878
+  "ram_code": 992034,
+  "total": 8857570
 }

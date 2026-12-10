@@ -645,7 +645,15 @@ int ugui_mono_cell_h(const ugui_surface_t *s) {
     return 16 * sc;
 }
 
-#if UGUI_TTF_SUPPORT && defined(UGUI_TEXT_SIZES)
+#if UGUI_TTF_SUPPORT
+static const ugui_face_t k_ttf_serif_1x = { 16, 0, NULL, NULL, true };
+static const ugui_face_t k_ttf_serif_2x = { 32, 0, NULL, NULL, true };
+
+static const ugui_face_t *ttf_serif_for_surface(const ugui_surface_t *s) {
+    int sc = (s && s->scale > 0) ? s->scale : 1;
+    return (sc >= 2) ? &k_ttf_serif_2x : &k_ttf_serif_1x;
+}
+
 static bool has_non_ascii(const char *str, uint32_t len) {
     for (uint32_t i = 0; str && i < len && str[i]; i++) {
         if ((uint8_t)str[i] >= 0x80u) return true;
@@ -658,9 +666,9 @@ static int raw_face_text(const ugui_surface_t *s, const ugui_face_t *f, int x, i
 
 int ugui_text_serif_width(const ugui_surface_t *s, const char *str, uint32_t len) {
     if (!str || len == 0) return 0;
-#if UGUI_TTF_SUPPORT && defined(UGUI_TEXT_SIZES)
+#if UGUI_TTF_SUPPORT
     if (has_non_ascii(str, len) && ttf_cache_ensure_default()) {
-        return ugui_face_width(s, ugui_face(1), str, len);
+        return ugui_face_width(s, ttf_serif_for_surface(s), str, len);
     }
 #endif
     int sc = (s && s->scale > 0) ? s->scale : 1;
@@ -677,9 +685,9 @@ int ugui_text_serif_width(const ugui_surface_t *s, const char *str, uint32_t len
 static int raw_text_serif(const ugui_surface_t *s, int x, int y, const char *str, uint32_t len,
                           bool bold, bool italic, bool inverted) {
     if (!s || !str || len == 0) return 0;
-#if UGUI_TTF_SUPPORT && defined(UGUI_TEXT_SIZES)
+#if UGUI_TTF_SUPPORT
     if (has_non_ascii(str, len) && ttf_cache_ensure_default()) {
-        return raw_face_text(s, ugui_face(1), x, y, str, len, bold, italic, inverted);
+        return raw_face_text(s, ttf_serif_for_surface(s), x, y, str, len, bold, italic, inverted);
     }
 #endif
     int sc = s->scale > 0 ? s->scale : 1;
@@ -1370,6 +1378,130 @@ void ugui_list_row(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r,
     /* Subtle bottom divider rule */
     ugui_hline(s, r.x + 4 * sc, r.x + r.w - 1 - 4 * sc, r.y + r.h - 1, 1,
                UGUI_GRAY_TRACK, CANVAS1_GREY);
+
+    if (dis) ugui_dim(s, r);
+    add_hit_s(s, ctx, r, id, index, dis ? UGUI_HIT_DISABLED : 0);
+}
+
+static void tree_dot(const ugui_surface_t *s, int x, int y, int sc, uint8_t gray, unsigned pat1) {
+    ugui_fill(s, (ugui_rect_t){ (int16_t)x, (int16_t)y, (int16_t)sc, (int16_t)sc }, gray, pat1);
+}
+
+static void tree_vline_dotted(const ugui_surface_t *s, int x, int y0, int y1, int sc,
+                              uint8_t gray, unsigned pat1) {
+    int step = 2 * sc;
+    int start = y0 + ((y0 & 1) ? sc : 0);
+    for (int y = start; y <= y1 - sc + 1; y += step) {
+        tree_dot(s, x, y, sc, gray, pat1);
+    }
+}
+
+static void tree_hline_dotted(const ugui_surface_t *s, int x0, int x1, int y, int sc,
+                              uint8_t gray, unsigned pat1) {
+    int step = 2 * sc;
+    for (int x = x0; x <= x1 - sc + 1; x += step) {
+        tree_dot(s, x, y, sc, gray, pat1);
+    }
+}
+
+static void tree_disclosure(const ugui_surface_t *s, int x, int mid_y, int sc,
+                            bool expanded, bool inverted) {
+    uint8_t fg = inverted ? UGUI_GRAY_PAPER : UGUI_GRAY_INK;
+    unsigned pat = inverted ? CANVAS1_WHITE : CANVAS1_BLACK;
+    if (expanded) {
+        /* Downward triangle: 9*sc wide x 5*sc tall */
+        for (int row = 0; row < 5; row++) {
+            int w = (9 - 2 * row) * sc;
+            int rx = x + row * sc;
+            int ry = mid_y - 2 * sc + row * sc;
+            ugui_fill(s, (ugui_rect_t){ (int16_t)rx, (int16_t)ry, (int16_t)w, (int16_t)sc }, fg, pat);
+        }
+    } else {
+        /* Rightward triangle: 5*sc wide x 9*sc tall */
+        for (int col = 0; col < 5; col++) {
+            int h = (9 - 2 * col) * sc;
+            int rx = x + 2 * sc + col * sc;
+            int ry = mid_y - 4 * sc + col * sc;
+            ugui_fill(s, (ugui_rect_t){ (int16_t)rx, (int16_t)ry, (int16_t)sc, (int16_t)h }, fg, pat);
+        }
+    }
+}
+
+void ugui_tree_row(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r,
+                   const ugui_tree_node_t *node, const char *label,
+                   uint16_t id, int16_t index, bool selected) {
+    static const uint16_t k_icon_folder[16] = {
+        0x0000, 0x0000, 0x00FC, 0x0102, 0x7FFE, 0x4001, 0x7FFF, 0x4001,
+        0x4001, 0x4001, 0x4001, 0x4001, 0x4001, 0x7FFF, 0x0000, 0x0000,
+    };
+    static const uint16_t k_icon_folder_open[16] = {
+        0x0000, 0x0000, 0x00FC, 0x0102, 0x1FFE, 0x1002, 0xFFF8, 0x8008,
+        0x4004, 0x4004, 0x2002, 0x2002, 0x1001, 0x3FFF, 0x0000, 0x0000,
+    };
+    static const uint16_t k_icon_doc[16] = {
+        0x0000, 0x0FFC, 0x1404, 0x2404, 0x3C04, 0x2004, 0x2FF4, 0x2004,
+        0x2FF4, 0x2004, 0x2FF4, 0x2004, 0x2004, 0x3FFC, 0x0000, 0x0000,
+    };
+    static const uint16_t k_icon_book[16] = {
+        0x0000, 0x1FFE, 0x2002, 0x2FFE, 0x2002, 0x2DF2, 0x2002, 0x2DF2,
+        0x2002, 0x2FF2, 0x2002, 0x2002, 0x1FFE, 0x0240, 0x02C0, 0x0000,
+    };
+
+    uint8_t dis = take_disabled(ctx);
+    selected = !dis && (selected || ugui_is_armed(ctx, id, index));
+    if (!s || r.w <= 0 || r.h <= 0 || !node) return;
+    int sc = s->scale > 0 ? s->scale : 1;
+
+    ugui_fill(s, r, selected ? UGUI_GRAY_INK : 246u,
+              selected ? CANVAS1_BLACK : CANVAS1_WHITE);
+
+    int step = 14 * sc;
+    int base_x = r.x + 6 * sc;
+    int mid_y = r.y + r.h / 2;
+    uint8_t guide_gray = selected ? 130u : 155u;
+    unsigned guide_pat = selected ? CANVAS1_WHITE : CANVAS1_BLACK;
+
+    int depth = node->depth;
+    if (depth > 8) depth = 8;
+    for (int d = 0; d < depth - 1; d++) {
+        if (node->anc_mask & (1u << d)) {
+            int gx = base_x + d * step + 5 * sc;
+            tree_vline_dotted(s, gx, r.y, r.y + r.h - 1, sc, guide_gray, guide_pat);
+        }
+    }
+    if (depth > 0) {
+        int gx = base_x + (depth - 1) * step + 5 * sc;
+        int y_end = node->is_last ? mid_y : (r.y + r.h - 1);
+        tree_vline_dotted(s, gx, r.y, y_end, sc, guide_gray, guide_pat);
+        tree_hline_dotted(s, gx, gx + 7 * sc, mid_y, sc, guide_gray, guide_pat);
+    }
+
+    int cur_x = base_x + depth * step;
+    if (node->is_dir) {
+        tree_disclosure(s, cur_x, mid_y, sc, node->expanded != 0, selected);
+        cur_x += 11 * sc;
+    } else {
+        cur_x += 2 * sc;
+    }
+
+    const uint16_t *icon = k_icon_doc;
+    if (node->icon_kind == UGUI_TREE_ICON_FOLDER) icon = k_icon_folder;
+    else if (node->icon_kind == UGUI_TREE_ICON_FOLDER_OPEN) icon = k_icon_folder_open;
+    else if (node->icon_kind == UGUI_TREE_ICON_BOOK) icon = k_icon_book;
+
+    int iy = r.y + (r.h - 16 * sc) / 2;
+    ugui_icon16(s, cur_x, iy, icon, 1, selected);
+    cur_x += 16 * sc + 5 * sc;
+
+    int right = r.x + r.w - 4 * sc;
+    if (label && *label && cur_x < right) {
+        int lh = ugui_serif_line_h(s);
+        int ty = r.y + (r.h - lh) / 2;
+        ugui_surface_t cs = ugui_clip(s, (ugui_rect_t){ (int16_t)cur_x, r.y,
+                                                        (int16_t)(right - cur_x), r.h });
+        ugui_text_serif(&cs, cur_x, ty, label, (uint32_t)strlen(label),
+                        node->is_dir != 0, false, selected);
+    }
 
     if (dis) ugui_dim(s, r);
     add_hit_s(s, ctx, r, id, index, dis ? UGUI_HIT_DISABLED : 0);

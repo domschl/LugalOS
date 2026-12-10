@@ -1141,7 +1141,7 @@ static bool reader_sidebar_is_docked(const reader_state_t *r, int w) {
 static int reader_sidebar_width(const reader_state_t *r, int w) {
     int sc = (int)CHROME_SCALE;
     if (reader_sidebar_is_docked(r, w)) {
-        int sw = 210 * sc;
+        int sw = 230 * sc;
         if (sw > w / 3) sw = w / 3;
         return sw;
     }
@@ -1190,6 +1190,18 @@ static void reader_toggle_sidebar(uint8_t rid) {
     reader_update_instance(rid);
 }
 
+static bool reader_name_is_epub(const char *name) {
+    if (!name) return false;
+    size_t n = strlen(name);
+    if (n < 5u) return false;
+    const char *e = name + n - 5u;
+    return (e[0] == '.') &&
+           (e[1] == 'e' || e[1] == 'E') &&
+           (e[2] == 'p' || e[2] == 'P') &&
+           (e[3] == 'u' || e[3] == 'U') &&
+           (e[4] == 'b' || e[4] == 'B');
+}
+
 static void reader_draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
                                      ugui_rect_t row, int index, void *user) {
     reader_state_t *r = (reader_state_t *)user;
@@ -1197,22 +1209,25 @@ static void reader_draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
     uint16_t ei = r->vault.vis_map[index];
     const writer_vault_entry_t *e = &r->vault.entries[ei];
 
-    char label[80];
-    int indent = (int)e->depth * 2;
-    if (indent > 12) indent = 12;
-    for (int i = 0; i < indent; i++) label[i] = ' ';
+    uint8_t icon_kind = UGUI_TREE_ICON_DOC;
     if (e->is_dir) {
-        ksnprintf(label + indent, (uint32_t)(sizeof(label) - (size_t)indent),
-                  "%s %s/", e->expanded ? "v" : ">", e->name);
-    } else {
-        ksnprintf(label + indent, (uint32_t)(sizeof(label) - (size_t)indent),
-                  "  %s", e->name);
+        icon_kind = e->expanded ? UGUI_TREE_ICON_FOLDER_OPEN : UGUI_TREE_ICON_FOLDER;
+    } else if (reader_name_is_epub(e->name)) {
+        icon_kind = UGUI_TREE_ICON_BOOK;
     }
+
+    ugui_tree_node_t node = {
+        .depth = e->depth,
+        .is_dir = e->is_dir,
+        .expanded = e->expanded,
+        .icon_kind = icon_kind,
+    };
+    writer_vault_row_tree_info(&r->vault, index, &node.is_last, &node.anc_mask);
 
     char full[512];
     writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
     bool sel = ((int)ei == r->sidebar_sel) || (r->path[0] && strcmp(full, r->path) == 0);
-    ugui_list_row(s, ctx, row, NULL, label, NULL, READER_UI_VAULT_ROW, (int16_t)index, sel);
+    ugui_tree_row(s, ctx, row, &node, e->name, READER_UI_VAULT_ROW, (int16_t)index, sel);
 }
 
 static void reader_draw_sidebar(reader_state_t *r, ugui_surface_t *rd, int w, int h) {
@@ -1220,13 +1235,22 @@ static void reader_draw_sidebar(reader_state_t *r, ugui_surface_t *rd, int w, in
     int sc = (int)CHROME_SCALE;
     int bar_h = reader_bar_h();
     int sw = reader_sidebar_width(r, w);
-    int row_h = 20 * sc;
+    int row_h = 24 * sc;
 
-    ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)sw, (int16_t)(h - bar_h) };
-    ugui_fill(rd, box, 244u, CANVAS1_WHITE);
+    ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)(sw - 1), (int16_t)(h - bar_h) };
+    ugui_fill(rd, box, 246u, CANVAS1_WHITE);
     ugui_vline(rd, sw - 1, bar_h, h - 1, 1, 140u, CANVAS1_BLACK);
+
+    int total_h = (int)r->vault.vis_count * row_h;
+    ugui_rect_t sb_track = { 0, 0, 0, 0 };
+    if (total_h > box.h && box.w > 12 * sc) {
+        sb_track = ugui_cut_right(&box, 5 * sc);
+    }
     ugui_vlist(rd, &r->ui_ctx, box, (int)r->vault.vis_count, row_h,
                &r->sidebar_scroll, reader_draw_vault_row_cb, r);
+    if (sb_track.w > 0) {
+        ugui_scrollbar(rd, sb_track, r->sidebar_scroll, total_h, box.h);
+    }
 }
 #endif
 

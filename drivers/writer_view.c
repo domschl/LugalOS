@@ -200,7 +200,7 @@ static bool sidebar_is_docked(const writer_state_t *ws, int w) {
 static int sidebar_width(const writer_state_t *ws, int w) {
     int sc = (int)CHROME_SCALE;
     if (sidebar_is_docked(ws, w)) {
-        int sw = 210 * sc;
+        int sw = 230 * sc;
         if (sw > w / 3) sw = w / 3;
         return sw;
     }
@@ -536,22 +536,20 @@ static void draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
     uint16_t ei = ws->vault.vis_map[index];
     const writer_vault_entry_t *e = &ws->vault.entries[ei];
 
-    char label[80];
-    int indent = (int)e->depth * 2;
-    if (indent > 12) indent = 12;
-    for (int i = 0; i < indent; i++) label[i] = ' ';
-    if (e->is_dir) {
-        ksnprintf(label + indent, (uint32_t)(sizeof(label) - (size_t)indent),
-                  "%s %s/", e->expanded ? "v" : ">", e->name);
-    } else {
-        ksnprintf(label + indent, (uint32_t)(sizeof(label) - (size_t)indent),
-                  "  %s", e->name);
-    }
+    ugui_tree_node_t node = {
+        .depth = e->depth,
+        .is_dir = e->is_dir,
+        .expanded = e->expanded,
+        .icon_kind = e->is_dir
+                         ? (e->expanded ? UGUI_TREE_ICON_FOLDER_OPEN : UGUI_TREE_ICON_FOLDER)
+                         : UGUI_TREE_ICON_DOC,
+    };
+    writer_vault_row_tree_info(&ws->vault, index, &node.is_last, &node.anc_mask);
 
     char full[512];
     writer_vault_full_path(&ws->vault, (int)ei, full, sizeof(full));
     bool sel = ((int)ei == ws->sidebar_sel) || (ws->path[0] && strcmp(full, ws->path) == 0);
-    ugui_list_row(s, ctx, row, NULL, label, NULL, WID_VAULT_ROW, (int16_t)index, sel);
+    ugui_tree_row(s, ctx, row, &node, e->name, WID_VAULT_ROW, (int16_t)index, sel);
 }
 
 static void draw_sidebar(writer_state_t *ws, ugui_surface_t *rd, int w, int h) {
@@ -559,16 +557,16 @@ static void draw_sidebar(writer_state_t *ws, ugui_surface_t *rd, int w, int h) {
     int sc = (int)CHROME_SCALE;
     int bar_h = writer_bar_h();
     int sw = sidebar_width(ws, w);
-    int row_h = 20 * sc;
+    int row_h = 24 * sc;
 
-    ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)sw, (int16_t)(h - bar_h) };
-    ugui_fill(rd, box, 244u, 0u);
-    ugui_vline(rd, sw - 1, bar_h, h - 1, 1, 140u, 1u);
+    ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)(sw - 1), (int16_t)(h - bar_h) };
+    ugui_fill(rd, box, 246u, CANVAS1_WHITE);
+    ugui_vline(rd, sw - 1, bar_h, h - 1, 1, 140u, CANVAS1_BLACK);
 
     /* Sidebar action strip */
     int hdr_h = 22 * sc;
     ugui_rect_t hdr = ugui_cut_top(&box, hdr_h);
-    ugui_hline(rd, 0, sw - 1, hdr.y + hdr.h - 1, 1, 180u, 1u);
+    ugui_hline(rd, 0, sw - 1, hdr.y + hdr.h - 1, 1, 180u, CANVAS1_BLACK);
     int bw = (sw - 10 * sc) / 4;
     int bh = 16 * sc;
     int by = hdr.y + (hdr_h - bh) / 2;
@@ -589,8 +587,16 @@ static void draw_sidebar(writer_state_t *ws, ugui_surface_t *rd, int w, int h) {
                         (ugui_rect_t){ (int16_t)bx, (int16_t)by, (int16_t)bw, (int16_t)bh },
                         "Del", WID_SIDEBAR_DELETE, false);
 
+    int total_h = (int)ws->vault.vis_count * row_h;
+    ugui_rect_t sb_track = { 0, 0, 0, 0 };
+    if (total_h > box.h && box.w > 12 * sc) {
+        sb_track = ugui_cut_right(&box, 5 * sc);
+    }
     ugui_vlist(rd, &ws->ui_ctx, box, (int)ws->vault.vis_count, row_h,
                &ws->sidebar_scroll, draw_vault_row_cb, ws);
+    if (sb_track.w > 0) {
+        ugui_scrollbar(rd, sb_track, ws->sidebar_scroll, total_h, box.h);
+    }
 }
 
 static void draw_qs_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
@@ -599,7 +605,8 @@ static void draw_qs_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
     if (!ws || index < 0 || index >= ws->qs_count) return;
     uint16_t ei = ws->qs_matches[index];
     const writer_vault_entry_t *e = &ws->vault.entries[ei];
-    ugui_list_row(s, ctx, row, NULL, e->rel_path, NULL,
+    ugui_surface_t cs = ugui_clip(s, row);
+    ugui_list_row(&cs, ctx, row, NULL, e->rel_path, NULL,
                   WID_QS_ROW, (int16_t)index, index == ws->qs_sel);
 }
 
@@ -744,13 +751,13 @@ static void draw_writer_action_bar(writer_state_t *ws, ugui_surface_t *rd, int w
         }
     }
 
-    int ty = (bar_h - ugui_mono_cell_h(rd)) / 2;
-    if (ty < 2) ty = 2;
-    int max_chars = (rx - lx - 6 * sc) / ugui_mono_cell_w(rd);
-    if (max_chars > 0) {
-        uint32_t n = (uint32_t)strlen(hdr);
-        if ((int)n > max_chars) n = (uint32_t)max_chars;
-        ugui_text_mono(rd, lx, ty, hdr, n, false, false);
+    int title_w = rx - lx - 6 * sc;
+    if (title_w > 0) {
+        int ty = (bar_h - ugui_serif_line_h(rd)) / 2;
+        if (ty < 0) ty = 0;
+        ugui_surface_t ts = ugui_clip(rd, (ugui_rect_t){ (int16_t)lx, 0,
+                                                         (int16_t)title_w, (int16_t)(bar_h - 1) });
+        ugui_text_serif(&ts, lx, ty, hdr, (uint32_t)strlen(hdr), false, false, false);
     }
 }
 
