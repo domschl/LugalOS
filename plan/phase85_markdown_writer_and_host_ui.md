@@ -140,7 +140,7 @@ Resource limits should be derived from platform capabilities rather than fixed m
 * **Acceptance**: `lugalos-xip.bin` on `esp32p4-tab5` drops by ≥ 300 KB (and `esp32p4-lcd7b` by ≥ 250 KB); `make -C user/moonbase test`, `python3 tests/quick.py reader screen settings`, and `python3 tools/precommit.py` pass with zero SRAM regression.
   * *Measured*: Tab5 `lugalos-xip.bin` `1,835,444 B` → `1,511,580 B` (`-323,864 B`, leaving `~454 KB` XIP headroom); LCD-7B `lugalos-xip.bin` `1,435,124 B`; VisionFive 2 ELF text `2,806,008 B` → `2,549,488 B`; `moonbase.pak` `221,248 B`; `+0 B` internal SRAM (`+16,553 B` `BULK_BSS` PSRAM on P4).
 
-### 85.1 — Platform-Dependent View/Resource Limits & Shared `md_render` Extraction
+### 85.1 — Platform-Dependent View/Resource Limits & Shared `md_render` Extraction [DONE]
 * Make `SCREEN_MAX_READERS`, compositor visible-view arrays (`drivers/dsi_esp32p4.c`, `drivers/dc8200_jh7110.c`), `READER_MAX_INSTANCES`, and view/buffer limits platform-dependent across `screen.h`, `reader_view.h`, and board configs (§0 table).
 * Skip `aa_buf` allocation in `reader_view.c` on 1-bpp panels (`rp2350-terminal`) where `GRAY8` is never composited.
 * Extract `drivers/md_render.c` and `drivers/include/drivers/md_render.h` from `drivers/reader_view.c` (including grouped multi-row GFM tables and display-math blocks), and refactor `reader_view.c` to use it.

@@ -13,10 +13,7 @@
 #include "drivers/view.h"
 #include "kernel/keyseq.h"
 #include "drivers/ugui.h"
-#include "drivers/font_serif.h"
-#include "drivers/font_noto_serif.h"
-#include "drivers/font_noto_mono.h"
-#include "drivers/font8x16.h"
+#include "drivers/md_render.h"
 #include "drivers/canvas1.h"
 #include "drivers/lcdterm_attr.h"
 #include "drivers/lcdterm.h"
@@ -27,8 +24,6 @@
 #include "drivers/touch.h"
 #include "fs/gemtext.h"
 #include "fs/markdown.h"
-#include "fs/latex_math.h"
-#include "drivers/latex_layout.h"
 #include "fs/vfs.h"
 #include "net/spartan.h"
 #include "kernel/vterm.h"
@@ -1539,14 +1534,6 @@ static int rdraw_serif_text(const ugui_surface_t *rd, int x, int y, const char *
     return ugui_face_text(rd, READER_FACE, x, y, s, len, bold, italic, false);
 }
 
-static int rdraw_mono_cell_w(const ugui_surface_t *rd) {
-    if (READER_FACE && rd && rd->aa_fb) {
-        int cw = (READER_FACE->h + 1) / 2;
-        return cw > 0 ? cw : (READER_IS_HIDPI ? 16 : 8);
-    }
-    return READER_IS_HIDPI ? 16 : 8;
-}
-
 static int reader_math_scale(void) {
 #if defined(UGUI_TEXT_SIZES)
     if (READER_FACE) {
@@ -1557,303 +1544,18 @@ static int reader_math_scale(void) {
     return READER_IS_HIDPI ? 2 : 1;
 }
 
-static uint8_t noto_mono_aa_sample(const uint8_t *g, int sx, int sy) {
-    uint8_t pair = g[(sy * 8) + (sx >> 1)];
-    return (sx & 1) ? (uint8_t)(pair >> 4) : (uint8_t)(pair & 0x0Fu);
-}
-
-static void rdraw_mono_text(const ugui_surface_t *rd, int x, int y, const char *s, uint32_t len, int max_chars) {
-    uint32_t n = 0;
-    while (n < len && s[n] && (int)n < max_chars) n++;
-    if (READER_FACE && rd && rd->aa_fb) {
-        int ch = READER_FACE->h;
-        int cw = rdraw_mono_cell_w(rd);
-        uint32_t stride = rd->aa_stride;
-        for (uint32_t i = 0; i < n; i++) {
-            uint8_t code = (uint8_t)s[i];
-            if (code == ' ') continue;
-            const uint8_t *g = font_noto_mono_get_aa_glyph(code);
-            int gx = x + (int)i * cw;
-            for (int dy = 0; dy < ch; dy++) {
-                int py = y + dy;
-                if (py < 0 || py >= rd->h) continue;
-                uint8_t *dst = rd->aa_fb + (uint32_t)py * stride;
-                uint32_t sy_q8 = (uint32_t)(dy * FONT_NOTO_MONO_H * 256) / (uint32_t)ch;
-                int sy0 = (int)(sy_q8 >> 8);
-                uint32_t fy = sy_q8 & 0xFFu;
-                int sy1 = (sy0 + 1 < FONT_NOTO_MONO_H) ? sy0 + 1 : sy0;
-                for (int dx = 0; dx < cw; dx++) {
-                    int px = gx + dx;
-                    if (px < 0 || px >= rd->w) continue;
-                    uint32_t sx_q8 = (uint32_t)(dx * FONT_NOTO_MONO_W * 256) / (uint32_t)cw;
-                    int sx0 = (int)(sx_q8 >> 8);
-                    uint32_t fx = sx_q8 & 0xFFu;
-                    int sx1 = (sx0 + 1 < FONT_NOTO_MONO_W) ? sx0 + 1 : sx0;
-                    uint32_t a00 = noto_mono_aa_sample(g, sx0, sy0);
-                    uint32_t a10 = noto_mono_aa_sample(g, sx1, sy0);
-                    uint32_t a01 = noto_mono_aa_sample(g, sx0, sy1);
-                    uint32_t a11 = noto_mono_aa_sample(g, sx1, sy1);
-                    uint32_t a_top = a00 * (256u - fx) + a10 * fx;
-                    uint32_t a_bot = a01 * (256u - fx) + a11 * fx;
-                    uint32_t a_q16 = a_top * (256u - fy) + a_bot * fy;
-                    uint32_t cov = (a_q16 + 15u * 128u) / (15u * 256u);
-                    if (cov >= 255u) {
-                        dst[px] = READER_FG_GRAY8;
-                    } else if (cov > 0u) {
-                        uint32_t bg = dst[px];
-                        dst[px] = (uint8_t)((READER_FG_GRAY8 * cov + bg * (255u - cov) + 127u) / 255u);
-                    }
-                }
-            }
-        }
-        return;
-    }
-    (void)ugui_text_mono(rd, x, y, s, n, false, false);
-}
-
-
-static bool span_has_non_ascii(const char *s, size_t len) {
-    for (size_t i = 0; i < len; i++) {
-        if ((uint8_t)s[i] >= 0x80u) return true;
-    }
-    return false;
-}
-
-static unsigned rtext_width(ugui_surface_t *rd, bool is_code_mono, const char *s, size_t len) {
-    if (is_code_mono) {
-        return (unsigned)len * (unsigned)rdraw_mono_cell_w(rd);
-    }
-    if (READER_FACE) {
-        return (unsigned)ugui_face_width(rd, READER_FACE, s, (uint32_t)len);
-    }
-#if READER_IS_HIDPI
-    return font_noto_serif_text_width(s, (uint32_t)len);
-#else
-    return font_serif_text_width(s, (uint32_t)len);
-#endif
-}
-
-/* Word wrapping and rich proportional / monospace span rendering */
-static int render_wrapped_spans(reader_state_t *r, ugui_surface_t *rd, int x0, int max_w,
-                                const char *text, int line_h, uint16_t extra_style,
-                                int scroll_y, int win_h, int *out_doc_y,
-                                int *inout_link_idx) {
-    int cur_x = x0;
-    int cur_y = *out_doc_y;
-
-    md_span_iter_t iter;
-    md_span_init(&iter, text);
-    md_span_t span;
-
-    while (md_span_next(&iter, &span)) {
-        int link_num = 0;
-        char target_url[128] = {0};
-        bool is_link = false;
-
-        if (span.style & MD_STYLE_LINK) {
-            is_link = true;
-            link_num = ++(*inout_link_idx);
-            strncpy(target_url, span.link_url, sizeof(target_url) - 1);
-        } else if (span.style & MD_STYLE_FOOTNOTE) {
-            is_link = true;
-            link_num = ++(*inout_link_idx);
-            ksnprintf(target_url, sizeof(target_url), "#fn:%s", span.footnote_id);
-        } else if (span.style & MD_STYLE_MATH) {
-            char mbuf[128];
-            size_t mlen = span.len < sizeof(mbuf) - 1 ? span.len : sizeof(mbuf) - 1;
-            memcpy(mbuf, span.text, mlen);
-            mbuf[mlen] = '\0';
-
-            uint8_t arena_buf[2048];
-            math_arena_t arena;
-            math_arena_init(&arena, arena_buf, sizeof(arena_buf));
-            math_box_t *box = latex_parse(mbuf, STYLE_TEXT, &arena);
-            if (box) {
-                int base_scale = reader_math_scale();
-                latex_layout(box, base_scale);
-                int math_w = box->w;
-
-                if (cur_x + math_w > x0 + max_w && cur_x > x0) {
-                    cur_x = x0;
-                    cur_y += line_h;
-                }
-
-                int screen_y = cur_y - scroll_y;
-                if (screen_y + line_h >= 0 && screen_y < win_h) {
-                    int baseline = screen_y + line_h - 4 * base_scale;
-                    if (rd->c1) {
-                        latex_render_canvas1(box, cur_x, baseline, rd->c1, 1);
-                    }
-                    if (rd->aa_fb) {
-                        latex_render_gray8(box, cur_x, baseline, rd->aa_fb, rd->aa_stride, rd->w, rd->h, READER_FG_GRAY8, READER_BG_GRAY8);
-                    }
-                }
-                cur_x += math_w + 4 * base_scale;
-            }
-            continue;
-        }
-
-        /* Iterate through words inside the span */
-        const char *p = span.text;
-        size_t span_remaining = span.len;
-
-        while (span_remaining > 0 && *p) {
-            while (span_remaining > 0 && *p == ' ') {
-                p++;
-                span_remaining--;
-            }
-            if (span_remaining == 0 || !*p) break;
-
-            const char *word_start = p;
-            size_t word_len = 0;
-            bool ended_at_tsheg = false;
-            while (span_remaining > 0 && *p && *p != ' ') {
-                /* Tibetan tsheg (U+0F0B, UTF-8 E0 BC 8B) is a visible syllable
-                 * separator where lines may break without adding extra space. */
-                if (span_remaining >= 3 &&
-                    (uint8_t)p[0] == 0xE0 && (uint8_t)p[1] == 0xBC && (uint8_t)p[2] == 0x8B) {
-                    word_len += 3;
-                    p += 3;
-                    span_remaining -= 3;
-                    /* Keep an immediately following shad (U+0F0D/U+0F0E) attached. */
-                    if (span_remaining >= 3 && (uint8_t)p[0] == 0xE0 && (uint8_t)p[1] == 0xBC &&
-                        ((uint8_t)p[2] == 0x8D || (uint8_t)p[2] == 0x8E)) {
-                        continue;
-                    }
-                    if (span_remaining > 0 && *p != ' ') {
-                        ended_at_tsheg = true;
-                    }
-                    break;
-                }
-                word_len++;
-                p++;
-                span_remaining--;
-            }
-
-            bool is_code_mono = ((span.style & MD_STYLE_CODE) != 0) &&
-                                !(READER_FACE && span_has_non_ascii(word_start, word_len));
-            unsigned word_w = rtext_width(rd, is_code_mono, word_start, word_len);
-            unsigned space_w = rtext_width(rd, is_code_mono, " ", 1);
-
-            if ((int)word_w > max_w && max_w > 0) {
-                if (cur_x > x0) {
-                    cur_x = x0;
-                    cur_y += line_h;
-                }
-                size_t fit = 0;
-                unsigned fit_w = 0;
-                while (fit < word_len) {
-                    size_t next = fit + 1;
-                    while (next < word_len && ((uint8_t)word_start[next] & 0xC0u) == 0x80u) {
-                        next++;
-                    }
-                    unsigned w_try = rtext_width(rd, is_code_mono, word_start, next);
-                    if (fit > 0 && (int)w_try > max_w) break;
-                    fit = next;
-                    fit_w = w_try;
-                }
-                if (fit < word_len) {
-                    size_t rem = word_len - fit;
-                    p -= rem;
-                    span_remaining += rem;
-                    word_len = fit;
-                    word_w = fit_w;
-                    ended_at_tsheg = true;
-                }
-            }
-
-            if (cur_x + (int)word_w > x0 + max_w && cur_x > x0) {
-                cur_x = x0;
-                cur_y += line_h;
-            }
-
-            int screen_y = cur_y - scroll_y;
-            if (screen_y + line_h >= 0 && screen_y < win_h) {
-                if (is_code_mono) {
-                    /* Monospace code pill with subtle shaded background */
-                    rdraw_fill(rd, cur_x - 2, screen_y + 1, cur_x + (int)word_w + 1, screen_y + line_h - 3, 236, CANVAS1_GREY);
-                    rdraw_mono_text(rd, cur_x, screen_y + 1, word_start, (uint32_t)word_len, (int)word_len);
-                } else {
-                    bool bold = ((span.style | extra_style) & MD_STYLE_BOLD) != 0;
-                    bool italic = ((span.style | extra_style) & MD_STYLE_ITALIC) != 0;
-                    rdraw_serif_text(rd, cur_x, screen_y, word_start, (uint32_t)word_len, bold, italic);
-                    if (is_link) {
-                        rdraw_hline(rd, cur_x, cur_x + (int)word_w, screen_y + line_h - 2, READER_LINK_LINE_GRAY8, CANVAS1_BLACK);
-                    }
-                }
-
-                /* Register 2D bounding box for touch and numbered keys */
-                if (is_link && r && r->link_count < READER_LINKS_MAX) {
-                    reader_link_t *lnk = &r->links[r->link_count++];
-                    lnk->x0 = (int16_t)cur_x;
-                    lnk->y0 = (int16_t)screen_y;
-                    lnk->x1 = (int16_t)(cur_x + (int)word_w);
-                    lnk->y1 = (int16_t)(screen_y + line_h);
-                    lnk->num = link_num;
-                    strncpy(lnk->url, target_url, sizeof(lnk->url) - 1);
-                    lnk->url[sizeof(lnk->url) - 1] = '\0';
-                }
-            }
-            cur_x += (int)word_w + (ended_at_tsheg ? 0 : (int)space_w);
-        }
-    }
-
-    cur_y += line_h;
-    *out_doc_y = cur_y;
-    return cur_y;
-}
-
-static void render_display_math(ugui_surface_t *rd, const char *expr,
-                                int margin_x, int max_w, int scroll_y, int h,
-                                int *inout_doc_y) {
-    if (!expr || !*expr) return;
-#if (defined(__riscv) && (__riscv_xlen == 64)) || READER_IS_HIDPI
-    const uint32_t arena_pages = 4u;
-#else
-    const uint32_t arena_pages = 2u;
-#endif
-    uint8_t fallback[2048];
-    uint8_t *heap_arena = (uint8_t *)palloc_pages_bulk(arena_pages);
-    uint8_t *arena_buf = heap_arena ? heap_arena : fallback;
-    size_t arena_sz = heap_arena ? (size_t)arena_pages * 4096u : sizeof(fallback);
-
-    math_arena_t arena;
-    math_arena_init(&arena, arena_buf, arena_sz);
-    math_box_t *box = latex_parse(expr, STYLE_DISPLAY, &arena);
-    int base_scale = reader_math_scale();
-    if (box) {
-        latex_layout(box, base_scale);
-        int math_w = box->w;
-        int total_h = box->h + box->d + 16 * base_scale;
-        int cx = margin_x + (max_w - math_w) / 2;
-        if (cx < margin_x) cx = margin_x;
-
-        int my = *inout_doc_y - scroll_y;
-        if (my + total_h >= 0 && my < h) {
-            int baseline = my + box->h + 8 * base_scale;
-            if (rd->c1) {
-                latex_render_canvas1(box, cx, baseline, rd->c1, 1);
-            }
-            if (rd->aa_fb) {
-                latex_render_gray8(box, cx, baseline, rd->aa_fb, rd->aa_stride,
-                                   rd->w, rd->h, READER_FG_GRAY8, READER_BG_GRAY8);
-            }
-        }
-        *inout_doc_y += total_h;
-    } else {
-        int line_len = (int)strlen(expr);
-        int cw = rdraw_mono_cell_w(rd);
-        int txt_w = line_len * cw;
-        int cx = margin_x + (max_w - txt_w) / 2;
-        if (cx < margin_x) cx = margin_x;
-        int screen_y = *inout_doc_y - scroll_y;
-        if (screen_y + READER_LINE_H >= 0 && screen_y < h) {
-            rdraw_fill(rd, cx - 8, screen_y - 2, cx + txt_w + 8, screen_y + READER_LINE_H, 244, CANVAS1_GREY);
-            rdraw_mono_text(rd, cx, screen_y, expr, line_len, max_w / cw);
-        }
-        *inout_doc_y += READER_LINE_H + 8;
-    }
-    if (heap_arena) palloc_free(heap_arena, arena_pages);
+static void reader_on_link(void *user, int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                           int num, const char *url) {
+    reader_state_t *r = (reader_state_t *)user;
+    if (!r || r->link_count >= READER_LINKS_MAX) return;
+    reader_link_t *lnk = &r->links[r->link_count++];
+    lnk->x0 = x0;
+    lnk->y0 = y0;
+    lnk->x1 = x1;
+    lnk->y1 = y1;
+    lnk->num = num;
+    strncpy(lnk->url, url, sizeof(lnk->url) - 1);
+    lnk->url[sizeof(lnk->url) - 1] = '\0';
 }
 
 static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w, int h) {
@@ -2079,6 +1781,21 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
     int link_idx = 0;
     r->link_count = 0;
 
+    md_render_cfg_t md_cfg = {
+        .surf = &rd,
+        .face = READER_FACE,
+        .line_h = READER_LINE_H,
+        .math_scale = reader_math_scale(),
+        .is_hidpi = READER_IS_HIDPI,
+        .margin_x = margin_x,
+        .max_w = max_w,
+        .scroll_y = scroll_y,
+        .win_h = h,
+        .measure_only = false,
+        .on_link = reader_on_link,
+        .link_user = r,
+    };
+
     uint64_t file_offset = 0;
     char read_buf[512];
     char line_fallback[MD_LINE_MAX];
@@ -2159,7 +1876,7 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
                 md_line_t md;
                 if (md_parse_line(line_buf, &in_code, &in_math, &md)) {
                     if (md.type == MD_LINE_TEXT) {
-                        render_wrapped_spans(r, &rd, margin_x, max_w, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
+                        md_render_wrapped_spans(&md_cfg, margin_x, max_w, md.text, READER_LINE_H, 0, &doc_y, &link_idx);
                         doc_y += 4;
                     } else if (md.type == MD_LINE_MATH_TEXT && in_math_accum) {
                         size_t tlen = strlen(md.text);
@@ -2173,7 +1890,7 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
                 }
             }
             if (in_math_accum && math_len > 0) {
-                render_display_math(&rd, math_buf, margin_x, max_w, scroll_y, h, &doc_y);
+                md_render_display_math(&md_cfg, math_buf, &doc_y);
                 in_math_accum = false;
                 math_len = 0;
             }
@@ -2227,201 +1944,7 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
                     continue;
                 }
 
-                int screen_y = doc_y - scroll_y;
-
-                switch (md.type) {
-                case MD_LINE_H1:
-                    {
-                        int h1_line_h = READER_LINE_H + (READER_IS_HIDPI ? 6 : 4);
-                        render_wrapped_spans(r, &rd, margin_x, max_w, md.text, h1_line_h, MD_STYLE_BOLD, scroll_y, h, &doc_y, &link_idx);
-                        int rule_sy = doc_y - scroll_y - (READER_IS_HIDPI ? 6 : 3);
-                        if (rule_sy >= 0 && rule_sy < h) {
-                            rdraw_hline(&rd, margin_x, margin_x + max_w, rule_sy, READER_RULE_GRAY8, CANVAS1_BLACK);
-                        }
-                        doc_y += (READER_IS_HIDPI ? 8 : 4);
-                    }
-                    break;
-
-                case MD_LINE_H2:
-                    {
-                        int h2_line_h = READER_LINE_H + (READER_IS_HIDPI ? 4 : 2);
-                        render_wrapped_spans(r, &rd, margin_x, max_w, md.text, h2_line_h, MD_STYLE_BOLD, scroll_y, h, &doc_y, &link_idx);
-                        doc_y += (READER_IS_HIDPI ? 8 : 4);
-                    }
-                    break;
-
-                case MD_LINE_H3:
-                    render_wrapped_spans(r, &rd, margin_x, max_w, md.text, READER_LINE_H, MD_STYLE_BOLD, scroll_y, h, &doc_y, &link_idx);
-                    doc_y += (READER_IS_HIDPI ? 6 : 4);
-                    break;
-
-                case MD_LINE_H4:
-                    render_wrapped_spans(r, &rd, margin_x, max_w, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-                    doc_y += (READER_IS_HIDPI ? 4 : 2);
-                    break;
-
-                case MD_LINE_BLANK:
-#if READER_IS_HIDPI
-                    doc_y += 14;
-#else
-                    doc_y += 12;
-#endif
-                    break;
-
-                case MD_LINE_ULIST:
-                    {
-                        int indent_px = md.indent_level * 20;
-#if READER_IS_HIDPI
-                        if (screen_y + 30 >= 0 && screen_y < h) {
-                            rdraw_fill(&rd, margin_x + indent_px + 8, screen_y + 12, margin_x + indent_px + 14, screen_y + 18, READER_FG_GRAY8, CANVAS1_BLACK);
-                        }
-                        render_wrapped_spans(r, &rd, margin_x + indent_px + 24, max_w - indent_px - 24, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-#else
-                        if (screen_y + 16 >= 0 && screen_y < h) {
-                            rdraw_fill(&rd, margin_x + indent_px + 6, screen_y + 6, margin_x + indent_px + 9, screen_y + 9, READER_FG_GRAY8, CANVAS1_BLACK);
-                        }
-                        render_wrapped_spans(r, &rd, margin_x + indent_px + 16, max_w - indent_px - 16, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-#endif
-                        doc_y += 4;
-                    }
-                    break;
-
-                case MD_LINE_OLIST:
-                    {
-                        int indent_px = md.indent_level * 20;
-                        char num_str[16];
-                        ksnprintf(num_str, sizeof(num_str), "%d.", md.order_num);
-                        int pfx_w = (READER_IS_HIDPI ? 32 : 20);
-                        if (screen_y + READER_LINE_H >= 0 && screen_y < h) {
-                            rdraw_serif_text(&rd, margin_x + indent_px, screen_y, num_str, strlen(num_str), true, false);
-                        }
-                        render_wrapped_spans(r, &rd, margin_x + indent_px + pfx_w, max_w - indent_px - pfx_w, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-                        doc_y += 4;
-                    }
-                    break;
-
-                case MD_LINE_QUOTE:
-                    {
-                        int q_start = doc_y;
-#if READER_IS_HIDPI
-                        render_wrapped_spans(r, &rd, margin_x + 24, max_w - 24, md.text, READER_LINE_H, MD_STYLE_ITALIC, scroll_y, h, &doc_y, &link_idx);
-                        int q_h = doc_y - q_start;
-                        int q_sy = q_start - scroll_y;
-                        if (q_sy + q_h >= 0 && q_sy < h) {
-                            rdraw_fill(&rd, margin_x + 6, q_sy, margin_x + 10, q_sy + q_h - 4, READER_QUOTE_BAR_GRAY8, CANVAS1_GREY);
-                        }
-                        doc_y += 10;
-#else
-                        render_wrapped_spans(r, &rd, margin_x + 16, max_w - 16, md.text, READER_LINE_H, MD_STYLE_ITALIC, scroll_y, h, &doc_y, &link_idx);
-                        int q_h = doc_y - q_start;
-                        int q_sy = q_start - scroll_y;
-                        if (q_sy + q_h >= 0 && q_sy < h) {
-                            rdraw_fill(&rd, margin_x + 4, q_sy, margin_x + 6, q_sy + q_h - 2, READER_QUOTE_BAR_GRAY8, CANVAS1_GREY);
-                        }
-                        doc_y += 6;
-#endif
-                    }
-                    break;
-
-                case MD_LINE_ALERT:
-                    {
-                        const char *badge = "NOTE";
-                        uint8_t bar_gray = 120;
-                        if (md.alert_type == MD_ALERT_TIP) { badge = "TIP"; bar_gray = 90; }
-                        else if (md.alert_type == MD_ALERT_WARNING) { badge = "WARNING"; bar_gray = 40; }
-                        else if (md.alert_type == MD_ALERT_IMPORTANT) { badge = "IMPORTANT"; bar_gray = 50; }
-                        else if (md.alert_type == MD_ALERT_CAUTION) { badge = "CAUTION"; bar_gray = 20; }
-
-                        int q_start = doc_y;
-                        char full_badge[32];
-                        ksnprintf(full_badge, sizeof(full_badge), "[%s]", badge);
-                        if (screen_y + READER_LINE_H >= 0 && screen_y < h) {
-                            rdraw_serif_text(&rd, margin_x + 16, screen_y, full_badge, strlen(full_badge), true, false);
-                        }
-                        doc_y += READER_LINE_H;
-                        render_wrapped_spans(r, &rd, margin_x + 16, max_w - 16, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-                        int q_h = doc_y - q_start;
-                        int q_sy = q_start - scroll_y;
-                        if (q_sy + q_h >= 0 && q_sy < h) {
-                            rdraw_fill(&rd, margin_x + 4, q_sy, margin_x + 8, q_sy + q_h - 2, bar_gray, CANVAS1_BLACK);
-                        }
-                        doc_y += 8;
-                    }
-                    break;
-
-                case MD_LINE_HRULE:
-                    if (screen_y + 12 >= 0 && screen_y < h) {
-                        rdraw_hline(&rd, margin_x, margin_x + max_w, screen_y + 6, READER_RULE_GRAY8, CANVAS1_BLACK);
-                    }
-                    doc_y += 18;
-                    break;
-
-                case MD_LINE_TABLE_HDR:
-                case MD_LINE_TABLE_ROW:
-                    {
-                        char cells[MD_TABLE_MAX_COLS][MD_CELL_MAX];
-                        int cols = md_parse_table_cells(line_buf, cells);
-                        if (cols > 0) {
-                            bool is_hdr = (md.type == MD_LINE_TABLE_HDR);
-                            uint16_t cell_style = is_hdr ? MD_STYLE_BOLD : 0;
-                            int cell_w = max_w / cols;
-                            int cell_inner_w = cell_w - 12;
-                            if (cell_inner_w < 16) cell_inner_w = 16;
-
-                            /* First pass: measure wrapped height of every cell so row_h
-                             * covers the tallest cell before drawing background/borders. */
-                            int row_h = READER_LINE_H + 4;
-                            int dummy_link = link_idx;
-                            for (int c = 0; c < cols; c++) {
-                                int cell_end_y = doc_y + 2;
-                                int cx = margin_x + c * cell_w + 6;
-                                render_wrapped_spans(NULL, &rd, cx, cell_inner_w, cells[c],
-                                                     READER_LINE_H, cell_style,
-                                                     -1000000, 0, &cell_end_y, &dummy_link);
-                                int ch = (cell_end_y - doc_y) + 2;
-                                if (ch > row_h) row_h = ch;
-                            }
-
-                            if (screen_y + row_h >= 0 && screen_y < h) {
-                                uint8_t bg_gray = is_hdr ? 238 : 250;
-                                rdraw_fill(&rd, margin_x, screen_y, margin_x + max_w, screen_y + row_h - 1, bg_gray, CANVAS1_GREY);
-                                for (int c = 0; c < cols; c++) {
-                                    int cell_y = doc_y + 2;
-                                    int cx = margin_x + c * cell_w + 6;
-                                    render_wrapped_spans(r, &rd, cx, cell_inner_w, cells[c],
-                                                         READER_LINE_H, cell_style,
-                                                         scroll_y, h, &cell_y, &link_idx);
-                                    if (c > 0) {
-                                        rdraw_fill(&rd, margin_x + c * cell_w, screen_y, margin_x + c * cell_w, screen_y + row_h - 1, 210, CANVAS1_BLACK);
-                                    }
-                                }
-                                rdraw_hline(&rd, margin_x, margin_x + max_w, screen_y + row_h - 1, is_hdr ? READER_RULE_GRAY8 : 210, CANVAS1_BLACK);
-                            } else {
-                                link_idx = dummy_link;
-                            }
-                            doc_y += row_h;
-                        }
-                    }
-                    break;
-
-                case MD_LINE_TABLE_SEP:
-                    /* Handled by table header bottom border */
-                    break;
-
-                case MD_LINE_FOOTNOTE_DEF:
-                    {
-                        char badge[32];
-                        ksnprintf(badge, sizeof(badge), "[^%s] ", md.footnote_id);
-                        int pfx_w = (READER_IS_HIDPI ? 48 : 32);
-                        if (screen_y + READER_LINE_H >= 0 && screen_y < h) {
-                            rdraw_serif_text(&rd, margin_x, screen_y, badge, strlen(badge), true, false);
-                        }
-                        render_wrapped_spans(r, &rd, margin_x + pfx_w, max_w - pfx_w, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-                        doc_y += 6;
-                    }
-                    break;
-
-                case MD_LINE_MATH_TOGGLE:
+                if (md.type == MD_LINE_MATH_TOGGLE) {
                     if (!in_math_accum) {
                         in_math_accum = true;
                         math_len = 0;
@@ -2429,112 +1952,22 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
                         doc_y += 8;
                     } else {
                         if (math_len > 0) {
-                            render_display_math(&rd, math_buf, margin_x, max_w, scroll_y, h, &doc_y);
+                            md_render_display_math(&md_cfg, math_buf, &doc_y);
                         }
                         in_math_accum = false;
                         math_len = 0;
                         doc_y += 8;
                     }
-                    break;
-
-                case MD_LINE_MATH_TEXT:
-                    if (in_math_accum) {
-                        size_t tlen = strlen(md.text);
-                        if (math_len + tlen + 2 < sizeof(math_buf)) {
-                            if (math_len > 0) math_buf[math_len++] = ' ';
-                            memcpy(math_buf + math_len, md.text, tlen);
-                            math_len += tlen;
-                            math_buf[math_len] = '\0';
-                        }
-                    } else {
-                        /* Single-line $$ ... $$ or \[ ... \] block */
-                        const char *s = md.text;
-                        while (*s == ' ' || *s == '\t') s++;
-                        if ((s[0] == '$' && s[1] == '$') || (s[0] == '\\' && s[1] == '[')) s += 2;
-                        size_t slen = strlen(s);
-                        while (slen > 0 && (s[slen - 1] == ' ' || s[slen - 1] == '\t')) slen--;
-                        if (slen >= 2 && ((s[slen - 2] == '$' && s[slen - 1] == '$') ||
-                                          (s[slen - 2] == '\\' && s[slen - 1] == ']'))) {
-                            slen -= 2;
-                        }
-                        size_t copy_len = slen < sizeof(math_buf) - 1 ? slen : sizeof(math_buf) - 1;
-                        memcpy(math_buf, s, copy_len);
-                        math_buf[copy_len] = '\0';
-                        render_display_math(&rd, math_buf, margin_x, max_w, scroll_y, h, &doc_y);
+                } else if (md.type == MD_LINE_MATH_TEXT && in_math_accum) {
+                    size_t tlen = strlen(md.text);
+                    if (math_len + tlen + 2 < sizeof(math_buf)) {
+                        if (math_len > 0) math_buf[math_len++] = ' ';
+                        memcpy(math_buf + math_len, md.text, tlen);
+                        math_len += tlen;
+                        math_buf[math_len] = '\0';
                     }
-                    break;
-
-                case MD_LINE_CODE_TOGGLE:
-                    doc_y += (READER_FACE && rd.aa_fb) ? (READER_LINE_H / 2) : (READER_IS_HIDPI ? 16 : 8);
-                    break;
-
-                case MD_LINE_CODE_TEXT: {
-                    int cw = rdraw_mono_cell_w(&rd);
-                    int pad_x = READER_IS_HIDPI ? 16 : 12;
-                    int code_h = (READER_FACE && rd.aa_fb) ? READER_LINE_H : (READER_IS_HIDPI ? 34 : 16);
-                    if (screen_y + code_h >= 0 && screen_y < h) {
-                        rdraw_mono_text(&rd, margin_x + pad_x, screen_y, md.text, strlen(md.text), (max_w - pad_x) / cw);
-                    }
-                    doc_y += code_h;
-                    break;
-                }
-
-                case MD_LINE_GEM_LINK:
-                    link_idx++;
-#if READER_IS_HIDPI
-                    if (screen_y + 36 >= 0 && screen_y < h) {
-                        if (r->link_count < READER_LINKS_MAX) {
-                            r->links[r->link_count].x0 = (int16_t)margin_x;
-                            r->links[r->link_count].y0 = (int16_t)screen_y;
-                            r->links[r->link_count].x1 = (int16_t)(margin_x + max_w);
-                            r->links[r->link_count].y1 = (int16_t)(screen_y + 36);
-                            r->links[r->link_count].num = link_idx;
-                            strncpy(r->links[r->link_count].url, md.url, sizeof(r->links[0].url) - 1);
-                            r->links[r->link_count].url[sizeof(r->links[0].url) - 1] = '\0';
-                            r->link_count++;
-                        }
-
-                        char prefix[16];
-                        ksnprintf(prefix, sizeof(prefix), "[%d] ", link_idx);
-                        int px_w = rdraw_serif_text(&rd, margin_x, screen_y, prefix, strlen(prefix), true, false);
-                        const char *lbl = md.label[0] ? md.label : md.url;
-                        int lbl_w = rdraw_serif_text(&rd, margin_x + px_w, screen_y, lbl, strlen(lbl), true, false);
-                        rdraw_hline(&rd, margin_x + px_w, margin_x + px_w + lbl_w, screen_y + 33, READER_LINK_LINE_GRAY8, CANVAS1_BLACK);
-                    }
-                    doc_y += 42;
-#else
-                    if (screen_y + 20 >= 0 && screen_y < h) {
-                        if (r->link_count < READER_LINKS_MAX) {
-                            r->links[r->link_count].x0 = (int16_t)margin_x;
-                            r->links[r->link_count].y0 = (int16_t)screen_y;
-                            r->links[r->link_count].x1 = (int16_t)(margin_x + max_w);
-                            r->links[r->link_count].y1 = (int16_t)(screen_y + 18);
-                            r->links[r->link_count].num = link_idx;
-                            strncpy(r->links[r->link_count].url, md.url, sizeof(r->links[0].url) - 1);
-                            r->links[r->link_count].url[sizeof(r->links[0].url) - 1] = '\0';
-                            r->link_count++;
-                        }
-
-                        char prefix[16];
-                        ksnprintf(prefix, sizeof(prefix), "[%d] ", link_idx);
-                        int px_w = rdraw_serif_text(&rd, margin_x, screen_y, prefix, strlen(prefix), true, false);
-                        const char *lbl = md.label[0] ? md.label : md.url;
-                        int lbl_w = rdraw_serif_text(&rd, margin_x + px_w, screen_y, lbl, strlen(lbl), true, false);
-                        rdraw_hline(&rd, margin_x + px_w, margin_x + px_w + lbl_w, screen_y + 16, READER_LINK_LINE_GRAY8, CANVAS1_BLACK);
-                    }
-                    doc_y += 22;
-#endif
-                    break;
-
-                case MD_LINE_TOC:
-                    doc_y += 8;
-                    break;
-
-                case MD_LINE_TEXT:
-                default:
-                    render_wrapped_spans(r, &rd, margin_x, max_w, md.text, READER_LINE_H, 0, scroll_y, h, &doc_y, &link_idx);
-                    doc_y += 4;
-                    break;
+                } else {
+                    md_render_line(&md_cfg, &md, line_buf, &doc_y, &link_idx);
                 }
             } else if (line_pos < line_cap - 1) {
                 line_buf[line_pos++] = ch;

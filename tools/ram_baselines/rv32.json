@@ -2,11 +2,12 @@
   "bulk_per_file": {},
   "bulk_per_subsystem": {},
   "bulk_total": 0,
-  "heap_bytes": 125374464,
-  "heap_pages": 30609,
+  "heap_bytes": 125370368,
+  "heap_pages": 30608,
   "per_file": {
-    "(no line info: .rodata)": 10100,
-    "(no line info: .sdata)": 9,
+    "(no line info: .rodata)": 10084,
+    "(no line info: .sdata)": 5,
+    "/build/riscv64-elf-gcc/src/gcc-16.2.0/libgcc/libgcc2.c": 256,
     "arch/riscv/common/elf.c": 1500,
     "arch/riscv/common/mem_domain.c": 116,
     "arch/riscv/common/trap.c": 8,
@@ -165,7 +166,6 @@
     "third_party/crypto/monocypher/monocypher-ed25519.c": 640,
     "third_party/crypto/monocypher/monocypher.c": 3324,
     "third_party/crypto/p256-m/p256-m.c": 232,
-    "tools/host_tools/riscv64-elf-toolchain/src/build-gcc/riscv64-unknown-elf/rv32imac/ilp32/libgcc/../../../../../gcc-16.2.0/libgcc/libgcc2.c": 256,
     "user/chess/include/zobrist_tables.h": 6784,
     "user/chess/src/bitboard.c": 2208,
     "user/chess/src/chess_pieces_data.h": 9216,
@@ -191,8 +191,9 @@
     "user/zmachine/ztext.c": 27
   },
   "per_subsystem": {
-    "(no line info: .rodata)": 10100,
-    "(no line info: .sdata)": 9,
+    "(no line info: .rodata)": 10084,
+    "(no line info: .sdata)": 5,
+    "/build/riscv64-elf-gcc/src/gcc-16.2.0/libgcc/libgcc2.c": 256,
     "9p": 64107,
     "agent": 3497,
     "app:cc": 462,
@@ -218,10 +219,9 @@
     "sensors": 20206,
     "shell": 13709,
     "storage": 20688,
-    "tools": 256,
     "usb": 902,
     "vfs": 3894
   },
-  "ram_code": 1554890,
-  "total": 6880353
+  "ram_code": 1556464,
+  "total": 6881907
 }
