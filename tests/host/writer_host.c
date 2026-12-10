@@ -1,0 +1,324 @@
+/* tests/host/writer_host.c — Host unit & fuzz test harness for writer_doc.
+ *
+ * Runs under AddressSanitizer, UndefinedBehaviorSanitizer, and Valgrind.
+ */
+
+#include <assert.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "drivers/writer_doc.h"
+
+static int g_tests_run = 0;
+static int g_tests_passed = 0;
+
+#define TEST(name) do { \
+    g_tests_run++; \
+    printf("  [TEST] %s ... ", name); \
+} while (0)
+
+#define PASS() do { \
+    g_tests_passed++; \
+    printf("PASS\n"); \
+} while (0)
+
+static void assert_blocks_cover_doc(const writer_doc_t *doc) {
+    assert(doc->block_count >= 1u);
+    assert(doc->blocks[0].byte_start == 0u);
+    for (uint32_t i = 0; i < doc->block_count; i++) {
+        assert(doc->blocks[i].byte_start <= doc->blocks[i].byte_end);
+        assert(doc->blocks[i].byte_end <= doc->len);
+        if (i + 1u < doc->block_count) {
+            assert(doc->blocks[i].byte_end == doc->blocks[i + 1u].byte_start);
+        }
+    }
+    assert(doc->blocks[doc->block_count - 1u].byte_end == doc->len);
+    if (doc->len == 0 || doc->buf[doc->len - 1u] == '\n') {
+        const writer_block_t *last = &doc->blocks[doc->block_count - 1u];
+        assert(last->byte_start == doc->len && last->byte_end == doc->len);
+        assert(last->type == WBLK_BLANK);
+    }
+}
+
+static void test_empty_and_crlf(void) {
+    TEST("Empty doc & CRLF normalization");
+    writer_doc_t doc;
+    assert(writer_doc_init(&doc));
+    assert(doc.len == 0);
+    assert(!writer_doc_is_dirty(&doc));
+    assert_blocks_cover_doc(&doc);
+
+    const char *raw = "# Title\r\nLine 1\rLine 2\r\n";
+    assert(writer_doc_load_mem(&doc, raw, (uint32_t)strlen(raw)));
+    assert(strcmp(doc.buf, "# Title\nLine 1\nLine 2\n") == 0);
+    assert(!writer_doc_is_dirty(&doc));
+    assert_blocks_cover_doc(&doc);
+
+    writer_doc_free(&doc);
+    PASS();
+}
+
+static void test_utf8_and_word_nav(void) {
+    TEST("UTF-8 boundaries & word/line navigation");
+    writer_doc_t doc;
+    assert(writer_doc_init(&doc));
+    /* Mix 1-byte, 2-byte (é), 3-byte (€), 4-byte (😀) */
+    const char *s = "abc \xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80 xyz\nnext";
+    assert(writer_doc_load_mem(&doc, s, (uint32_t)strlen(s)));
+
+    uint32_t p = 0;
+    p = writer_utf8_next(&doc, p); /* a->b */
+    assert(p == 1);
+    p = writer_utf8_next(&doc, 4); /* 'é' is 2 bytes at 4..6 */
+    assert(p == 6);
+    assert(writer_utf8_clamp(&doc, 5) == 4);
+    p = writer_utf8_next(&doc, 6); /* '€' is 3 bytes at 6..9 */
+    assert(p == 9);
+    assert(writer_utf8_clamp(&doc, 8) == 6);
+    p = writer_utf8_next(&doc, 9); /* '😀' is 4 bytes at 9..13 */
+    assert(p == 13);
+    assert(writer_utf8_clamp(&doc, 12) == 9);
+    assert(writer_utf8_prev(&doc, 13) == 9);
+    assert(writer_utf8_prev(&doc, 9) == 6);
+    assert(writer_utf8_prev(&doc, 6) == 4);
+
+    assert(writer_line_start(&doc, 15) == 0);
+    assert(writer_line_end(&doc, 15) == 17);
+    assert(writer_line_start(&doc, 18) == 18);
+    assert(writer_line_end(&doc, 18) == doc.len);
+
+    assert(writer_word_prev(&doc, 17) == 14); /* before "xyz" */
+    assert(writer_word_next(&doc, 0) == 4);   /* after "abc " */
+
+    writer_doc_free(&doc);
+    PASS();
+}
+
+static void test_undo_redo_and_coalescing(void) {
+    TEST("Undo/redo, coalescing, and ring wrap-around");
+    writer_doc_t doc;
+    assert(writer_doc_init(&doc));
+
+    /* Coalescing typing "hello" */
+    const char *word = "hello";
+    for (uint32_t i = 0; i < 5; i++) {
+        assert(writer_doc_replace(&doc, i, 0, &word[i], 1, i, i + 1, true));
+    }
+    assert(strcmp(doc.buf, "hello") == 0);
+    assert(writer_doc_is_dirty(&doc));
+
+    /* Space breaks coalescing, then "world" coalesces */
+    assert(writer_doc_replace(&doc, 5, 0, " ", 1, 5, 6, true));
+    const char *word2 = "world";
+    for (uint32_t i = 0; i < 5; i++) {
+        assert(writer_doc_replace(&doc, 6 + i, 0, &word2[i], 1, 6 + i, 7 + i, true));
+    }
+    assert(strcmp(doc.buf, "hello world") == 0);
+
+    uint32_t caret = 999;
+    assert(writer_doc_undo(&doc, &caret));
+    assert(strcmp(doc.buf, "hello ") == 0);
+    assert(caret == 6);
+
+    assert(writer_doc_undo(&doc, &caret));
+    assert(strcmp(doc.buf, "hello") == 0);
+    assert(caret == 5);
+
+    assert(writer_doc_undo(&doc, &caret));
+    assert(strcmp(doc.buf, "") == 0);
+    assert(caret == 0);
+    assert(!writer_doc_is_dirty(&doc));
+
+    assert(writer_doc_redo(&doc, &caret));
+    assert(strcmp(doc.buf, "hello") == 0);
+    assert(caret == 5);
+    assert(writer_doc_is_dirty(&doc));
+
+    /* Ring wrap-around stress: > WRITER_UNDO_RECS edits */
+    for (uint32_t i = 0; i < WRITER_UNDO_RECS + 150u; i++) {
+        char ch = (char)('a' + (i % 26u));
+        assert(writer_doc_replace(&doc, doc.len, 0, &ch, 1, doc.len, doc.len + 1u, false));
+    }
+    uint32_t undos = 0;
+    while (writer_doc_undo(&doc, &caret)) {
+        undos++;
+        assert_blocks_cover_doc(&doc);
+    }
+    assert(undos > 100u);
+
+    writer_doc_free(&doc);
+    PASS();
+}
+
+static void test_vfs_save_load(void) {
+    TEST("VFS save & load roundtrip");
+    writer_doc_t d1, d2;
+    assert(writer_doc_init(&d1));
+    assert(writer_doc_init(&d2));
+
+    const char *md = "# Heading\n\n| A | B |\n|---|---|\n| 1 | 2 |\n";
+    assert(writer_doc_load_mem(&d1, md, (uint32_t)strlen(md)));
+    assert(writer_doc_replace(&d1, d1.len, 0, "$$x^2$$\n", 8, d1.len, d1.len + 8, false));
+    assert(writer_doc_is_dirty(&d1));
+    assert(writer_doc_save_file(&d1, "/ram0/note.md"));
+    assert(!writer_doc_is_dirty(&d1));
+
+    assert(writer_doc_load_file(&d2, "/ram0/note.md"));
+    assert(d2.len == d1.len);
+    assert(strcmp(d2.buf, d1.buf) == 0);
+    assert(!writer_doc_is_dirty(&d2));
+
+    writer_doc_free(&d1);
+    writer_doc_free(&d2);
+    PASS();
+}
+
+static void test_block_indexer(void) {
+    TEST("Markdown block indexer (tables, math, code, quotes, EOF)");
+    writer_doc_t doc;
+    assert(writer_doc_init(&doc));
+
+    const char *md =
+        "# Title\n"
+        "\n"
+        "Paragraph\n"
+        "> [!NOTE]\n"
+        "> quoted\n"
+        "```c\n"
+        "int x = 1;\n"
+        "```\n"
+        "$$\n"
+        "E = mc^2\n"
+        "$$\n"
+        "| H1 | H2 |\n"
+        "|:---|---:|\n"
+        "| c1 | c2 |\n"
+        "\n"
+        "a | b\n"
+        "not a table\n";
+
+    assert(writer_doc_load_mem(&doc, md, (uint32_t)strlen(md)));
+    assert_blocks_cover_doc(&doc);
+
+    /* Expected blocks:
+     * 0: HEADING, 1: BLANK, 2: PARAGRAPH, 3: QUOTE, 4: CODE, 5: MATH,
+     * 6: TABLE, 7: BLANK, 8: PARAGRAPH ("a | b"), 9: PARAGRAPH ("not a table"), 10: BLANK (EOF)
+     */
+    assert(doc.block_count == 11u);
+    assert(doc.blocks[0].type == WBLK_HEADING);
+    assert(doc.blocks[1].type == WBLK_BLANK);
+    assert(doc.blocks[2].type == WBLK_PARAGRAPH);
+    assert(doc.blocks[3].type == WBLK_QUOTE);
+    assert(doc.blocks[4].type == WBLK_CODE);
+    assert(doc.blocks[5].type == WBLK_MATH);
+    assert(doc.blocks[6].type == WBLK_TABLE);
+    assert(doc.blocks[7].type == WBLK_BLANK);
+    assert(doc.blocks[8].type == WBLK_PARAGRAPH);
+    assert(doc.blocks[9].type == WBLK_PARAGRAPH);
+    assert(doc.blocks[10].type == WBLK_BLANK);
+
+    assert(writer_doc_block_at(&doc, 0) == 0);
+    assert(writer_doc_block_at(&doc, doc.blocks[6].byte_start + 3u) == 6);
+    assert(writer_doc_block_at(&doc, doc.len) == 10);
+
+    writer_doc_free(&doc);
+    PASS();
+}
+
+static uint32_t xorshift32(uint32_t *state) {
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void test_fuzz_edits(int iter, uint32_t seed) {
+    TEST("PRNG fuzz edits vs shadow buffer");
+    writer_doc_t doc;
+    assert(writer_doc_init(&doc));
+
+    size_t shadow_cap = 65536u;
+    char *shadow = (char *)calloc(1, shadow_cap);
+    assert(shadow != NULL);
+    uint32_t slen = 0;
+
+    static const char *const snippets[] = {
+        "abc", " ", "\n", "# H1\n", "$$\nx+y\n$$\n", "| a | b |\n|---|---|\n",
+        "\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"
+    };
+
+    uint32_t rng = seed ? seed : 0x40c0ffeeu;
+    for (int i = 0; i < iter; i++) {
+        uint32_t op = xorshift32(&rng) % 10u;
+        if (op < 6u) {
+            /* Insert snippet */
+            const char *ins = snippets[xorshift32(&rng) % (sizeof(snippets) / sizeof(snippets[0]))];
+            uint32_t ilen = (uint32_t)strlen(ins);
+            if (slen + ilen + 1u < shadow_cap) {
+                uint32_t pos = slen ? (xorshift32(&rng) % (slen + 1u)) : 0u;
+                pos = writer_utf8_clamp(&doc, pos);
+                assert(writer_doc_replace(&doc, pos, 0, ins, ilen, pos, pos + ilen, ilen == 1));
+                memmove(shadow + pos + ilen, shadow + pos, slen - pos);
+                memcpy(shadow + pos, ins, ilen);
+                slen += ilen;
+                shadow[slen] = '\0';
+            }
+        } else if (op < 8u && slen > 0) {
+            /* Delete UTF-8 safe span */
+            uint32_t p0 = writer_utf8_clamp(&doc, xorshift32(&rng) % slen);
+            uint32_t p1 = writer_utf8_next(&doc, p0);
+            if ((xorshift32(&rng) & 1u) && p1 < slen) {
+                p1 = writer_utf8_next(&doc, p1);
+            }
+            uint32_t dlen = p1 - p0;
+            assert(writer_doc_replace(&doc, p0, dlen, NULL, 0, p1, p0, false));
+            memmove(shadow + p0, shadow + p0 + dlen, slen - (p0 + dlen));
+            slen -= dlen;
+            shadow[slen] = '\0';
+        } else if (op == 8u) {
+            uint32_t c = 0;
+            if (writer_doc_undo(&doc, &c)) {
+                assert(doc.len < shadow_cap);
+                memcpy(shadow, doc.buf, doc.len + 1u);
+                slen = doc.len;
+            }
+        } else {
+            uint32_t c = 0;
+            if (writer_doc_redo(&doc, &c)) {
+                assert(doc.len < shadow_cap);
+                memcpy(shadow, doc.buf, doc.len + 1u);
+                slen = doc.len;
+            }
+        }
+        assert(doc.len == slen);
+        assert(memcmp(doc.buf, shadow, slen + 1u) == 0);
+        assert_blocks_cover_doc(&doc);
+    }
+
+    free(shadow);
+    writer_doc_free(&doc);
+    PASS();
+}
+
+int main(int argc, char **argv) {
+    int iter = 1000;
+    uint32_t seed = 0x40c0ffeeu;
+    if (argc > 1) iter = atoi(argv[1]);
+    if (argc > 2) seed = (uint32_t)strtoul(argv[2], NULL, 0);
+    if (iter <= 0) iter = 1000;
+
+    printf("writer_host: running unit & fuzz tests (iter=%d seed=0x%x)\n", iter, seed);
+    test_empty_and_crlf();
+    test_utf8_and_word_nav();
+    test_undo_redo_and_coalescing();
+    test_vfs_save_load();
+    test_block_indexer();
+    test_fuzz_edits(iter, seed);
+
+    printf("writer_host: %d / %d passed\n", g_tests_passed, g_tests_run);
+    return (g_tests_passed == g_tests_run) ? 0 : 1;
+}

@@ -38,16 +38,26 @@ READER_SRCS := $(COMMON_SRCS) \
 	$(ROOT)/drivers/reader_view.c \
 	main_reader.c
 
+WRITER_SRCS := $(COMMON_SRCS) \
+	$(ROOT)/drivers/writer_doc.c \
+	$(ROOT)/drivers/writer_view.c \
+	main_writer.c
+
 OBJ_DIR := build
 READER_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(subst $(ROOT)/,repo/,$(READER_SRCS)))
+WRITER_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(subst $(ROOT)/,repo/,$(WRITER_SRCS)))
 
 .PHONY: all clean test
 
-all: bin/lugal-reader
+all: bin/lugal-reader bin/lugal-writer
 
 bin/lugal-reader: $(READER_OBJS)
 	@mkdir -p bin
 	$(CC) $(READER_OBJS) -o $@ $(LDFLAGS)
+
+bin/lugal-writer: $(WRITER_OBJS)
+	@mkdir -p bin
+	$(CC) $(WRITER_OBJS) -o $@ $(LDFLAGS)
 
 $(OBJ_DIR)/repo/%.o: $(ROOT)/%.c
 	@mkdir -p $(dir $@)
@@ -67,7 +77,15 @@ test: all
 			$(ROOT)/doc/user/cas.md || exit 1; \
 		test -s $(OBJ_DIR)/shot_$$p.ppm || exit 1; \
 	done
-	@echo "PASS: all 4 profiles rendered with ASan/UBSan/LSan"
+	@for p in rp2350 lcd7b tab5 vf2; do \
+		echo "=== Testing lugal-writer profile $$p ==="; \
+		SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+			./bin/lugal-writer --profile $$p --test-frames 2 --smoke-edit \
+			--screenshot $(OBJ_DIR)/wshot_$$p.ppm \
+			$(ROOT)/doc/user/cas.md || exit 1; \
+		test -s $(OBJ_DIR)/wshot_$$p.ppm || exit 1; \
+	done
+	@echo "PASS: all 4 profiles rendered reader + writer with ASan/UBSan/LSan"
 
 clean:
 	rm -rf $(OBJ_DIR) bin

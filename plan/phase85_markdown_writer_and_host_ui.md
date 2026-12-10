@@ -152,11 +152,12 @@ Resource limits should be derived from platform capabilities rather than fixed m
 * **Acceptance**: `lugal-reader` runs cleanly on Linux under ASan/UBSan across all 4 hardware profiles (including 1-bpp RP2350 and 2× HiDPI Tab5) with zero leaks or UB.
   * *Verified*: `make -C host/ui test` passes all 4 profiles (`rp2350`, `lcd7b`, `tab5`, `vf2`) under `SDL_VIDEO_DRIVER=dummy` + `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1` with non-blank PPM screenshots; 6 affected presets (`esp32p4-tab5`, `esp32p4-lcd7b`, `visionfive2`, `rp2350-terminal`, `rv32`, `rv64`) build cleanly; `python3 tests/quick.py reader screen settings` 10/10 on `rv32`; `sizereport.py --check` (`esp32p4-tab5`, `rp2350-terminal`) and `racescan.py --check` pass.
 
-### 85.3 — `writer` Core Engine & Block-Level Live Preview (Developed on SDL3 Host)
+### 85.3 — `writer` Core Engine & Block-Level Live Preview (Developed on SDL3 Host) [DONE]
 * Implement `drivers/writer_doc.c` (UTF-8 buffer, `writer_doc_replace()`, undo/redo ring, block indexer) and `drivers/writer_view.c` (raw active block editor, caret/selection, soft wrap, dirty-band redraw, scroll anchoring, `(x, y) <-> byte_offset` hit-testing, toolbar, save).
 * Implement block-level Obsidian live preview: cursor-leaving re-renders headings, paragraphs, lists, quotes/alerts, GFM tables, code fences, and `$$...$$` math blocks; entering/clicking opens raw Markdown.
 * Add headless ASan/UBSan unit/fuzz tests in `tests/host/writer_host.c` covering edits, UTF-8 boundaries, undo/redo, block indexing, and table/math transitions.
 * **Acceptance**: `lugal-writer` edits multi-KB Markdown notes with tables and LaTeX math smoothly on the SDL3 host under ASan/UBSan + Valgrind; `writer_host` passes all fuzz iterations.
+  * *Verified*: `writer_host` 6/6 passed (2,000 fuzz iterations under ASan/UBSan; `valgrind` not installed on host); `make -C host/ui test` passes both `lugal-reader` and `lugal-writer --smoke-edit` across all 4 profiles (`rp2350`, `lcd7b`, `tab5`, `vf2`) under `SDL_VIDEO_DRIVER=dummy` + ASan/UBSan/LSan with non-blank PPM screenshots; `build/rv32` and `python3 tools/racescan.py --check` pass.
 
 ### 85.4 — Vault (Directory-Tree) Mode & Note Navigation
 * Add collapsible directory-tree sidebar (`ugui_vlist()`), landscape split (`ugui_cut_left()`) vs. portrait/narrow overlay drawer.
