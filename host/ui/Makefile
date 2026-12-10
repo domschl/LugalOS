@@ -40,6 +40,7 @@ READER_SRCS := $(COMMON_SRCS) \
 
 WRITER_SRCS := $(COMMON_SRCS) \
 	$(ROOT)/drivers/writer_doc.c \
+	$(ROOT)/drivers/writer_vault.c \
 	$(ROOT)/drivers/writer_view.c \
 	main_writer.c
 
@@ -85,7 +86,24 @@ test: all
 			$(ROOT)/doc/user/cas.md || exit 1; \
 		test -s $(OBJ_DIR)/wshot_$$p.ppm || exit 1; \
 	done
-	@echo "PASS: all 4 profiles rendered reader + writer with ASan/UBSan/LSan"
+	@rm -rf $(OBJ_DIR)/tmp_vault
+	@mkdir -p $(OBJ_DIR)/tmp_vault/sub
+	@printf '# Index\n\nSee [sub note](sub/note2.md).\n' > $(OBJ_DIR)/tmp_vault/index.md
+	@printf '# Note 2\n\nBack to [[index]].\n' > $(OBJ_DIR)/tmp_vault/sub/note2.md
+	@echo "=== Testing lugal-writer --smoke-vault (tab5) ==="
+	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+		./bin/lugal-writer --profile tab5 --test-frames 2 --smoke-vault \
+		--screenshot $(OBJ_DIR)/wshot_vault_tab5.ppm \
+		$(OBJ_DIR)/tmp_vault
+	@test -s $(OBJ_DIR)/wshot_vault_tab5.ppm
+	@echo "=== Testing lugal-writer vault (rp2350) ==="
+	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+		./bin/lugal-writer --profile rp2350 --test-frames 2 \
+		--screenshot $(OBJ_DIR)/wshot_vault_rp2350.ppm \
+		$(ROOT)/doc/user
+	@test -s $(OBJ_DIR)/wshot_vault_rp2350.ppm
+	@rm -rf $(OBJ_DIR)/tmp_vault
+	@echo "PASS: all 4 profiles rendered reader + writer + vault with ASan/UBSan/LSan"
 
 clean:
 	rm -rf $(OBJ_DIR) bin

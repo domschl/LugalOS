@@ -15,7 +15,7 @@ static void usage(const char *prog) {
     fprintf(stderr,
         "Usage: %s [--profile rp2350|lcd7b|tab5|vf2] [--root DIR]\n"
         "          [--mode live|raw|preview] [--screenshot OUT.ppm]\n"
-        "          [--test-frames N] [--smoke-edit] FILE\n",
+        "          [--test-frames N] [--smoke-edit] [--smoke-vault] FILE|DIR\n",
         prog);
 }
 
@@ -53,6 +53,30 @@ static void run_smoke_edit(void) {
     g_writer_view.event(0, &esc);
 }
 
+static void run_smoke_vault(void) {
+    const host_profile_info_t *prof = host_profile();
+    g_writer_view.resize(0, prof->width, prof->height);
+
+    /* Open Quick Switcher (Ctrl+P), filter "note2", and hit Enter */
+    win_event_t qp = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 'p' };
+    g_writer_view.event(0, &qp);
+    send_text_keys("note2");
+    win_event_t enter = { .type = WIN_EV_KEY_DOWN, .key = '\r' };
+    g_writer_view.event(0, &enter);
+
+    /* Edit note2 and save (Ctrl+S) */
+    send_text_keys("Edited in vault.\n");
+    win_event_t save = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 's' };
+    g_writer_view.event(0, &save);
+
+    /* Navigate back (Alt+Left) and toggle sidebar twice (Ctrl+B) */
+    win_event_t back = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = KEY_LEFT };
+    g_writer_view.event(0, &back);
+    win_event_t tb = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 'b' };
+    g_writer_view.event(0, &tb);
+    g_writer_view.event(0, &tb);
+}
+
 int main(int argc, char **argv) {
     const char *profile = "tab5";
     const char *sd_root = NULL;
@@ -61,6 +85,7 @@ int main(int argc, char **argv) {
     writer_mode_t mode = WRITER_MODE_LIVE;
     int test_frames = 0;
     bool smoke_edit = false;
+    bool smoke_vault = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
@@ -82,6 +107,8 @@ int main(int argc, char **argv) {
             test_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--smoke-edit") == 0) {
             smoke_edit = true;
+        } else if (strcmp(argv[i], "--smoke-vault") == 0) {
+            smoke_vault = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
             return 0;
@@ -113,6 +140,9 @@ int main(int argc, char **argv) {
 
     if (smoke_edit) {
         run_smoke_edit();
+    }
+    if (smoke_vault) {
+        run_smoke_vault();
     }
 
     char title[256];

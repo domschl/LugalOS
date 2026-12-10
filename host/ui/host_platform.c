@@ -512,6 +512,12 @@ int vfs_remove(const char *path) {
     return (unlink(host_path) < 0) ? -errno : 0;
 }
 
+int vfs_rmdir(const char *path) {
+    char host_path[1024];
+    if (!resolve_vfs_path(path, host_path, sizeof(host_path), true)) return -ENOENT;
+    return (rmdir(host_path) < 0) ? -errno : 0;
+}
+
 int vfs_rename(const char *old_path, const char *new_path) {
     char hp1[1024], hp2[1024];
     if (!resolve_vfs_path(old_path, hp1, sizeof(hp1), true)) return -ENOENT;

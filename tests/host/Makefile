@@ -24,7 +24,7 @@ PLAIN   := -O1
 
 HARNESSES := gesture_host fat32_host chibicc_host p9_host net_host kobj_host uheap_host uprintf_host nvs_host ws2812_host llp_host ota_host gemtext_host spartan_host llm_host markdown_host latex_math_host crypto_host websocket_host p9_protect_host dhcpd_host mdnsd_host status_led_host der_host tls_host zlib_host ssh_host git_host ttf_host epub_host writer_host
 
-writer_host_SRC  := writer_host.c $(ROOT)/drivers/writer_doc.c $(ROOT)/fs/markdown.c
+writer_host_SRC  := writer_host.c $(ROOT)/drivers/writer_doc.c $(ROOT)/drivers/writer_vault.c $(ROOT)/fs/markdown.c
 
 epub_host_SRC    := epub_host.c $(ROOT)/fs/epub.c $(ROOT)/kernel/zlib.c
 

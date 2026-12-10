@@ -3,13 +3,114 @@
  * Runs under AddressSanitizer, UndefinedBehaviorSanitizer, and Valgrind.
  */
 
+#define _POSIX_C_SOURCE 200809L
 #include <assert.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "drivers/writer_doc.h"
+#include "drivers/writer_vault.h"
+#include "fs/vfs.h"
+
+/* POSIX VFS backend for /tmp/ paths (overrides weak vfs_* symbols in shim.c) */
+typedef struct {
+    bool in_use;
+    int  host_fd;
+    char path[512];
+} host_vfs_fd_t;
+
+static host_vfs_fd_t g_vfs_fds[32];
+
+int vfs_open(const char *path, int flags) {
+    int of = O_RDONLY;
+    if ((flags & (VFS_O_READ | VFS_O_WRITE)) == (VFS_O_READ | VFS_O_WRITE)) of = O_RDWR;
+    else if (flags & VFS_O_WRITE) of = O_WRONLY;
+    if (flags & VFS_O_CREATE) of |= O_CREAT;
+    if (flags & VFS_O_TRUNC) of |= O_TRUNC;
+    int fd = open(path, of, 0644);
+    if (fd < 0) return -errno;
+    for (int i = 0; i < 32; i++) {
+        if (!g_vfs_fds[i].in_use) {
+            g_vfs_fds[i].in_use = true;
+            g_vfs_fds[i].host_fd = fd;
+            snprintf(g_vfs_fds[i].path, sizeof(g_vfs_fds[i].path), "%s", path);
+            return i + 1;
+        }
+    }
+    close(fd);
+    return -EMFILE;
+}
+
+int vfs_close(int fd) {
+    if (fd < 1 || fd > 32 || !g_vfs_fds[fd - 1].in_use) return -EBADF;
+    close(g_vfs_fds[fd - 1].host_fd);
+    g_vfs_fds[fd - 1].in_use = false;
+    return 0;
+}
+
+int vfs_pread(int fd, void *buf, uint32_t count, uint64_t offset) {
+    if (fd < 1 || fd > 32 || !g_vfs_fds[fd - 1].in_use) return -EBADF;
+    ssize_t n = pread(g_vfs_fds[fd - 1].host_fd, buf, count, (off_t)offset);
+    return (n < 0) ? -errno : (int)n;
+}
+
+int vfs_pwrite(int fd, const void *buf, uint32_t count, uint64_t offset) {
+    if (fd < 1 || fd > 32 || !g_vfs_fds[fd - 1].in_use) return -EBADF;
+    ssize_t n = pwrite(g_vfs_fds[fd - 1].host_fd, buf, count, (off_t)offset);
+    return (n < 0) ? -errno : (int)n;
+}
+
+int vfs_stat(const char *path, vfs_stat_t *out) {
+    struct stat st;
+    if (stat(path, &st) < 0) return -errno;
+    out->size = (uint32_t)st.st_size;
+    out->is_dir = S_ISDIR(st.st_mode) ? 1u : 0u;
+    return 0;
+}
+
+int vfs_readdir(int fd, uint32_t index, char *name_out, uint32_t name_max, vfs_stat_t *stat_out) {
+    if (fd < 1 || fd > 32 || !g_vfs_fds[fd - 1].in_use) return -EBADF;
+    DIR *d = opendir(g_vfs_fds[fd - 1].path);
+    if (!d) return -errno;
+    uint32_t cur = 0;
+    struct dirent *de;
+    int rc = 0;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        if (cur == index) {
+            snprintf(name_out, name_max, "%s", de->d_name);
+            if (stat_out) {
+                char full[600];
+                snprintf(full, sizeof(full), "%s/%s", g_vfs_fds[fd - 1].path, de->d_name);
+                struct stat st;
+                if (stat(full, &st) == 0) {
+                    stat_out->size = (uint32_t)st.st_size;
+                    stat_out->is_dir = S_ISDIR(st.st_mode) ? 1u : 0u;
+                } else {
+                    stat_out->size = 0;
+                    stat_out->is_dir = 0u;
+                }
+            }
+            rc = 1;
+            break;
+        }
+        cur++;
+    }
+    closedir(d);
+    return rc;
+}
+
+int vfs_mkdir(const char *path) { return (mkdir(path, 0755) < 0) ? -errno : 0; }
+int vfs_remove(const char *path) { return (unlink(path) < 0) ? -errno : 0; }
+int vfs_rmdir(const char *path) { return (rmdir(path) < 0) ? -errno : 0; }
+int vfs_rename(const char *a, const char *b) { return (rename(a, b) < 0) ? -errno : 0; }
 
 static int g_tests_run = 0;
 static int g_tests_passed = 0;
@@ -162,10 +263,11 @@ static void test_vfs_save_load(void) {
     assert(writer_doc_load_mem(&d1, md, (uint32_t)strlen(md)));
     assert(writer_doc_replace(&d1, d1.len, 0, "$$x^2$$\n", 8, d1.len, d1.len + 8, false));
     assert(writer_doc_is_dirty(&d1));
-    assert(writer_doc_save_file(&d1, "/ram0/note.md"));
+    assert(writer_doc_save_file(&d1, "/tmp/writer_host_note.md"));
     assert(!writer_doc_is_dirty(&d1));
 
-    assert(writer_doc_load_file(&d2, "/ram0/note.md"));
+    assert(writer_doc_load_file(&d2, "/tmp/writer_host_note.md"));
+    unlink("/tmp/writer_host_note.md");
     assert(d2.len == d1.len);
     assert(strcmp(d2.buf, d1.buf) == 0);
     assert(!writer_doc_is_dirty(&d2));
@@ -304,6 +406,67 @@ static void test_fuzz_edits(int iter, uint32_t seed) {
     PASS();
 }
 
+static void test_vault_operations(void) {
+    TEST("Vault scan, sort, collapse, links, filter, CRUD");
+    char root[] = "/tmp/lugal_vault_XXXXXX";
+    assert(mkdtemp(root) != NULL);
+
+    writer_vault_t v;
+    assert(writer_vault_init(&v));
+    assert(writer_vault_scan(&v, root));
+    assert(v.entry_count == 0);
+
+    assert(writer_vault_create_folder(&v, "", "zeta"));
+    assert(writer_vault_create_folder(&v, "", "alpha"));
+    char p1[512], p2[512];
+    assert(writer_vault_create_note(&v, "", "readme", p1, sizeof(p1)));
+    assert(writer_vault_create_note(&v, "alpha", "deep", p2, sizeof(p2)));
+
+    /* Directories first (alpha, zeta), then deep inside alpha, then readme.md */
+    assert(v.entry_count == 4u);
+    assert(strcmp(v.entries[0].rel_path, "alpha") == 0 && v.entries[0].is_dir);
+    assert(strcmp(v.entries[1].rel_path, "alpha/deep.md") == 0 && !v.entries[1].is_dir);
+    assert(strcmp(v.entries[2].rel_path, "zeta") == 0 && v.entries[2].is_dir);
+    assert(strcmp(v.entries[3].rel_path, "readme.md") == 0 && !v.entries[3].is_dir);
+    assert(v.vis_count == 4u);
+
+    /* Collapse alpha -> hides alpha/deep.md */
+    assert(writer_vault_toggle_dir(&v, 0));
+    assert(v.vis_count == 3u);
+    assert(writer_vault_toggle_dir(&v, 0));
+    assert(v.vis_count == 4u);
+
+    /* Link resolution: relative ../ and [[wikilink]] */
+    char resolved[512];
+    assert(writer_vault_resolve_link(&v, p2, "../readme.md#top", resolved, sizeof(resolved)) >= 0);
+    assert(strcmp(resolved, p1) == 0);
+    assert(writer_vault_resolve_link(&v, p1, "[[deep]]", resolved, sizeof(resolved)) >= 0);
+    assert(strcmp(resolved, p2) == 0);
+
+    /* Filter */
+    uint16_t hits[8];
+    assert(writer_vault_filter(&v, "deep", hits, 8) == 1);
+    assert(hits[0] == 1u);
+
+    /* Rename & Delete */
+    char renamed[512];
+    assert(writer_vault_rename(&v, 3, "index.md", renamed, sizeof(renamed)));
+    int idx_renamed = writer_vault_find_path(&v, renamed);
+    assert(idx_renamed >= 0);
+    assert(writer_vault_delete(&v, idx_renamed));
+
+    /* Clean up remaining items */
+    int idx_deep = writer_vault_find_path(&v, p2);
+    assert(idx_deep >= 0 && writer_vault_delete(&v, idx_deep));
+    assert(writer_vault_delete(&v, 0)); /* alpha */
+    assert(writer_vault_delete(&v, 0)); /* zeta */
+    assert(v.entry_count == 0);
+
+    writer_vault_free(&v);
+    rmdir(root);
+    PASS();
+}
+
 int main(int argc, char **argv) {
     int iter = 1000;
     uint32_t seed = 0x40c0ffeeu;
@@ -317,6 +480,7 @@ int main(int argc, char **argv) {
     test_undo_redo_and_coalescing();
     test_vfs_save_load();
     test_block_indexer();
+    test_vault_operations();
     test_fuzz_edits(iter, seed);
 
     printf("writer_host: %d / %d passed\n", g_tests_passed, g_tests_run);

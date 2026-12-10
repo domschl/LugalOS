@@ -159,10 +159,11 @@ Resource limits should be derived from platform capabilities rather than fixed m
 * **Acceptance**: `lugal-writer` edits multi-KB Markdown notes with tables and LaTeX math smoothly on the SDL3 host under ASan/UBSan + Valgrind; `writer_host` passes all fuzz iterations.
   * *Verified*: `writer_host` 6/6 passed (2,000 fuzz iterations under ASan/UBSan; `valgrind` not installed on host); `make -C host/ui test` passes both `lugal-reader` and `lugal-writer --smoke-edit` across all 4 profiles (`rp2350`, `lcd7b`, `tab5`, `vf2`) under `SDL_VIDEO_DRIVER=dummy` + ASan/UBSan/LSan with non-blank PPM screenshots; `build/rv32` and `python3 tools/racescan.py --check` pass.
 
-### 85.4 — Vault (Directory-Tree) Mode & Note Navigation
+### 85.4 — Vault (Directory-Tree) Mode & Note Navigation [DONE]
 * Add collapsible directory-tree sidebar (`ugui_vlist()`), landscape split (`ugui_cut_left()`) vs. portrait/narrow overlay drawer.
 * Add New Note, New Folder, Rename, Delete (with `ugui_dialog()` confirmation), unsaved-changes prompt on note switch/close, `Ctrl+P` quick-switcher, and intra-vault relative Markdown link navigation with history.
 * **Acceptance**: Opening a folder of nested `.md` notes on the SDL3 host allows creating, editing, navigating, renaming, and saving notes across subdirectories cleanly.
+  * *Verified*: `writer_host` 7/7 passed (vault scan/sort/collapse/CRUD + `../` & `[[wikilink]]` resolution + 2,000 fuzz iterations under ASan/UBSan); `make -C host/ui test` passes `lugal-reader` + `lugal-writer` (`--smoke-edit`, `--smoke-vault` on nested vault, and `rp2350` directory mode) under ASan/UBSan/LSan; `python3 tools/racescan.py --check` passes (`0 shared unmarked`).
 
 ### 85.5 — LugalOS On-Device Integration (`rp2350-terminal`, `esp32p4-lcd7b`, `esp32p4-tab5`, `visionfive2`)
 * Wire `RIBBON_WIN_WRITER`, `drivers/view.c`, `kernel/apps.c`, `kernel/shell.c` (`writer [path]`), `drivers/launcher_view.c` ("Open in Writer"), and touch OSK (`console_osk_for_view()`).
