@@ -1300,15 +1300,15 @@ static void sheet_for_entry(int i) {
     sheet_add("Open", ACT_OPEN);
     if (e->kind == ENTRY_FILE)
         sheet_add(strcmp(other_app(e->name), "editor") == 0 ? "Open in Editor" : "Open in Reader", ACT_OPEN_OTHER);
+    if (e->kind != ENTRY_ROOT) sheet_add("Add to Shortcuts", ACT_ADD_SHORTCUT);
+    sheet_add("Info", ACT_INFO);
+    if (e->kind == ENTRY_FILE) sheet_add("Delete", ACT_DELETE);
 #if WRITER_MAX_INSTANCES > 0
     if (e->kind == ENTRY_DIR ||
         (e->kind == ENTRY_FILE && (strcmp(other_app(e->name), "editor") == 0 ||
          strcmp(other_app(e->name), "reader") == 0)))
         sheet_add("Open in Writer", ACT_OPEN_WRITER);
 #endif
-    if (e->kind != ENTRY_ROOT) sheet_add("Add to Shortcuts", ACT_ADD_SHORTCUT);
-    sheet_add("Info", ACT_INFO);
-    if (e->kind == ENTRY_FILE) sheet_add("Delete", ACT_DELETE);
     sheet_add("Cancel", ACT_CANCEL);
     ugui_set_focus(&s_launcher.ui_ctx, LAUNCHER_ID_SHEET, 0);
 }

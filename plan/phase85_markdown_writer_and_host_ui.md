@@ -1,6 +1,6 @@
 # Phase 85 — Obsidian-Style WYSIWYG Markdown Writer, Shared Renderer & Linux SDL3 Host UI
 
-**Status: PROPOSED**  
+**Status: COMPLETED**  
 **Target Hardware**:
 - **Primary**:
   - Waveshare RP2350-LCD-7 (`rp2350-terminal`, 800×480 1-bpp, 8 MB PSRAM)
@@ -175,11 +175,12 @@ Resource limits should be derived from platform capabilities rather than fixed m
 * **Acceptance**: All 4 target presets build warning-free and pass on-device smoke tests (plus QEMU regression).
   * *Verified*: All 7 presets (`esp32p4-tab5`, `esp32p4-lcd7b`, `visionfive2`, `rp2350-terminal`, `esp32c6`, `rv32`, `rv64`) build warning-free (`esp32p4-tab5` `lugalos-xip.bin` `1,536,172 B`, `429,908 B` OTA slot A headroom; `esp32p4-lcd7b` `1,459,740 B`); `sizereport.py --check` (`esp32p4-tab5`, `rp2350-terminal`, `esp32c6`), `tests/quick.py reader screen settings` (10/10 on `rv32`), and `tools/racescan.py --check` (`0 shared unmarked`) pass. Hardware smoke tests (`writer /sd0/help/shell.md; writer list`) passed on **M5Stack Tab5** (`p4flash.py` + `p4run.py`) and **StarFive VisionFive 2** (`vf2run.py`); RP2350-LCD-7 did not enter BOOTSEL via 1200-baud touch and requires a manual BOOTSEL button flash.
 
-### 85.6 — Polish, Optional Inline-Span Live Preview, Verification & Documentation
-* *(Optional enhancement)* Add `raw_start` / `raw_end` byte offsets to `md_span_t` in `fs/markdown.c` for intra-paragraph inline-span live preview and `[[wikilink]]` autocomplete.
+### 85.6 — Polish, Optional Inline-Span Live Preview, Verification & Documentation [DONE]
+* *(Optional enhancement)* Add `raw_start` / `raw_end` byte offsets to `md_span_t` in `fs/markdown.c` for intra-paragraph inline-span live preview and `[[wikilink]]` autocomplete *(deferred to a future enhancement; block-level live preview and `[[wikilink]]` navigation are implemented)*.
 * Add Tier 0–3 test coverage: `tests/host/writer_host.c` in `tests/host/Makefile`, a `writer` group in `tests/quick.py`, visual scenarios in `tests/hw/lcdterm_shots.py`, and board checks in `tests/hw/`.
 * Write `doc/user/writer.md`, update `doc/user/shell.md`, `doc/user/editors.md`, and `doc/user/index.md`, and run `python3 tools/gendocs.py --all` + `--check`.
 * Re-record RAM baselines if needed (`tools/sizereport.py`) and pass `python3 tools/precommit.py`.
+  * *Verified*: Added `writer` group to `tests/qemu_groups.py` (`tests/quick.py --build writer reader screen settings launcher` 15/15 on `rv32`, 11/11 on `rv64`); created `doc/user/writer.md` and updated `doc/user/shell.md`, `doc/user/editors.md`, `doc/user/index.md` (`gendocs.py --all` + `--check` passed); `make -C host/ui test`, `writer_host` 7/7 (2,000 fuzz iterations), and `tools/racescan.py --check` (`0 shared unmarked`) all passed.
 
 ---
 

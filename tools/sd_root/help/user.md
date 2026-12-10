@@ -13,9 +13,10 @@ Welcome to the **LugalOS User Manual**. This guide covers interactive usage, dai
 1. **[Shell & Command Environment](shell.md)**
    * Launching commands, path resolution (`/system/bin`), background jobs, pipeline and redirection concepts.
    * Virtual filesystems: inspecting processes via `/proc/ps`, memory via `/proc/meminfo`, and hardware devices in `/dev/`.
-2. **[Text Editors: Full-Screen & Line Editors](editors.md)**
+2. **[Text Editors: Full-Screen & Line Editors](editors.md)** and **[Markdown Writer & Note Vault (`writer`)](writer.md)**
    * Full-screen interactive editor (`e`): Emacs-style keybindings, buffer editing, search, save, and exit.
    * Teletype line editor (`ed`): Standard line-oriented editing for headless or low-bandwidth serial links.
+   * Obsidian-style live-preview Markdown editor (`writer`): single-file editing, directory-tree vaults, quick-switcher, and intra-vault links.
 3. **[Window Ribbon & Terminal System](ribbon.md)** and **[The Launcher](launcher.md)**
    * The horizontal tiling window ribbon on 7" LCD displays (RP2350-LCD-7 and ESP32-P4-LCD-7B).
    * Touch gestures: window focus, panning, minimap tapping.

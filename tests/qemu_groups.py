@@ -162,6 +162,28 @@ def _selftests(*commands: str) -> list[Callable[[Session], Result]]:
     return [lambda s, c=c: selftest(s, c) for c in commands]
 
 
+def writer_opens_file_and_vault(session: Session) -> Result:
+    """85.6: writer opens a Markdown file and a directory vault on the ribbon."""
+    name = "Writer Opens Single File And Vault Directory On Ribbon"
+    ok, log = session.send_and_expect("writer /sd0/help/shell.md",
+                                      r"writer: opened '/sd0/help/shell\.md' in ribbon \[0\]",
+                                      timeout=10.0)
+    if not ok:
+        return name, False, f"writer file:\n{log}"
+    ok, log = session.send_and_expect("writer list", r"\[0\] 'shell\.md'", timeout=10.0)
+    if not ok:
+        return name, False, f"writer list after file:\n{log}"
+    ok, log = session.send_and_expect("writer /sd0/help",
+                                      r"writer: opened '/sd0/help' in ribbon \[1\]",
+                                      timeout=10.0)
+    if not ok:
+        return name, False, f"writer vault:\n{log}"
+    ok, log = session.send_and_expect("writer list", r"\[1\] '[^']+\.md' \(/sd0/help/", timeout=10.0)
+    if not ok:
+        return name, False, f"writer list after vault:\n{log}"
+    return name, True, ""
+
+
 # group -> (what it covers, its checks in order)
 GROUPS: dict[str, tuple[str, list[Callable[[Session], Result]]]] = {
     "screen": ("the screen, the ribbon, vterms, ugui (drivers/screen.c, vtterm.c, ribbon.c, ugui.c, kernel/vterm.c)",
@@ -172,6 +194,8 @@ GROUPS: dict[str, tuple[str, list[Callable[[Session], Result]]]] = {
                  + [settings_app_by_keys, menubar_opens_settings]),
     "reader": ("the reader and its text sizes (drivers/reader_view.c, ugui faces, fs/markdown.c)",
                [text_size_relayouts_reader]),
+    "writer": ("the Obsidian-style Markdown writer and vault mode (drivers/writer_view.c, writer_doc.c, writer_vault.c)",
+               [writer_opens_file_and_vault]),
     "input": ("key decoding, USB descriptors and keyboard reports (kernel/keyseq.c, drivers/usb*.c)",
               _selftests("keyselftest", "usbselftest", "usbkbdselftest")),
     "editor": ("the editor and printk formatting (kernel/editor*.c, kernel/printk.c)",

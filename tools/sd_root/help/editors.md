@@ -4,9 +4,10 @@
 
 ---
 
-LugalOS provides two built-in text editors designed for different interaction environments:
+LugalOS provides two built-in terminal text editors designed for different interaction environments, plus a graphical WYSIWYG Markdown writer:
 1. **`e`**: An interactive full-screen editor with classic Emacs keybindings, designed for display terminals (RP2350-LCD-7, ESP32-P4-LCD-7B) and VT100-compatible serial terminals.
 2. **`ed`**: A standard teletype line editor, ideal for low-bandwidth serial lines, teletypes, or scripting.
+3. **`writer`**: An Obsidian-style live-preview Markdown editor and directory-tree note vault for graphical ribbon boards and Linux SDL3 ([Markdown Writer & Note Vault](writer.md)).
 
 ---
 

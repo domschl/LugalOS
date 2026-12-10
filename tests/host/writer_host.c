@@ -81,7 +81,7 @@ int vfs_readdir(int fd, uint32_t index, char *name_out, uint32_t name_max, vfs_s
     if (!d) return -errno;
     uint32_t cur = 0;
     struct dirent *de;
-    int rc = 0;
+    int rc = -ENOENT;
     while ((de = readdir(d)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         if (cur == index) {
@@ -98,7 +98,7 @@ int vfs_readdir(int fd, uint32_t index, char *name_out, uint32_t name_max, vfs_s
                     stat_out->is_dir = 0u;
                 }
             }
-            rc = 1;
+            rc = 0;
             break;
         }
         cur++;
@@ -422,18 +422,18 @@ static void test_vault_operations(void) {
     assert(writer_vault_create_note(&v, "", "readme", p1, sizeof(p1)));
     assert(writer_vault_create_note(&v, "alpha", "deep", p2, sizeof(p2)));
 
-    /* Directories first (alpha, zeta), then deep inside alpha, then readme.md */
+    /* Visible order: alpha (0), alpha/deep.md (3), zeta (1), readme.md (2) */
     assert(v.entry_count == 4u);
-    assert(strcmp(v.entries[0].rel_path, "alpha") == 0 && v.entries[0].is_dir);
-    assert(strcmp(v.entries[1].rel_path, "alpha/deep.md") == 0 && !v.entries[1].is_dir);
-    assert(strcmp(v.entries[2].rel_path, "zeta") == 0 && v.entries[2].is_dir);
-    assert(strcmp(v.entries[3].rel_path, "readme.md") == 0 && !v.entries[3].is_dir);
     assert(v.vis_count == 4u);
+    assert(strcmp(v.entries[v.vis_map[0]].rel_path, "alpha") == 0 && v.entries[v.vis_map[0]].is_dir);
+    assert(strcmp(v.entries[v.vis_map[1]].rel_path, "alpha/deep.md") == 0 && !v.entries[v.vis_map[1]].is_dir);
+    assert(strcmp(v.entries[v.vis_map[2]].rel_path, "zeta") == 0 && v.entries[v.vis_map[2]].is_dir);
+    assert(strcmp(v.entries[v.vis_map[3]].rel_path, "readme.md") == 0 && !v.entries[v.vis_map[3]].is_dir);
 
     /* Collapse alpha -> hides alpha/deep.md */
-    assert(writer_vault_toggle_dir(&v, 0));
+    assert(writer_vault_toggle_dir(&v, v.vis_map[0]));
     assert(v.vis_count == 3u);
-    assert(writer_vault_toggle_dir(&v, 0));
+    assert(writer_vault_toggle_dir(&v, v.vis_map[0]));
     assert(v.vis_count == 4u);
 
     /* Link resolution: relative ../ and [[wikilink]] */
@@ -446,11 +446,13 @@ static void test_vault_operations(void) {
     /* Filter */
     uint16_t hits[8];
     assert(writer_vault_filter(&v, "deep", hits, 8) == 1);
-    assert(hits[0] == 1u);
+    assert(strcmp(v.entries[hits[0]].rel_path, "alpha/deep.md") == 0);
 
     /* Rename & Delete */
     char renamed[512];
-    assert(writer_vault_rename(&v, 3, "index.md", renamed, sizeof(renamed)));
+    int idx_readme = writer_vault_find_path(&v, p1);
+    assert(idx_readme >= 0);
+    assert(writer_vault_rename(&v, idx_readme, "index.md", renamed, sizeof(renamed)));
     int idx_renamed = writer_vault_find_path(&v, renamed);
     assert(idx_renamed >= 0);
     assert(writer_vault_delete(&v, idx_renamed));

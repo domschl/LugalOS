@@ -267,6 +267,7 @@ From `lsh`, you can immediately invoke native applications:
 * `lisp`: Starts the interactive Scheme/Lisp REPL environment ([Lisp scripting](cas.md)).
 * `e [file]`: Opens the full-screen Emacs editor ([editors](editors.md)).
 * `ed [file]`: Opens the teletype line editor ([editors](editors.md)).
+* `writer [file | dir | list]` (panel boards): Opens the Obsidian-style WYSIWYG Markdown writer and note vault ([writer](writer.md)) on a single file or a directory tree of notes (`writer list` lists active windows).
 * `chess [touch]`: Launches the chess computer UI ([chess](chess.md)). Running bare `chess` opens the split-terminal keyboard REPL; running `chess touch` opens the standalone touch-first graphical board with tap piece selection and Classic Mac toolbar controls.
 * `moonbase`: Launches Moonbase Lambda, a 2D isometric lunar city-builder simulation (ESP32-P4 and VisionFive 2; includes a top-right touch/pointer `[EXIT]` HUD button).
 * `ceres` (or `scroller`): Launches Ceres Alpha, a 2D horizontal arcade scroller set in the subterranean cavern network of dwarf planet Ceres (ESP32-P4 and VisionFive 2). Controls: Arrow keys or `W`/`A`/`S`/`D` (thrust), `Space` (laser), `B` / `K` / `Enter` (bomb), `P` (pause), `R` (retry), `Q` / `Esc` (quit).

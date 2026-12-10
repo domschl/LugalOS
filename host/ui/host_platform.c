@@ -474,7 +474,7 @@ int vfs_readdir(int vfd, uint32_t index, char *name_out, uint32_t name_max, vfs_
     if (!d) return -errno;
     uint32_t cur = 0;
     struct dirent *de;
-    int rc = 0;
+    int rc = -ENOENT;
     while ((de = readdir(d)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
         if (cur == index) {
@@ -491,7 +491,7 @@ int vfs_readdir(int vfd, uint32_t index, char *name_out, uint32_t name_max, vfs_
                     stat_out->is_dir = 0u;
                 }
             }
-            rc = 1;
+            rc = 0;
             break;
         }
         cur++;
