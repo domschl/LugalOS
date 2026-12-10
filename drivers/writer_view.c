@@ -1133,10 +1133,6 @@ static void toggle_sidebar_ex(uint8_t wid, bool focus_on_open) {
     writer_redraw(wid, 0, ws->win_h);
 }
 
-static void toggle_sidebar(uint8_t wid) {
-    toggle_sidebar_ex(wid, false);
-}
-
 static void writer_apply_edit(uint8_t wid, uint32_t pos, uint32_t del_len,
                               const char *ins, uint32_t ins_len,
                               uint32_t new_caret, bool coalescible) {
@@ -1869,7 +1865,7 @@ static void writer_tap(uint8_t wid, int x, int y) {
         return;
     }
 
-    if (hit == WID_FILES) { toggle_sidebar(wid); return; }
+    if (hit == WID_FILES) { toggle_sidebar_ex(wid, true); return; }
     if (hit == WID_BACK) { if (ws->hist_pos > 0) request_open_note(wid, NULL, WPEND_HIST_BACK); return; }
     if (hit == WID_FWD) { if (ws->hist_pos + 1 < ws->hist_len) request_open_note(wid, NULL, WPEND_HIST_FWD); return; }
     if (hit == WID_FIND) { open_modal_text(wid, WMODAL_QUICK_SWITCH, NULL); return; }
@@ -1899,7 +1895,8 @@ static void writer_tap(uint8_t wid, int x, int y) {
         ws->sidebar_sel = (int)ei;
         if (ws->vault.entries[ei].is_dir) {
             writer_vault_toggle_dir(&ws->vault, (int)ei);
-            writer_redraw(wid, 0, ws->win_h);
+            ws->sidebar_focus = true;
+            writer_redraw_sidebar(wid);
         } else {
             char full[512];
             writer_vault_full_path(&ws->vault, (int)ei, full, sizeof(full));

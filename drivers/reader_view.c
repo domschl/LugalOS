@@ -1228,7 +1228,7 @@ static void reader_sidebar_reveal(reader_state_t *r, int vis_idx) {
     int sc = (int)CHROME_SCALE;
     int row_h = 24 * sc;
     int h = r->win_h > 0 ? r->win_h : 480;
-    int view_h = h - reader_bar_h();
+    int view_h = h - reader_bar_h() - (r->sidebar_focus ? 2 * sc : 0);
     if (view_h < row_h) view_h = row_h;
     r->sidebar_scroll = ugui_vlist_reveal(r->sidebar_scroll, view_h, row_h, vis_idx);
 }
@@ -1519,7 +1519,7 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
     uint16_t hit = reader_hit(r, client_x, client_y, &link, &hit_idx);
 #if READER_HAS_SIDEBAR
     if (hit == READER_UI_FILES) {
-        reader_toggle_sidebar(rid, false);
+        reader_toggle_sidebar(rid, true);
         return true;
     }
     if (hit == READER_UI_VAULT_ROW && hit_idx >= 0 && (uint32_t)hit_idx < r->vault.vis_count) {
@@ -1527,7 +1527,8 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
         if (r->vault.entries[ei].is_dir) {
             writer_vault_toggle_dir(&r->vault, (int)ei);
             r->sidebar_sel = (int)ei;
-            reader_update_instance(rid);
+            r->sidebar_focus = true;
+            reader_redraw_bar(rid);
         } else {
             char full[512];
             writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
@@ -2248,6 +2249,7 @@ static void reader_redraw_bar(uint8_t rid) {
     if (r->sidebar_open && !r->fullscreen) reader_draw_sidebar(r, &rd, w, h);
 #endif
     draw_reader_action_bar(r, &rd, w, h);
+    s_reader_seq[rid]++;
     reader_show(rid);
 }
 
