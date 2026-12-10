@@ -25,7 +25,11 @@
  * the stacks; there they stay with the places in wins[], not the windows.
  */
 
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+#define RIBBON_MAX_WINDOWS   12u
+#else
 #define RIBBON_MAX_WINDOWS   8u
+#endif
 #define RIBBON_GAP           10  /* 10 px gap between adjacent window frames */
 #define RIBBON_TITLE_MAX     32u /* a window title's bytes, with the NUL */
 

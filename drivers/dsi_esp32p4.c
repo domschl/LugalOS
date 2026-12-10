@@ -1545,16 +1545,16 @@ static void frame_lock_give(void) { ylock_release(&g_frame_lock); }
  * read in place (a window drawn into meanwhile is redrawn next pass: its
  * sequence number has moved), their buffers kept alive by g_frame_lock.
  * guarded by: g_frame_lock. */
-#define SRF_MAX 8u               /* 4 readers + 4 canvases */
+#define SRF_MAX (SCREEN_MAX_VISIBLE_VIEWS + SCREEN_MAX_CANVASES)
 #define SKIP_SLOTS (TERM_CELL_SLOTS + SRF_MAX)
 #define TERM_SNAP_CELLS 8192u   /* every visible window's cells: at most one screen's (160 x 45) */
 typedef struct {
     int nr;
-    uint8_t rtag[4];             /* lcdterm_get_visible_readers()'s tag */
-    int rx0[4], ry0[4], rx1[4], ry1[4];
-    uint32_t rseq[4], rstride[4];
-    uint8_t *rbuf[4];
-    int rw[4], rh[4];
+    uint8_t rtag[SCREEN_MAX_VISIBLE_VIEWS];             /* lcdterm_get_visible_readers()'s tag */
+    int rx0[SCREEN_MAX_VISIBLE_VIEWS], ry0[SCREEN_MAX_VISIBLE_VIEWS], rx1[SCREEN_MAX_VISIBLE_VIEWS], ry1[SCREEN_MAX_VISIBLE_VIEWS];
+    uint32_t rseq[SCREEN_MAX_VISIBLE_VIEWS], rstride[SCREEN_MAX_VISIBLE_VIEWS];
+    uint8_t *rbuf[SCREEN_MAX_VISIBLE_VIEWS];
+    int rw[SCREEN_MAX_VISIBLE_VIEWS], rh[SCREEN_MAX_VISIBLE_VIEWS];
     int nc;
     int cx0[4], cy0[4], cx1[4], cy1[4];
     uint32_t cstride[4];
@@ -1565,7 +1565,7 @@ typedef struct {
     bool force, rearm;
     uint64_t t0;
 } term_snap_t;
-static term_snap_t g_snap;   /* guarded by: g_frame_lock */
+static term_snap_t g_snap BULK_BSS;   /* guarded by: g_frame_lock */
 
 /* The snapshot's surfaces: their covered pixels (clipped to the screen,
  * inclusive), for term_draw(): the 1-bpp conversion skips them, and one that
@@ -1609,7 +1609,7 @@ typedef struct {
     uint32_t id[2][SRF_MAX];
     uint8_t skip_lo[ROT_MAX_BANDS][SKIP_SLOTS], skip_hi[ROT_MAX_BANDS][SKIP_SLOTS];
     uint8_t skip_n[ROT_MAX_BANDS];
-    bool moved[4];               /* reader slot i is new or elsewhere in this back buffer */
+    bool moved[SCREEN_MAX_VISIBLE_VIEWS];               /* reader slot i is new or elsewhere in this back buffer */
     bool ov_on[2];               /* the overlay as each back buffer last showed it */
     int16_t ov_x0[2], ov_y0[2], ov_x1[2], ov_y1[2];
 } srf_track_t;
@@ -1630,7 +1630,7 @@ typedef struct {
     uint32_t pages;
 } srf_mirror_t;
 /* guarded by: g_frame_lock */
-static srf_mirror_t g_mirror[4] BULK_BSS;
+static srf_mirror_t g_mirror[SCREEN_MAX_VISIBLE_VIEWS] BULK_BSS;
 /* GRAY8 -> RGB565 for the views' surfaces: gray 0 the terminal's ink, 255
  * its paper, the grays between them per channel -- so display.warmth
  * (drivers/paper.h) tints a view as it does the text. With black on white
@@ -1666,7 +1666,7 @@ static void mirror_drop(srf_mirror_t *m) {
 
 /* Whether the surface tagged tag has an RGB565 copy current for seq. */
 static bool mirror_fresh(uint8_t tag, const uint8_t *src, int w, int h, uint32_t seq) {
-    for (unsigned j = 0; j < 4u; j++) {
+    for (unsigned j = 0; j < SCREEN_MAX_VISIBLE_VIEWS; j++) {
         const srf_mirror_t *m = &g_mirror[j];
         if (m->px && m->tag == tag) return m->src == src && m->w == w && m->h == h && m->fresh && m->seq == seq;
     }
@@ -1680,12 +1680,12 @@ static bool mirror_fresh(uint8_t tag, const uint8_t *src, int w, int h, uint32_t
 static const uint16_t *mirror_get(uint8_t tag, const uint8_t *src, uint32_t src_stride,
                                   int w, int h, uint32_t seq) {
     srf_mirror_t *m = NULL;
-    for (unsigned j = 0; j < 4u && !m; j++)
+    for (unsigned j = 0; j < SCREEN_MAX_VISIBLE_VIEWS && !m; j++)
         if (g_mirror[j].px && g_mirror[j].tag == tag) m = &g_mirror[j];
     if (m && (m->src != src || m->w != w || m->h != h)) mirror_drop(m);
     if (!m || !m->px) {
         m = NULL;
-        for (unsigned j = 0; j < 4u && !m; j++) if (!g_mirror[j].px) m = &g_mirror[j];
+        for (unsigned j = 0; j < SCREEN_MAX_VISIBLE_VIEWS && !m; j++) if (!g_mirror[j].px) m = &g_mirror[j];
         if (!m) return NULL;
     }
     if (!m->px) {
@@ -1964,8 +1964,8 @@ static term_go_t term_snapshot(unsigned y0, unsigned y1) {
     if (sn->nc > 0) go = TERM_LOCKED;   /* live buf565 backing: drawn under console_lock */
 
     /* Readers and Launcher by their place in the visible list, as s_reader_drawn_seq is. */
-    uint8_t rids[4];
-    sn->nr = lcdterm_get_visible_readers(rids, sn->rx0, sn->ry0, sn->rx1, sn->ry1, 4);
+    uint8_t rids[SCREEN_MAX_VISIBLE_VIEWS];
+    sn->nr = lcdterm_get_visible_readers(rids, sn->rx0, sn->ry0, sn->rx1, sn->ry1, SCREEN_MAX_VISIBLE_VIEWS);
     for (int i = 0; i < sn->nr; i++) {
         sn->rstride[i] = 0; sn->rw[i] = 0; sn->rh[i] = 0;
         sn->rtag[i] = rids[i];
@@ -1979,7 +1979,7 @@ static term_go_t term_snapshot(unsigned y0, unsigned y1) {
     }
 
     /* Copies of surfaces no longer visible are let go. */
-    for (unsigned j = 0; j < 4u; j++) {
+    for (unsigned j = 0; j < SCREEN_MAX_VISIBLE_VIEWS; j++) {
         if (!g_mirror[j].px) continue;
         bool seen = false;
         for (int i = 0; i < sn->nr && !seen; i++) seen = sn->rtag[i] == g_mirror[j].tag && sn->rbuf[i] == g_mirror[j].src;
@@ -3234,7 +3234,7 @@ static void term_colours(uint16_t fg, uint16_t bg) {
     /* The views follow the pair: their table again, and their RGB565 copies
      * for the PPA dropped (they hold the old colours under the same seq). */
     gray565_build();
-    for (unsigned j = 0; j < 4u; j++) mirror_drop(&g_mirror[j]);
+    for (unsigned j = 0; j < SCREEN_MAX_VISIBLE_VIEWS; j++) mirror_drop(&g_mirror[j]);
     term_redraw();
     frame_end();
 }

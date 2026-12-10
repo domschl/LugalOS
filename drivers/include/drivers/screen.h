@@ -87,7 +87,17 @@ enum {
 
 #define SCREEN_MAX_TERMS 8u
 #define SCREEN_MAX_CANVASES 4u
-#define SCREEN_MAX_READERS  4u
+#if defined(CONFIG_BOARD_VISIONFIVE2) || defined(LUGALOS_HOST_UI)
+#define SCREEN_MAX_READERS       8u
+#elif defined(CONFIG_BOARD_ESP32P4)
+#define SCREEN_MAX_READERS       6u
+#elif defined(CONFIG_BOARD_ESP32C6) || (defined(CONFIG_BOARD_RP2350) && !defined(CONFIG_LCD_PCLK_GPIO))
+#define SCREEN_MAX_READERS       2u
+#else
+#define SCREEN_MAX_READERS       4u
+#endif
+#define SCREEN_MAX_VISIBLE_VIEWS SCREEN_MAX_READERS
+_Static_assert(SCREEN_MAX_READERS <= 15u, "SCREEN_MAX_READERS must fit in 4-bit LCDTERM_VIEW_TAG inst");
 #define SCREEN_STORES       (SCREEN_MAX_CANVASES + SCREEN_MAX_READERS)
 
 enum {

@@ -14,6 +14,8 @@
  * 70 pages, and the compiler wants 28 of them at once. */
 #if defined(CONFIG_BOARD_ESP32C6) || (defined(CONFIG_BOARD_RP2350) && !defined(CONFIG_LCD_PCLK_GPIO))
 #define READER_MAX_INSTANCES 1
+#elif defined(CONFIG_BOARD_VISIONFIVE2) || defined(LUGALOS_HOST_UI)
+#define READER_MAX_INSTANCES 8
 #else
 #define READER_MAX_INSTANCES 4
 #endif

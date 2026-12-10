@@ -1,5 +1,6 @@
 #include "drivers/dc8200_jh7110.h"
 #include "drivers/include/drivers/lcdterm.h"
+#include "drivers/screen.h"
 #include "drivers/view.h"
 #include "drivers/xhci.h"
 #include "drivers/hdmi_jh7110.h"
@@ -136,9 +137,9 @@ static bool g_term_task_running = false;
 static bool g_term_dirty = false;
 /* Per-back-buffer tracking of composited GRAY8 view surfaces. guarded by: g_dc_lock */
 static int g_srf_nr[2];
-static uint8_t g_srf_tag[2][4];
-static uint32_t g_srf_seq[2][4];
-static int g_srf_x0[2][4], g_srf_y0[2][4], g_srf_x1[2][4], g_srf_y1[2][4];
+static uint8_t g_srf_tag[2][SCREEN_MAX_VISIBLE_VIEWS];
+static uint32_t g_srf_seq[2][SCREEN_MAX_VISIBLE_VIEWS];
+static int g_srf_x0[2][SCREEN_MAX_VISIBLE_VIEWS], g_srf_y0[2][SCREEN_MAX_VISIBLE_VIEWS], g_srf_x1[2][SCREEN_MAX_VISIBLE_VIEWS], g_srf_y1[2][SCREEN_MAX_VISIBLE_VIEWS];
 /* Per-back-buffer tracking of composited RGB565 canvases. guarded by: g_dc_lock */
 static int g_c565_nc[2];
 static uint8_t g_c565_cid[2][4];
@@ -1183,9 +1184,9 @@ static void jh7110_dc8200_flush(unsigned y0, unsigned y1) {
     bool srf_overlaps_ov = false;
 
     /* Composite anti-aliased GRAY8 view surfaces (Reader, Launcher) over 1-bpp backing */
-    uint8_t rids[4];
-    int rx0[4], ry0[4], rx1[4], ry1[4];
-    int nr = lcdterm_get_visible_readers(rids, rx0, ry0, rx1, ry1, 4);
+    uint8_t rids[SCREEN_MAX_VISIBLE_VIEWS];
+    int rx0[SCREEN_MAX_VISIBLE_VIEWS], ry0[SCREEN_MAX_VISIBLE_VIEWS], rx1[SCREEN_MAX_VISIBLE_VIEWS], ry1[SCREEN_MAX_VISIBLE_VIEWS];
+    int nr = lcdterm_get_visible_readers(rids, rx0, ry0, rx1, ry1, SCREEN_MAX_VISIBLE_VIEWS);
     for (int i = 0; i < nr; i++) {
         const view_ops_t *v = view_for_window(LCDTERM_VIEW_TYPE(rids[i]));
         if (!v || !v->surface || !v->seq) continue;

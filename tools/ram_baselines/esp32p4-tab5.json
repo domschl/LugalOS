@@ -1,6 +1,6 @@
 {
   "bulk_per_file": {
-    "drivers/dsi_esp32p4.c": 140632,
+    "drivers/dsi_esp32p4.c": 141652,
     "drivers/launcher_view.c": 80948,
     "drivers/lispui_view.c": 15856,
     "drivers/reader_view.c": 63020,
@@ -23,13 +23,13 @@
     "app:ceres": 31896,
     "app:moonbase": 90441,
     "chess": 1852,
-    "display": 284600,
+    "display": 285620,
     "drivers": 36160,
     "kernel": 35360,
     "lisp": 1532288,
     "selftest": 64
   },
-  "bulk_total": 2012661,
+  "bulk_total": 2013681,
   "heap_bytes": 380928,
   "heap_pages": 93,
   "per_file": {
@@ -49,7 +49,7 @@
     "drivers/bmi270.c": 104,
     "drivers/cardkb2.c": 104,
     "drivers/ccs811.c": 76,
-    "drivers/dsi_esp32p4.c": 3329,
+    "drivers/dsi_esp32p4.c": 2897,
     "drivers/edgecap.c": 20,
     "drivers/flash_esp32p4.c": 13,
     "drivers/flashdisk.c": 4124,
@@ -197,7 +197,7 @@
     "chess": 21396,
     "clock-app": 136,
     "crypto": 38,
-    "display": 4918,
+    "display": 4486,
     "drivers": 6971,
     "fs": 4356,
     "httpd": 70,
@@ -218,5 +218,5 @@
     "vfs": 3727
   },
   "ram_code": 1806,
-  "total": 223991
+  "total": 223559
 }

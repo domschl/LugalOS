@@ -47,6 +47,12 @@
 #include "drivers/dsi_esp32p4.h"
 #endif
 
+#if defined(CONFIG_BOARD_RP2350) || defined(CONFIG_BOARD_ESP32C6)
+#define READER_HAS_AA 0
+#else
+#define READER_HAS_AA 1
+#endif
+
 /* Without a panel (the C6, an RP2350 without the LCD) the one instance is for a
  * help page at most: smaller tables, ~2 KB instead of ~7.5 KB of static RAM. */
 #if defined(CONFIG_BOARD_ESP32C6) || (defined(CONFIG_BOARD_RP2350) && !defined(CONFIG_LCD_PCLK_GPIO))
@@ -54,6 +60,16 @@
 #define READER_TOC_MAX     8
 #define READER_STACK_MAX   2
 #define READER_CP_MAX      1           /* a help page at most: always the full pass */
+#elif defined(CONFIG_BOARD_VISIONFIVE2) || defined(LUGALOS_HOST_UI)
+#define READER_LINKS_MAX   64
+#define READER_TOC_MAX     64
+#define READER_STACK_MAX   8
+#define READER_CP_MAX      1024
+#elif defined(CONFIG_BOARD_RP2350)
+#define READER_LINKS_MAX   32
+#define READER_TOC_MAX     32
+#define READER_STACK_MAX   8
+#define READER_CP_MAX      64
 #else
 #define READER_LINKS_MAX   32
 #define READER_TOC_MAX     32
@@ -538,6 +554,7 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
     }
 #endif
 
+#if READER_HAS_AA
     canvas1_t *c = get_reader_canvas(rid);
     if (r->aa_buf && c && (c->w > r->aa_w || c->h > r->aa_h)) {
         palloc_free(r->aa_buf, r->aa_pages);
@@ -559,6 +576,7 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
             r->aa_h = aa_h;
         }
     }
+#endif
     console_unlock();
     return true;
 }
