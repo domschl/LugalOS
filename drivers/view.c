@@ -15,6 +15,10 @@
 extern const view_ops_t g_reader_view;
 extern const view_ops_t g_launcher_view;
 extern const view_ops_t g_settings_view;
+#include "drivers/writer_doc.h"
+#if WRITER_MAX_INSTANCES > 0
+extern const view_ops_t g_writer_view;
+#endif
 #include "drivers/lispui.h"
 #if defined(LISPUI_PRESENT)
 extern const view_ops_t g_lispui_view;
@@ -29,6 +33,9 @@ const view_ops_t *view_for_window(uint8_t type) {
     case RIBBON_WIN_READER:   return &g_reader_view;
     case RIBBON_WIN_LAUNCHER: return &g_launcher_view;
     case RIBBON_WIN_SETTINGS: return &g_settings_view;
+#if WRITER_MAX_INSTANCES > 0
+    case RIBBON_WIN_WRITER:   return &g_writer_view;
+#endif
 #if defined(VIEWTEST)
     case RIBBON_WIN_VIEWTEST: return &g_viewtest_view;
 #endif

@@ -81,6 +81,7 @@ int launcher_bench_files(void) { return 0; }
 
 #include "drivers/ugui.h"
 #include "drivers/reader_view.h"
+#include "drivers/writer_view.h"
 #include "drivers/settings_view.h"
 #include "drivers/shortcuts.h"
 #include "drivers/ribbon.h"
@@ -145,7 +146,7 @@ int launcher_bench_files(void) { return 0; }
 enum { FACE_SHORTCUTS, FACE_FILES };
 enum { ENTRY_FILE, ENTRY_DIR, ENTRY_ROOT };
 /* What an action sheet's item does. */
-enum { ACT_OPEN, ACT_OPEN_OTHER, ACT_RENAME, ACT_REMOVE, ACT_MOVE_LEFT, ACT_MOVE_RIGHT, ACT_ADD_SHORTCUT,
+enum { ACT_OPEN, ACT_OPEN_OTHER, ACT_OPEN_WRITER, ACT_RENAME, ACT_REMOVE, ACT_MOVE_LEFT, ACT_MOVE_RIGHT, ACT_ADD_SHORTCUT,
        ACT_INFO, ACT_DELETE, ACT_CANCEL };
 enum { SHEET_NONE, SHEET_SHORTCUT, SHEET_FILE };
 
@@ -1299,6 +1300,12 @@ static void sheet_for_entry(int i) {
     sheet_add("Open", ACT_OPEN);
     if (e->kind == ENTRY_FILE)
         sheet_add(strcmp(other_app(e->name), "editor") == 0 ? "Open in Editor" : "Open in Reader", ACT_OPEN_OTHER);
+#if WRITER_MAX_INSTANCES > 0
+    if (e->kind == ENTRY_DIR ||
+        (e->kind == ENTRY_FILE && (strcmp(other_app(e->name), "editor") == 0 ||
+         strcmp(other_app(e->name), "reader") == 0)))
+        sheet_add("Open in Writer", ACT_OPEN_WRITER);
+#endif
     if (e->kind != ENTRY_ROOT) sheet_add("Add to Shortcuts", ACT_ADD_SHORTCUT);
     sheet_add("Info", ACT_INFO);
     if (e->kind == ENTRY_FILE) sheet_add("Delete", ACT_DELETE);
@@ -1395,6 +1402,11 @@ static void launcher_sheet_answer(int choice) {
         if (strcmp(other_app(path), "reader") == 0) open_doc_in_reader(path);
         else (void)launch_app("editor", path);
         return;
+#if WRITER_MAX_INSTANCES > 0
+    case ACT_OPEN_WRITER:
+        (void)writer_open_window(path);
+        return;
+#endif
     case ACT_ADD_SHORTCUT: {
         const char *label = e->title[0] && e->kind == ENTRY_FILE ? e->title : e->name;
         shortcut_type_t t = e->kind == ENTRY_DIR ? SHORTCUT_DIR : SHORTCUT_DOC;

@@ -12,6 +12,14 @@
 
 #define WVAULT_PAGE_SIZE 4096u
 
+static const char *find_last_slash(const char *s) {
+    const char *last = NULL;
+    for (; s && *s; s++) {
+        if (*s == '/') last = s;
+    }
+    return last;
+}
+
 static char ascii_lower(char c) {
     return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
 }
@@ -362,7 +370,7 @@ int writer_vault_resolve_link(const writer_vault_t *v, const char *cur_full_path
     if (rel[0] == '/') {
         ksnprintf(joined, sizeof(joined), "%s", rel);
     } else if (cur_full_path && cur_full_path[0]) {
-        const char *slash = strrchr(cur_full_path, '/');
+        const char *slash = find_last_slash(cur_full_path);
         if (slash) {
             size_t dlen = (size_t)(slash - cur_full_path);
             if (dlen >= sizeof(joined)) dlen = sizeof(joined) - 1u;
@@ -455,7 +463,7 @@ bool writer_vault_rename(writer_vault_t *v, int entry_idx, const char *new_name,
     writer_vault_full_path(v, entry_idx, old_full, sizeof(old_full));
 
     char new_full[512];
-    const char *slash = strrchr(e->rel_path, '/');
+    const char *slash = find_last_slash(e->rel_path);
     if (slash) {
         size_t dlen = (size_t)(slash - e->rel_path);
         char dir_rel[192];

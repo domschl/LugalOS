@@ -85,6 +85,7 @@
 #include "drivers/ribbon.h"
 #include "drivers/ugui.h"
 #include "drivers/reader_view.h"
+#include "drivers/writer_view.h"
 #include "drivers/ttf_cache.h"
 #include "drivers/launcher_view.h"
 #include "drivers/view.h"
@@ -1708,6 +1709,54 @@ static void cmd_reader(const char *arg) {
     } else {
         cmd_gem(arg);                                    /* no graphical ribbon: the terminal viewer */
     }
+}
+
+typedef struct {
+    const char *path;
+    int         wid;
+} writer_cmd_t;
+
+static void writer_cmd_open(void *arg) {
+    writer_cmd_t *wc = (writer_cmd_t *)arg;
+    wc->wid = writer_open_window(wc->path);
+}
+
+static void cmd_writer(const char *arg) {
+#if WRITER_MAX_INSTANCES > 0
+    if (arg && strcmp(arg, "list") == 0) {
+        view_sync();
+        cprintf("Active Writer Windows:\n");
+        int count = 0;
+        for (int i = 0; i < WRITER_MAX_INSTANCES; i++) {
+            if (writer_slot_active((uint8_t)i)) {
+                cprintf("  [%d] '%s' (%s)\n", i,
+                        writer_get_title_instance((uint8_t)i),
+                        writer_get_path_instance((uint8_t)i));
+                count++;
+            }
+        }
+        if (count == 0) cprintf("  (none)\n");
+        return;
+    }
+
+    if (!has_ribbon()) {
+        cprintf("writer: requires a graphical ribbon\n");
+        return;
+    }
+
+    writer_cmd_t wc = { .path = (arg && *arg) ? arg : NULL, .wid = -1 };
+    view_call(writer_cmd_open, &wc);
+    if (wc.wid >= 0) {
+        cprintf("writer: opened '%s' in ribbon [%d]\n",
+                (arg && *arg) ? arg : "untitled.md", wc.wid);
+    } else {
+        cprintf("writer: cannot open '%s' (no room for a window, or out of memory)\n",
+                (arg && *arg) ? arg : "untitled.md");
+    }
+#else
+    (void)arg;
+    cprintf("writer: disabled on this board\n");
+#endif
 }
 
 /* `launcher open | close | gallery` on the views task: what it did in ok. */
@@ -7072,6 +7121,14 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         const char *arg = cmd_line + 7;
         while (*arg == ' ') arg++;
         cmd_reader(arg);
+        return;
+    } else if (strcmp(cmd_line, "writer") == 0) {
+        cmd_writer(NULL);
+        return;
+    } else if (strncmp(cmd_line, "writer ", 7) == 0) {
+        const char *arg = cmd_line + 7;
+        while (*arg == ' ') arg++;
+        cmd_writer(arg);
         return;
     } else if (strcmp(cmd_line, "open") == 0 || strncmp(cmd_line, "open ", 5) == 0) {
         cmd_open(cmd_line + 4);

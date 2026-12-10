@@ -139,6 +139,8 @@ typedef struct {
     int               aa_w;
     int               aa_h;
 
+    uint8_t           slot;
+    bool              osk_want;
     ugui_ctx_t        ui_ctx;
 } writer_state_t;
 
@@ -153,6 +155,22 @@ static struct {
     int                line_h;
     int                size;
 } s_wm BULK_BSS;
+
+static const char *find_last_slash(const char *s) {
+    const char *last = NULL;
+    for (; s && *s; s++) {
+        if (*s == '/') last = s;
+    }
+    return last;
+}
+
+static char *find_last_slash_mut(char *s) {
+    char *last = NULL;
+    for (; s && *s; s++) {
+        if (*s == '/') last = s;
+    }
+    return last;
+}
 
 static void writer_metrics(void) {
     int fpx = settings_get("ui.font_size");
@@ -199,8 +217,12 @@ static int editor_x0(const writer_state_t *ws, int w) {
 }
 
 static canvas1_t *get_writer_canvas(uint8_t wid) {
-    (void)wid;
-    return ramscreen_get_reader_backing(wid);
+    uint8_t slot = (wid < WRITER_MAX_INSTANCES) ? s_writers[wid].slot : wid;
+#if defined(LCDTERM_PRESENT) && !defined(LUGALOS_HOST_UI)
+    canvas1_t *back = lcdterm_get_reader_backing(slot);
+    if (back) return back;
+#endif
+    return ramscreen_get_reader_backing(slot);
 }
 
 static bool block_is_raw(const writer_state_t *ws, int bi) {
@@ -814,6 +836,18 @@ static void writer_redraw(uint8_t wid, int clip_y0, int clip_y1) {
     int w = ws->win_w > 0 ? ws->win_w : (int)c->w;
     int h = ws->win_h > 0 ? ws->win_h : (int)c->h;
     writer_draw_band(wid, c, w, h, clip_y0, clip_y1);
+#if !defined(LUGALOS_HOST_UI)
+    uint8_t req[2] = { 'W', ws->slot }, reply[SCREEN_REPLY_LEN];
+    (void)console_canvas(req, 2, reply);
+    bool want = ws->active &&
+                ((ws->mode != WRITER_MODE_PREVIEW && ws->active_block >= 0) ||
+                 ws->modal == WMODAL_NEW_NOTE || ws->modal == WMODAL_NEW_FOLDER ||
+                 ws->modal == WMODAL_RENAME || ws->modal == WMODAL_QUICK_SWITCH);
+    if (want != ws->osk_want) {
+        ws->osk_want = want;
+        console_osk_for_view(RIBBON_WIN_WRITER, ws->slot, want);
+    }
+#endif
 }
 
 static void push_history(writer_state_t *ws, const char *path) {
@@ -840,7 +874,7 @@ static void load_note_into_state(writer_state_t *ws, const char *path, bool reco
         if (!writer_doc_load_file(&ws->doc, path)) {
             writer_doc_load_mem(&ws->doc, "", 0);
         }
-        const char *slash = strrchr(path, '/');
+        const char *slash = find_last_slash(path);
         const char *name = slash ? slash + 1 : path;
         ksnprintf(ws->title, sizeof(ws->title), "%s", name);
         if (record_hist) push_history(ws, path);
@@ -918,7 +952,7 @@ static void open_modal_text(uint8_t wid, writer_modal_t m, const char *initial) 
         if (!ws->vault.active && ws->path[0]) {
             char dir[256];
             ksnprintf(dir, sizeof(dir), "%s", ws->path);
-            char *sl = strrchr(dir, '/');
+            char *sl = find_last_slash_mut(dir);
             if (sl && sl != dir) *sl = '\0';
             else ksnprintf(dir, sizeof(dir), ".");
             writer_vault_scan(&ws->vault, dir);
@@ -967,7 +1001,7 @@ static void commit_modal(uint8_t wid) {
                                 new_full, sizeof(new_full))) {
             if (strcmp(old_full, ws->path) == 0) {
                 ksnprintf(ws->path, sizeof(ws->path), "%s", new_full);
-                const char *sl = strrchr(new_full, '/');
+                const char *sl = find_last_slash(new_full);
                 ksnprintf(ws->title, sizeof(ws->title), "%s", sl ? sl + 1 : new_full);
             }
         } else {
@@ -990,7 +1024,7 @@ static void toggle_sidebar(uint8_t wid) {
         char dir[256];
         if (ws->path[0]) {
             ksnprintf(dir, sizeof(dir), "%s", ws->path);
-            char *sl = strrchr(dir, '/');
+            char *sl = find_last_slash_mut(dir);
             if (sl && sl != dir) *sl = '\0';
             else ksnprintf(dir, sizeof(dir), ".");
         } else {
@@ -1758,6 +1792,8 @@ bool writer_open_instance(uint8_t wid, const char *path) {
     if (!writer_doc_init(&ws->doc)) return false;
 
     ws->active = true;
+    ws->slot = wid;
+    ws->osk_want = false;
     ws->mode = WRITER_MODE_LIVE;
     ws->hist_len = 0;
     ws->hist_pos = -1;
@@ -1793,6 +1829,12 @@ bool writer_open(const char *path) {
 void writer_close_instance(uint8_t wid) {
     if (wid >= WRITER_MAX_INSTANCES) return;
     writer_state_t *ws = &s_writers[wid];
+#if !defined(LUGALOS_HOST_UI)
+    if (ws->osk_want) {
+        console_osk_for_view(RIBBON_WIN_WRITER, ws->slot, false);
+        ws->osk_want = false;
+    }
+#endif
     writer_doc_free(&ws->doc);
     writer_vault_free(&ws->vault);
     if (ws->aa_buf) {
@@ -1810,15 +1852,98 @@ bool writer_is_active(void) {
     return false;
 }
 
+bool writer_slot_active(uint8_t wid) {
+    return writer_instance_is_active(wid);
+}
+
+const char *writer_get_path_instance(uint8_t wid) {
+    if (wid >= WRITER_MAX_INSTANCES || !s_writers[wid].active) return "";
+    return s_writers[wid].path;
+}
+
+static int writer_find_by_slot(uint8_t slot) {
+    for (uint8_t i = 0; i < WRITER_MAX_INSTANCES; i++) {
+        if (s_writers[i].active && s_writers[i].slot == slot) return (int)i;
+    }
+    return -1;
+}
+
+static bool writer_view_active_slot(uint8_t slot) {
+    return writer_find_by_slot(slot) >= 0;
+}
+
+static void writer_view_event_slot(uint8_t slot, const win_event_t *ev) {
+    int wid = writer_find_by_slot(slot);
+    if (wid >= 0) writer_view_event((uint8_t)wid, ev);
+}
+
+static void writer_view_resize_slot(uint8_t slot, int w, int h) {
+    int wid = writer_find_by_slot(slot);
+    if (wid >= 0) writer_view_resize((uint8_t)wid, w, h);
+}
+
+static void writer_view_close_slot(uint8_t slot) {
+    int wid = writer_find_by_slot(slot);
+    if (wid >= 0) writer_close_instance((uint8_t)wid);
+}
+
+static uint8_t *writer_view_surface_slot(uint8_t slot, uint32_t *stride, int *w, int *h) {
+    int wid = writer_find_by_slot(slot);
+    if (wid < 0) return NULL;
+    return writer_get_aa_backing((uint8_t)wid, stride, w, h);
+}
+
+static uint32_t writer_view_seq_slot(uint8_t slot) {
+    int wid = writer_find_by_slot(slot);
+    if (wid < 0) return 0;
+    return writer_get_seq((uint8_t)wid);
+}
+
+int writer_open_window(const char *path) {
+    int wid = -1;
+    for (uint8_t i = 0; i < WRITER_MAX_INSTANCES; i++) {
+        if (!s_writers[i].active) { wid = (int)i; break; }
+    }
+    if (wid < 0) wid = 0;
+
+    const char *title = "Writer";
+    if (path && path[0]) {
+        const char *sl = find_last_slash(path);
+        title = (sl && sl[1]) ? (sl + 1) : path;
+    }
+
+    uint8_t req[3 + RIBBON_TITLE_MAX] = {
+        'v', RIBBON_WIN_WRITER,
+        (WRITER_MAX_INSTANCES == 1) ? SCREEN_VIEW_SINGLETON : 0u
+    };
+    uint32_t tl = 0;
+    while (title[tl] && tl + 1u < RIBBON_TITLE_MAX) {
+        req[3u + tl] = (uint8_t)title[tl];
+        tl++;
+    }
+    req[3u + tl] = '\0';
+    uint8_t reply[SCREEN_REPLY_LEN];
+    if (!console_canvas(req, 4u + tl, reply) || reply[0] != 0) return -1;
+
+    uint8_t slot = reply[1];
+    int w = (int)(reply[2] | (reply[3] << 8));
+    int h = (int)(reply[4] | (reply[5] << 8));
+    if (!writer_open_instance((uint8_t)wid, path)) return -1;
+    s_writers[wid].slot = slot;
+    writer_view_resize((uint8_t)wid, w, h);
+    console_set_active_win_type(RIBBON_WIN_WRITER);
+    return wid;
+}
+
 const view_ops_t g_writer_view = {
     .name = "writer",
-    .active = writer_instance_is_active,
-    .event = writer_view_event,
+    .active = writer_view_active_slot,
+    .event = writer_view_event_slot,
     .captures = NULL,
-    .resize = writer_view_resize,
-    .close = writer_close_instance,
-    .surface = writer_get_aa_backing,
-    .seq = writer_get_seq,
+    .resize = writer_view_resize_slot,
+    .close = writer_view_close_slot,
+    .surface = writer_view_surface_slot,
+    .seq = writer_view_seq_slot,
 };
 
 #else /* WRITER_MAX_INSTANCES == 0 */
@@ -1826,10 +1951,13 @@ const view_ops_t g_writer_view = {
 void writer_init(void) {}
 bool writer_open(const char *path) { (void)path; return false; }
 bool writer_open_instance(uint8_t wid, const char *path) { (void)wid; (void)path; return false; }
+int  writer_open_window(const char *path) { (void)path; return -1; }
 void writer_close_instance(uint8_t wid) { (void)wid; }
 bool writer_is_active(void) { return false; }
+bool writer_slot_active(uint8_t wid) { (void)wid; return false; }
 void writer_draw(uint8_t wid, const canvas1_t *c, int w, int h) { (void)wid; (void)c; (void)w; (void)h; }
 const char *writer_get_title_instance(uint8_t wid) { (void)wid; return "Writer"; }
+const char *writer_get_path_instance(uint8_t wid) { (void)wid; return ""; }
 uint32_t writer_get_seq(uint8_t wid) { (void)wid; return 0; }
 void writer_set_mode(uint8_t wid, writer_mode_t mode) { (void)wid; (void)mode; }
 

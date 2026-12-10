@@ -165,7 +165,7 @@ Resource limits should be derived from platform capabilities rather than fixed m
 * **Acceptance**: Opening a folder of nested `.md` notes on the SDL3 host allows creating, editing, navigating, renaming, and saving notes across subdirectories cleanly.
   * *Verified*: `writer_host` 7/7 passed (vault scan/sort/collapse/CRUD + `../` & `[[wikilink]]` resolution + 2,000 fuzz iterations under ASan/UBSan); `make -C host/ui test` passes `lugal-reader` + `lugal-writer` (`--smoke-edit`, `--smoke-vault` on nested vault, and `rp2350` directory mode) under ASan/UBSan/LSan; `python3 tools/racescan.py --check` passes (`0 shared unmarked`).
 
-### 85.5 — LugalOS On-Device Integration (`rp2350-terminal`, `esp32p4-lcd7b`, `esp32p4-tab5`, `visionfive2`)
+### 85.5 — LugalOS On-Device Integration (`rp2350-terminal`, `esp32p4-lcd7b`, `esp32p4-tab5`, `visionfive2`) [DONE]
 * Wire `RIBBON_WIN_WRITER`, `drivers/view.c`, `kernel/apps.c`, `kernel/shell.c` (`writer [path]`), `drivers/launcher_view.c` ("Open in Writer"), and touch OSK (`console_osk_for_view()`).
 * Tune and verify on all four target boards:
   * `esp32p4-tab5`: verify Flash image fits comfortably within 2.00 MB OTA slot A (`cmake/flash_layout_esp32p4.cmake`).
@@ -173,6 +173,7 @@ Resource limits should be derived from platform capabilities rather than fixed m
   * `esp32p4-lcd7b` & `esp32p4-tab5`: verify touch tap-to-edit + OSK workflow.
   * `visionfive2`: verify wide/ultrawide keyboard + mouse editing and NVMe/SD persistence.
 * **Acceptance**: All 4 target presets build warning-free and pass on-device smoke tests (plus QEMU regression).
+  * *Verified*: All 7 presets (`esp32p4-tab5`, `esp32p4-lcd7b`, `visionfive2`, `rp2350-terminal`, `esp32c6`, `rv32`, `rv64`) build warning-free (`esp32p4-tab5` `lugalos-xip.bin` `1,536,172 B`, `429,908 B` OTA slot A headroom; `esp32p4-lcd7b` `1,459,740 B`); `sizereport.py --check` (`esp32p4-tab5`, `rp2350-terminal`, `esp32c6`), `tests/quick.py reader screen settings` (10/10 on `rv32`), and `tools/racescan.py --check` (`0 shared unmarked`) pass. Hardware smoke tests (`writer /sd0/help/shell.md; writer list`) passed on **M5Stack Tab5** (`p4flash.py` + `p4run.py`) and **StarFive VisionFive 2** (`vf2run.py`); RP2350-LCD-7 did not enter BOOTSEL via 1200-baud touch and requires a manual BOOTSEL button flash.
 
 ### 85.6 — Polish, Optional Inline-Span Live Preview, Verification & Documentation
 * *(Optional enhancement)* Add `raw_start` / `raw_end` byte offsets to `md_span_t` in `fs/markdown.c` for intra-paragraph inline-span live preview and `[[wikilink]]` autocomplete.

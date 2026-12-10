@@ -719,7 +719,7 @@ set_source_files_properties(
 # The reader's text sizes: three faces generated, two used by a build (its
 # panel's scale), so one section each and the third collected.
 set_source_files_properties(drivers/font_serif_faces.c PROPERTIES COMPILE_OPTIONS "-fdata-sections")
-set_source_files_properties(drivers/md_render.c PROPERTIES COMPILE_OPTIONS "-ffunction-sections")
+set_source_files_properties(drivers/md_render.c drivers/writer_doc.c drivers/writer_vault.c drivers/writer_view.c PROPERTIES COMPILE_OPTIONS "-ffunction-sections")
 
 # Per-board config header: platform
 # defaults and, where the board has real GPIO pins, a pin map -- generated
@@ -978,6 +978,9 @@ set(SOURCES
     drivers/ttf_cache.c
     drivers/md_render.c
     drivers/reader_view.c
+    drivers/writer_doc.c
+    drivers/writer_vault.c
+    drivers/writer_view.c
     drivers/launcher_view.c
     drivers/osk.c
     # `uxbench`: the ribbon's interactions timed from input to glass.
