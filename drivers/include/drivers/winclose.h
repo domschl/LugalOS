@@ -6,7 +6,7 @@
 /* The close protocol for canvas windows (drivers/winclose.c).
  *
  * A canvas window whose program reads its events is not closed by its close
- * box or Cmd-W: the program is sent WIN_EV_CLOSE_REQUEST and closes it
+ * box or Cmd-Q: the program is sent WIN_EV_CLOSE_REQUEST and closes it
  * itself. If the window is still there after 200 ms and the program has
  * not read the request -- or 5 s after it did, closing slowly -- an alert
  * over the launcher says the program is not responding:

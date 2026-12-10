@@ -29,7 +29,7 @@ typedef struct {
     /* Its window's content is w x h now (a layout change): draws again if
      * that changed. */
     void (*resize)(uint8_t inst, int w, int h);
-    /* Its window was closed (close box, Cmd-W, `q`): let go of the instance. */
+    /* Its window was closed (close box, Cmd-Q, `q`): let go of the instance. */
     void (*close)(uint8_t inst);
     /* For the P4's compositor: the GRAY8 surface it draws (NULL: none) and
      * the number that moves at each drawing. */

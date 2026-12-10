@@ -80,7 +80,7 @@ def settings_app_by_keys(session: Session) -> Result:
     applied, and told back to the view itself as WIN_EV_SETTINGS (two changes
     between two looks are one event). Narrowed (Cmd+- three times), it shows
     the list alone; Enter opens a section with a Back button, Esc goes back;
-    Cmd+W closes. Leaves the app's section at Sound."""
+    Cmd+Q closes. Leaves the app's section at Sound."""
     ok, log = _steps(session, [
         ("settings open", r"settings: open"),
         ("ribbon", r"View     \(settings[^\n]*\*"),
@@ -95,7 +95,7 @@ def settings_app_by_keys(session: Session) -> Result:
         ("key esc", r"key: 1 sent"),
         ("settings view", r"narrow, section Sound \(list shown\)"),
         ("settings set display.warmth 0", r"display\.warmth=0"),
-        ("key cmd-w", r"key: 1 sent"),
+        ("key cmd-q", r"key: 1 sent"),
         ("settings view", r"settings view: closed"),
     ])
     return "The Settings App By Keys: Warmth, Its Event, Narrow List And Back (77.1)", ok, log
@@ -116,13 +116,13 @@ def menubar_opens_settings(session: Session) -> Result:
         return name, False, f"no status area in ribbon list:\n{log}"
     gx = runs["settings"][1] - 6                     # the gear, at the right end
     steps = [(f"ms click {gx} 8", r"ms: left click"), ("settings view", r"settings view: open[^\n]*section (Sound|Display)"),
-             ("key cmd-w", r"key: 1 sent"), ("settings view", r"settings view: closed"),
+             ("key cmd-q", r"key: 1 sent"), ("settings view", r"settings view: closed"),
              ("key cmd-,", r"key: 1 sent"), ("settings view", r"settings view: open"),
-             ("key cmd-w", r"key: 1 sent")]
+             ("key cmd-q", r"key: 1 sent")]
     if "sd" in runs:
         sx = (runs["sd"][0] + runs["sd"][1]) // 2
         steps += [(f"ms click {sx} 8", r"ms: left click"), ("settings view", r"settings view: open[^\n]*section Storage"),
-                  ("key cmd-w", r"key: 1 sent")]
+                  ("key cmd-q", r"key: 1 sent")]
     ok, log = _steps(session, steps)
     return name, ok, log
 
@@ -152,7 +152,7 @@ def text_size_relayouts_reader(session: Session) -> Result:
         heights.setdefault(size, h)
     if result[0] and not (heights["small"] < heights["medium"] < heights["large"]):
         result = (False, f"heights small/medium/large: {heights}")
-    session.send_and_expect("key cmd-w", r"key: 1 sent", timeout=10.0)
+    session.send_and_expect("key cmd-q", r"key: 1 sent", timeout=10.0)
     return name, result[0], result[1]
 
 
@@ -207,7 +207,7 @@ GROUPS: dict[str, tuple[str, list[Callable[[Session], Result]]]] = {
 
 def _only_terminal(session: Session) -> None:
     """Every window but the first terminal closed: the launcher by its
-    command (it has no close box), the rest by Cmd+W on each."""
+    command (it has no close box), the rest by Cmd+Q on each."""
     session.send_and_expect("launcher close", r"lsh> ", timeout=10.0)
     for _ in range(6):
         ok, log = session.send_and_expect("ribbon", r"Ribbon Status: (\d+) windows", timeout=10.0)
@@ -215,7 +215,7 @@ def _only_terminal(session: Session) -> None:
         if not ok or not m or int(m.group(1)) <= 1:
             return
         session.send_and_expect("ribbon focus 1", r"lsh> ", timeout=10.0)
-        session.send_and_expect("key cmd-w", r"key: ", timeout=10.0)
+        session.send_and_expect("key cmd-q", r"key: ", timeout=10.0)
         session.send_and_expect("launcher status", r"launcher: ", timeout=10.0)     # the views task caught up
 
 

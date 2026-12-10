@@ -10,7 +10,7 @@ to GRAY8 at warmth 0), and `lcd check` must still find the glass equal to a
 full redraw -- the views' gray surfaces are tinted on the way to the glass.
 
 The app: `settings open` opens its window focused, the keyboard reaches it
-(Tab shows the focus, Enter on a section opens it), and Cmd+W closes it. The
+(Tab shows the focus, Enter on a section opens it), and Cmd+Q closes it. The
 menu bar's gear opens it again where it was left, its SD icon at Storage,
 and Cmd+, as the gear.
 
@@ -80,10 +80,10 @@ def check(console: Callable[[str], str], glass_check: bool = False) -> tuple[boo
         console("key tab down enter")                    # the focus shown, down to Sound, opened
         out = console("settings view")
         step("the keyboard opens a section", "section Sound" in out, out)
-        console("key cmd-w")
+        console("key cmd-q")
         time.sleep(0.5)
         out = console("settings view")
-        step("Cmd+W closes it", "settings view: closed" in out, out)
+        step("Cmd+Q closes it", "settings view: closed" in out, out)
 
         # The menu bar's right end: the gear (always there) opens the app at
         # the section it was left at, the SD icon at Storage, Cmd+, as the
@@ -97,20 +97,20 @@ def check(console: Callable[[str], str], glass_check: bool = False) -> tuple[boo
             time.sleep(0.5)
             out = console("settings view")
             step("the gear opens Settings where it was left", "settings view: open" in out and "section Sound" in out, out)
-            console("key cmd-w")
+            console("key cmd-q")
             time.sleep(0.5)
         if "sd" in runs:
             console(f"ms click {(runs['sd'][0] + runs['sd'][1]) // 2} 8")
             time.sleep(0.5)
             out = console("settings view")
             step("the SD icon opens Storage", "section Storage" in out, out)
-            console("key cmd-w")
+            console("key cmd-q")
             time.sleep(0.5)
         console("key cmd-,")
         time.sleep(0.5)
         out = console("settings view")
         step("Cmd+, opens Settings", "settings view: open" in out, out)
-        console("key cmd-w")
+        console("key cmd-q")
     finally:
         if warm_ink:
             console(f"settings set display.warm_ink {warm_ink}")

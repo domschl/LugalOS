@@ -91,7 +91,7 @@ KEYS: dict[str, bytes] = {
     "cmd-down": b"\x1b[1;9B",
     "cmd-ctrl-left": b"\x1b[1;13D",
     "cmd-ctrl-right": b"\x1b[1;13C",
-    "cmd-w": b"\x1b[119;9u",
+    "cmd-q": b"\x1b[113;9u",
     "cmd-f": b"\x1b[102;9u",
     "cmd-shift-f": b"\x1b[102;10u",
     "cmd-[": b"\x1b[91;9u",
@@ -142,7 +142,7 @@ VIEWS: list[tuple[str, float, str | None]] = [
     ("cursor show", 1.0, None),
     ("ms move 300 200", 1.5, "cursor"),
     ("cursor hide", 1.0, None),
-    ("KEY:cmd-w", 2.0, None),                     # closes the focused view
+    ("KEY:cmd-q", 2.0, None),                     # closes the focused view
     ("ribbon", 1.5, None),
 ]
 
@@ -233,7 +233,7 @@ UX77: list[tuple[str, float, str | None]] = [
     ("launcher close", 2.0, None),
     ("settings open display", 3.0, "settings-display"),
     ("settings open input", 3.0, "settings-input"),
-    ("KEY:cmd-w", 2.0, None),                     # closes the focused view
+    ("KEY:cmd-q", 2.0, None),                     # closes the focused view
     ("ribbon", 1.5, None),
 ]
 

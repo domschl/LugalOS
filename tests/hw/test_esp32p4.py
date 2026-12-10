@@ -1896,9 +1896,9 @@ def _raw(b: Board, data: bytes, settle: float = 1.0) -> None:
 def test_ribbon_hotkeys(b: Board) -> tuple[str, bool, str]:
     """47.8: phase 44's window management over the serial line, with the
     keyboard's own Cmd sequences (kernel/keyseq.c) -- Cmd+Enter opens a second
-    terminal, Cmd+Left / Cmd+Right move the focus, Cmd+W closes the focused
+    terminal, Cmd+Left / Cmd+Right move the focus, Cmd+Q closes the focused
     terminal, and one window is left."""
-    name = "ribbon: Cmd+Enter, Cmd+Left/Right, Cmd+W over serial (47.8)"
+    name = "ribbon: Cmd+Enter, Cmd+Left/Right, Cmd+Q over serial (47.8)"
     b.console_session.cmd("launcher close", deadline=5.0)
     n0, _ = _ribbon(b)
     if n0 < 0:
@@ -1912,7 +1912,7 @@ def test_ribbon_hotkeys(b: Board) -> tuple[str, bool, str]:
     steps.append(_ribbon(b))
     _raw(b, b"\x1b[1;9C")                           # Cmd+Right
     steps.append(_ribbon(b))
-    _raw(b, b"\x1b[119;9u", 2.0)                    # Cmd+W: closes terminal 1
+    _raw(b, b"\x1b[113;9u", 2.0)                    # Cmd+Q: closes terminal 1
     steps.append(_ribbon(b))
     want = [(2, 1), (2, 0), (2, 1), (1, 0)]
     if steps != want:
@@ -1921,7 +1921,7 @@ def test_ribbon_hotkeys(b: Board) -> tuple[str, bool, str]:
             n, _a = _ribbon(b)
             if n <= 1:
                 break
-            _raw(b, b"\x1b[119;9u", 2.0)
+            _raw(b, b"\x1b[113;9u", 2.0)
         return name, False, f"(windows, focus) after each step {steps}, expected {want}"
     return name, True, "2 windows, focus 1 -> 0 -> 1, closed back to 1"
 
@@ -1941,7 +1941,7 @@ def test_gemtext_reader_window(b: Board) -> tuple[str, bool, str]:
     rlist = b.console_session.cmd("ribbon list", deadline=5.0)
     if "Reader" not in rlist:
         return name, False, f"ribbon list does not report Reader window:\n{rlist}"
-    _raw(b, b"\x1b[119;9u", 2.0)
+    _raw(b, b"\x1b[113;9u", 2.0)
     n2, _ = _ribbon(b)
     if n2 != 1:
         return name, False, f"expected 1 window after closing reader, got {n2}"
@@ -1963,7 +1963,7 @@ def test_reader_anti_aliased_typography(b: Board) -> tuple[str, bool, str]:
     rlist = b.console_session.cmd("reader list", deadline=5.0)
     if "about.gmi" not in rlist:
         return name, False, f"reader list does not report about.gmi:\n{rlist}"
-    _raw(b, b"\x1b[119;9u", 2.0)
+    _raw(b, b"\x1b[113;9u", 2.0)
     n2, _ = _ribbon(b)
     if n2 != 1:
         return name, False, f"expected 1 window after closing, got {n2}"
@@ -2059,7 +2059,7 @@ def test_ribbon_slide_and_reader_smooth_scroll(b: Board) -> tuple[str, bool, str
     _raw(b, b"k", 2.0)
     time.sleep(0.15)
     # Close window cleanly
-    _raw(b, b"\x1b[119;9u\r", 2.0)  # Cmd+W
+    _raw(b, b"\x1b[119;9u\r", 2.0)  # Cmd+Q
     time.sleep(0.3)
     n2, _ = _ribbon(b)
     if n2 != 1:
@@ -2137,7 +2137,7 @@ def test_tab5_portrait_180_terminals(b: Board) -> tuple[str, bool, str]:
     alive = b.console_session.cmd("echo portrait-alive", deadline=10.0)
     count, _ = _ribbon(b)
     for _ in range(2):
-        _raw(b, b"\x1b[119;9u", 2.0)         # Cmd+W: close the focused terminal
+        _raw(b, b"\x1b[113;9u", 2.0)         # Cmd+Q: close the focused terminal
     b.console_session.cmd("lcd orient 270", deadline=10.0)
     if "portrait-alive" not in alive:
         return name, False, f"no answer after opening terminals at 180: {alive.strip()[-300:]}"
@@ -2196,7 +2196,7 @@ def test_tab5_portrait_claims(b: Board) -> tuple[str, bool, str]:
         b.console_session.cmd(f"ts stroke 360 {lower + 20} 360 {lower - 300} 200", deadline=8.0)
         check("title bar, up: the window below", _ribbon(b)[1] == 1, "focus stayed")
     finally:
-        _raw(b, b"\x1b[119;9u", 2.5)            # Cmd+W: the second terminal
+        _raw(b, b"\x1b[113;9u", 2.5)            # Cmd+Q: the second terminal
         b.console_session.cmd("lcd orient 270", deadline=10.0)
         b.console_session.cmd("orient auto", deadline=5.0)
     return name, ok, "; ".join(notes)
@@ -2293,12 +2293,12 @@ def _alerts_shown(b: Board) -> int:
 
 
 def test_close_game(b: Board) -> tuple[str, bool, str]:
-    """71.4: Cmd-W on a game asks it, and a game that reads the request but
+    """71.4: Cmd-Q on a game asks it, and a game that reads the request but
     takes longer than 200 ms to shut down (its sound, its buffers) closes
     without the not-responding alert. `closetest game` runs ceres in a task
-    of its own and sends the keyboard's Cmd-W: the serial line's keys would
+    of its own and sends the keyboard's Cmd-Q: the serial line's keys would
     go to the game, which reads the console."""
-    name = "close protocol: Cmd-W closes ceres without an alert (71.4)"
+    name = "close protocol: Cmd-Q closes ceres without an alert (71.4)"
     n0, _ = _ribbon(b)
     if n0 < 0:
         return name, True, "SKIPPED (no ribbon on this board)"
@@ -2310,7 +2310,7 @@ def test_close_game(b: Board) -> tuple[str, bool, str]:
         return name, False, f"closetest game: {out.strip()[-300:]}"
     if before < 0 or after != before:
         return name, False, f"not-responding alerts {before} -> {after}"
-    return name, True, f"ceres closed its window {m.group(1)} ms after Cmd-W, no alert"
+    return name, True, f"ceres closed its window {m.group(1)} ms after Cmd-Q, no alert"
 
 
 def test_system_events(b: Board) -> tuple[str, bool, str]:
@@ -2413,8 +2413,8 @@ def test_settings_persist_77(b: Board) -> tuple[str, bool, str]:
 def test_view_and_mouse(b: Board) -> tuple[str, bool, str]:
     """71.4/71.7: a view of its own type (`viewtest`) on the panel: its window
     opens focused, a mouse click injected with `ms` reaches it, the glass
-    check matches a full redraw with it on the screen, and Cmd+W closes it."""
-    name = "views and the mouse: viewtest, ms click, glass check, Cmd+W (71.4, 71.7)"
+    check matches a full redraw with it on the screen, and Cmd+Q closes it."""
+    name = "views and the mouse: viewtest, ms click, glass check, Cmd+Q (71.4, 71.7)"
     n0, _ = _ribbon(b)
     if n0 < 0:
         return name, True, "SKIPPED (no ribbon on this board)"
@@ -2423,13 +2423,13 @@ def test_view_and_mouse(b: Board) -> tuple[str, bool, str]:
         return name, False, "viewtest open did not open its window"
     rl = c.cmd("ribbon", deadline=5.0)
     if not re.search(r"View     \(viewtest[^\n]*\*", rl):
-        _raw(b, b"\x1b[119;9u", 2.0)
+        _raw(b, b"\x1b[113;9u", 2.0)
         return name, False, f"its window is not listed focused:\n{rl.strip()[-400:]}"
     c.cmd("ms click 200 150", deadline=5.0)
     time.sleep(0.5)
     st = c.cmd("viewtest", deadline=5.0)
     chk = c.cmd("lcd check", deadline=20.0)
-    _raw(b, b"\x1b[119;9u", 2.0)                       # Cmd+W: the focused view
+    _raw(b, b"\x1b[113;9u", 2.0)                       # Cmd+Q: the focused view
     closed = c.cmd("viewtest", deadline=5.0)
     m = re.search(r"taps (\d+)", st)
     if not m or int(m.group(1)) < 1:
@@ -2437,8 +2437,8 @@ def test_view_and_mouse(b: Board) -> tuple[str, bool, str]:
     if "matches a full redraw" not in chk:
         return name, False, f"glass check: {chk.strip()[-200:]}"
     if "viewtest: closed" not in closed:
-        return name, False, f"Cmd+W left it open: {closed.strip()[-200:]}"
-    return name, True, "opened focused, a click reached it, glass check clean, closed by Cmd+W"
+        return name, False, f"Cmd+Q left it open: {closed.strip()[-200:]}"
+    return name, True, "opened focused, a click reached it, glass check clean, closed by Cmd+Q"
 
 
 # 71.1's closing `uxbench` medians (input to glass, ms): a row more than 20 %

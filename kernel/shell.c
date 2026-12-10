@@ -1892,7 +1892,7 @@ static void cmd_eventtest(const char *arg) {
 
 /* `closetest`: a program that reads its window and then stops answering, for
  * the close protocol (drivers/winclose.h): a canvas window "closetest",
- * polled once, focused and closed with Cmd-W; then 600 ms of input pumped
+ * polled once, focused and closed with Cmd-Q; then 600 ms of input pumped
  * but the window never read. The not-responding alert is up by then.
  * `closetest done`: the program lets go of its canvas. */
 static void cmd_closetest(bool done) {
@@ -1939,7 +1939,7 @@ static void launcher_app_worker(void *arg);
 
 /* `closetest game`: a program that answers, slowly -- ceres, started in a
  * task of its own as the launcher starts it, closed with the keyboard's
- * Cmd-W (the console's close hotkey) once its window is up; how long it took
+ * Cmd-Q (the console's close hotkey) once its window is up; how long it took
  * to close its window. Expected: closed, and no not-responding alert. */
 static void cmd_closetest_game(void) {
     static const char line[] = "ceres --frames=6000";

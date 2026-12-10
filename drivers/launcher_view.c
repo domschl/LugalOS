@@ -325,7 +325,7 @@ static void open_doc_in_reader(const char *doc_path) {
     /* A window of its own, or a reader with room; else say why. */
     if (reader_open_window(doc_path, NULL) < 0)
         launcher_alert("The document did not open.",
-                       "It may be missing, or there is no room for another window:\nclose one first (its close box, or Cmd-W).");
+                       "It may be missing, or there is no room for another window:\nclose one first (its close box, or Cmd-Q).");
 }
 
 void launcher_init(void) {
@@ -1142,7 +1142,7 @@ static bool launcher_tap_act(int client_x, int client_y);
 static bool launch_app(const char *id, const char *path) {
     if (strcmp(id, "settings") == 0) {
         if (!settings_view_open())
-            launcher_alert("Settings did not open.", "There is no room for another window:\nclose one first (its close box, or Cmd-W).");
+            launcher_alert("Settings did not open.", "There is no room for another window:\nclose one first (its close box, or Cmd-Q).");
         return true;
     }
     if (strcmp(id, "reader") == 0) {
@@ -1154,7 +1154,7 @@ static bool launch_app(const char *id, const char *path) {
     if (strcmp(id, "writer") == 0) {
         const char *target = (path && *path) ? path : shortcuts_default_notes_dir();
         if (writer_open_window(target) < 0)
-            launcher_alert("Writer did not open.", "There is no room for another window:\nclose one first (its close box, or Cmd-W).");
+            launcher_alert("Writer did not open.", "There is no room for another window:\nclose one first (its close box, or Cmd-Q).");
         return true;
     }
 #endif
@@ -1166,12 +1166,12 @@ static bool launch_app(const char *id, const char *path) {
     int windows = 1, canvases = 1;
     if ((a->caps & APP_WINDOW) && lcdterm_room(&windows, &canvases) && (windows < 1 || canvases < 1)) {
         launcher_alert("No room for another window.",
-                       "Close a window first: its close box, or Cmd-W.");
+                       "Close a window first: its close box, or Cmd-Q.");
         return false;
     }
     if (strcmp(id, "term") == 0) {                       /* beside the launcher, focused */
         if (lcdterm_room(&windows, NULL) && windows < 1) {
-            launcher_alert("No room for another window.", "Close a window first: its close box, or Cmd-W.");
+            launcher_alert("No room for another window.", "Close a window first: its close box, or Cmd-Q.");
             return false;
         }
         console_hotkey(CONSOLE_HOTKEY_NEW_TERM);

@@ -30,7 +30,7 @@ typedef struct {
 
 **One task draws every view** (the views task, `view_start()`). Events, resizes and closes are queued for it in order (`view_post()`); the shell's commands on views run on it and are waited for (`view_call()`, `view_sync()`). A view's state therefore has one owner (`single task: views`) and needs no lock of its own against a second drawer. Boards without a panel have no task; the calls run inline there. A view's animation (a fling) stops when something is queued (`view_pending()`).
 
-**Closing.** A view's close box, `Cmd+W` or its own `q` closes the window; the console calls its `close()` op. A canvas window whose program reads its events is asked instead (`WIN_EV_CLOSE_REQUEST`); a program that does not answer in 200 ms gets the not-responding alert (`drivers/winclose.c`).
+**Closing.** A view's close box, `Cmd+Q` or its own `q` closes the window; the console calls its `close()` op. A canvas window whose program reads its events is asked instead (`WIN_EV_CLOSE_REQUEST`); a program that does not answer in 200 ms gets the not-responding alert (`drivers/winclose.c`).
 
 ---
 
@@ -48,7 +48,7 @@ Every window gets `win_event_t`s (`kernel/include/kernel/event.h`): a view throu
 | `KEY_DOWN` | a decoded key (`key`, `mods`, `kernel/keyseq.h`); the system's Cmd shortcuts are taken out before |
 | `FOCUS_GAINED`, `FOCUS_LOST`, `SUSPEND`, `RESUME` | the keyboard focus; off the screen (scrolled away, the panel blanked) and back |
 | `RESIZE` | the content is w x h now (after `ORIENT`, a new width) |
-| `CLOSE_REQUEST` | the close box or `Cmd+W`, for a program that closes its window itself |
+| `CLOSE_REQUEST` | the close box or `Cmd+Q`, for a program that closes its window itself |
 | `INPUT_MODE` | what is attached, `key` a mask of `WIN_INPUT_KEYBOARD`, `_POINTER`, `_TOUCH` |
 | `ORIENT`, `POWER` | the display turned (`key` its rotation); the battery's charge at each 10 % step (`WIN_POWER_CHARGING`, `_LOW`) |
 | `TILT` | with `WIN_CLAIM_TILT`: gravity in the screen's frame (mg), at most 10 Hz while focused |

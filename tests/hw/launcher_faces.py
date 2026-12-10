@@ -153,7 +153,7 @@ def check(console: Callable[[str], str]) -> tuple[bool, str]:
             if not m:
                 break
             console(f"ribbon focus {m.group(1)}")
-            console("key cmd-w")
+            console("key cmd-q")
             time.sleep(0.4)
         console("launcher close")
         console("shortcuts reset")

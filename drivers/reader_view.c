@@ -241,6 +241,10 @@ static uint8_t        s_active_reader_rid = 0;
 static uint32_t       s_reader_seq[READER_MAX_INSTANCES];
 
 static bool reader_scroll_step(uint8_t rid, const canvas1_t *c, int w, int h);
+static int reader_effective_bar_h(const reader_state_t *r);
+#if READER_EPUB_SUPPORT
+static bool reader_epub_step_chapter(uint8_t rid, int dir);
+#endif
 
 static bool resolve_doc_path(const char *topic, char *out_path, size_t out_sz) {
     if (!topic || !*topic) return false;
@@ -920,10 +924,21 @@ void reader_update(void) {
 
 void reader_scroll_instance(uint8_t rid, int delta_y) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active || delta_y == 0) return;
-    int start_y = s_readers[rid].scroll_y;
+    reader_state_t *r = &s_readers[rid];
+    int start_y = r->scroll_y;
+    int max_scroll = r->total_h - 120;
+#if READER_EPUB_SUPPORT
+    if (r->is_epub && r->epub_book && !r->toc_mode) {
+        int win_h = r->win_h > 0 ? r->win_h : 400;
+        int view_h = win_h - reader_effective_bar_h(r);
+        int epub_end = r->total_h > view_h ? (r->total_h - view_h) : 0;
+        if (delta_y > 0 && start_y >= epub_end && reader_epub_step_chapter(rid, +1)) return;
+        if (delta_y < 0 && start_y <= 0 && reader_epub_step_chapter(rid, -1)) return;
+        max_scroll = epub_end;
+    }
+#endif
     int target_y = start_y + delta_y;
     if (target_y < 0) target_y = 0;
-    int max_scroll = s_readers[rid].total_h - 120;
     if (max_scroll < 0) max_scroll = 0;
     if (target_y > max_scroll) target_y = max_scroll;
     if (target_y == start_y) return;
@@ -1049,6 +1064,18 @@ void reader_drag_end(int dy, uint32_t ms) {
     /* Still moving at least 3 mm over the last ~100 ms: a fling from there. */
     int fling_px = ugui_mm_px(30);
     if (fling_px <= 0) fling_px = 16;
+#if READER_EPUB_SUPPORT
+    reader_state_t *r = &s_readers[rid];
+    if (r->is_epub && r->epub_book && !r->toc_mode && ms > 0) {
+        int win_h = r->win_h > 0 ? r->win_h : 400;
+        int view_h = win_h - reader_effective_bar_h(r);
+        int epub_end = r->total_h > view_h ? (r->total_h - view_h) : 0;
+        if (dy <= -fling_px && r->scroll_y >= epub_end &&
+            reader_epub_step_chapter(rid, +1)) return;
+        if (dy >= fling_px && r->scroll_y <= 0 &&
+            reader_epub_step_chapter(rid, -1)) return;
+    }
+#endif
     if (ms > 0 && (dy >= fling_px || dy <= -fling_px)) reader_touch_fling_instance(rid, dy, ms);
     else reader_update_instance(rid);
 }
@@ -1145,7 +1172,7 @@ static int reader_sidebar_width(const reader_state_t *r, int w) {
     if (reader_sidebar_is_docked(r, w)) {
         int sw = 230 * sc;
         if (sw > w / 3) sw = w / 3;
-        return sw;
+        return sw & ~7;
     }
     int dw = 240 * sc;
     int maxw = (w * 3) / 4;
@@ -1282,7 +1309,9 @@ static void reader_draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
 
     char full[512];
     writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
-    bool sel = ((int)ei == r->sidebar_sel) || (r->path[0] && strcmp(full, r->path) == 0);
+    bool sel = (r->sidebar_focus && r->sidebar_sel >= 0)
+                   ? ((int)ei == r->sidebar_sel)
+                   : (((int)ei == r->sidebar_sel) || (r->path[0] && strcmp(full, r->path) == 0));
     ugui_tree_row(s, ctx, row, &node, e->name, READER_UI_VAULT_ROW, (int16_t)index, sel);
 }
 
@@ -1373,6 +1402,33 @@ static uint16_t reader_hit(const reader_state_t *r, int x, int y, int *link, int
     return *link >= 0 ? 0 : ugui_hit_test(&r->ui_ctx, x, y, idx_out);
 }
 
+#if READER_EPUB_SUPPORT
+static bool reader_epub_step_chapter(uint8_t rid, int dir) {
+    reader_state_t *r = &s_readers[rid];
+    if (!r->is_epub || !r->epub_book) return false;
+    if (dir > 0) {
+        if (r->epub_chapter + 1 >= r->epub_book->spine_count) return false;
+        if (!reader_load_epub_chapter(r, r->epub_chapter + 1)) return false;
+        reader_update_instance(rid);
+        return true;
+    }
+    if (dir < 0) {
+        if (r->epub_chapter <= 0) return false;
+        if (!reader_load_epub_chapter(r, r->epub_chapter - 1)) return false;
+        reader_update_instance(rid);
+        int win_h = r->win_h > 0 ? r->win_h : 400;
+        int view_h = win_h - reader_effective_bar_h(r);
+        int prev_end = r->total_h > view_h ? (r->total_h - view_h) : 0;
+        if (prev_end > 0) {
+            r->scroll_y = prev_end;
+            reader_update_instance(rid);
+        }
+        return true;
+    }
+    return false;
+}
+#endif
+
 static bool reader_page_step(uint8_t rid, int dir) {
     reader_state_t *r = &s_readers[rid];
     int win_h = r->win_h > 0 ? r->win_h : 400;
@@ -1380,18 +1436,12 @@ static bool reader_page_step(uint8_t rid, int dir) {
     if (step < 64) step = 64;
 #if READER_EPUB_SUPPORT
     if (r->is_epub && r->epub_book) {
-        int max_scroll = r->total_h > win_h ? (r->total_h - win_h) : 0;
-        if (dir > 0 && r->scroll_y >= max_scroll &&
-            r->epub_chapter + 1 < r->epub_book->spine_count) {
-            if (reader_load_epub_chapter(r, r->epub_chapter + 1)) {
-                reader_update_instance(rid);
-                return true;
-            }
-        } else if (dir < 0 && r->scroll_y <= 0 && r->epub_chapter > 0) {
-            if (reader_load_epub_chapter(r, r->epub_chapter - 1)) {
-                reader_update_instance(rid);
-                return true;
-            }
+        int view_h = win_h - reader_effective_bar_h(r);
+        int max_scroll = r->total_h > view_h ? (r->total_h - view_h) : 0;
+        if (dir > 0 && r->scroll_y >= max_scroll) {
+            if (reader_epub_step_chapter(rid, +1)) return true;
+        } else if (dir < 0 && r->scroll_y <= 0) {
+            if (reader_epub_step_chapter(rid, -1)) return true;
         }
     }
 #endif
@@ -1628,13 +1678,13 @@ static bool reader_sidebar_key(uint8_t rid, uint32_t key, uint8_t mods) {
             if (!r->vault.entries[ei].expanded) {
                 writer_vault_toggle_dir(&r->vault, (int)ei);
                 reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
-                reader_update_instance(rid);
+                reader_redraw_bar(rid);
             } else if (cur_vi + 1 < n) {
                 uint16_t ci = r->vault.vis_map[cur_vi + 1];
                 if (r->vault.entries[ci].parent_idx == (int16_t)ei) {
                     r->sidebar_sel = (int)ci;
                     reader_sidebar_reveal(r, cur_vi + 1);
-                    reader_update_instance(rid);
+                    reader_redraw_bar(rid);
                 }
             }
         } else {
@@ -1650,11 +1700,11 @@ static bool reader_sidebar_key(uint8_t rid, uint32_t key, uint8_t mods) {
         if (r->vault.entries[ei].is_dir && r->vault.entries[ei].expanded) {
             writer_vault_toggle_dir(&r->vault, (int)ei);
             reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
-            reader_update_instance(rid);
+            reader_redraw_bar(rid);
         } else if (r->vault.entries[ei].parent_idx >= 0) {
             r->sidebar_sel = r->vault.entries[ei].parent_idx;
             reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
-            reader_update_instance(rid);
+            reader_redraw_bar(rid);
         }
         return true;
     } else if (key == '\r' || key == '\n' || key == ' ') {
@@ -1662,7 +1712,7 @@ static bool reader_sidebar_key(uint8_t rid, uint32_t key, uint8_t mods) {
         if (r->vault.entries[ei].is_dir) {
             writer_vault_toggle_dir(&r->vault, (int)ei);
             reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
-            reader_update_instance(rid);
+            reader_redraw_bar(rid);
         } else {
             char full[512];
             writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
@@ -1690,7 +1740,7 @@ static bool reader_sidebar_key(uint8_t rid, uint32_t key, uint8_t mods) {
     if (next_vi != cur_vi || r->sidebar_sel != (int)r->vault.vis_map[next_vi]) {
         r->sidebar_sel = (int)r->vault.vis_map[next_vi];
         reader_sidebar_reveal(r, next_vi);
-        reader_update_instance(rid);
+        reader_redraw_bar(rid);
     }
     return true;
 }
@@ -1789,7 +1839,7 @@ static void reader_key(uint8_t rid, uint32_t key, uint8_t mods) {
             return;
         }
 #endif
-        console_hotkey(CONSOLE_HOTKEY_CLOSE);           /* as Cmd-W: the focus moves on properly */
+        console_hotkey(CONSOLE_HOTKEY_CLOSE);           /* as Cmd-Q: the focus moves on properly */
         return;
     }
     case 'b': case 0x7f: case KEY_LEFT:
@@ -2258,7 +2308,11 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
     int links_before = r->link_count;
 
     /* Fill background */
-    rdraw_fill(&rd, 0, 0, w - 1, h - 1, READER_BG_GRAY8, CANVAS1_WHITE);
+    int bg_x0 = 0;
+#if READER_HAS_SIDEBAR
+    if (strip) bg_x0 = reader_content_x0(r, w);
+#endif
+    rdraw_fill(&rd, bg_x0, 0, w - 1, h - 1, READER_BG_GRAY8, CANVAS1_WHITE);
 
     if (strip && (!r->active || (!r->path[0]
 #if READER_HAS_SIDEBAR
@@ -2645,16 +2699,22 @@ static bool reader_scroll_step(uint8_t rid, const canvas1_t *c, int w, int h) {
     if (dy == 0) return true;
     if (r->drawn_scroll_y < 0 || !r->cp_valid || r->cp_w != w || !READER_CP_TSIZE_OK(r) || r->toc_mode || !c ||
 #if READER_HAS_SIDEBAR
-        r->sidebar_open ||
+        (r->sidebar_open && !r->fullscreen && !reader_sidebar_is_docked(r, w)) ||
 #endif
         dy >= area || -dy >= area || (r->aa_buf && (w > r->aa_w || h > r->aa_h)))
         return false;
+    int x0 = 0;
+#if READER_HAS_SIDEBAR
+    if (r->sidebar_open && !r->fullscreen) x0 = reader_sidebar_width(r, w);
+#endif
     /* Rows y <- y + dy, front to back for dy > 0 and back to front otherwise. */
+    size_t b0 = (size_t)(x0 >> 3);
     for (int k = 0; k < area - (dy > 0 ? dy : -dy); k++) {
         int y = dy > 0 ? bar_h + k : h - 1 - k;
-        if (r->aa_buf)
-            memcpy(r->aa_buf + (uint32_t)y * r->aa_stride, r->aa_buf + (uint32_t)(y + dy) * r->aa_stride, (size_t)w);
-        memcpy(c->fb + (uint32_t)y * c->stride, c->fb + (uint32_t)(y + dy) * c->stride, c->stride);
+        if (r->aa_buf && w > x0)
+            memcpy(r->aa_buf + (uint32_t)y * r->aa_stride + x0, r->aa_buf + (uint32_t)(y + dy) * r->aa_stride + x0, (size_t)(w - x0));
+        if (b0 < c->stride)
+            memcpy(c->fb + (uint32_t)y * c->stride + b0, c->fb + (uint32_t)(y + dy) * c->stride + b0, c->stride - b0);
     }
     r->strip_failed = false;
     /* A strip starts on an even row, for the same pattern (bar_h is even). */

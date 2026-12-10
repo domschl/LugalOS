@@ -278,7 +278,7 @@ bool console_pixels_format(const uint8_t **fb, unsigned *w, unsigned *h, unsigne
 #define CONSOLE_HOTKEY_FOCUS_RIGHT  7u  /* Cmd+Right : focus the column right */
 #define CONSOLE_HOTKEY_MOVE_LEFT    8u  /* Cmd+Ctrl+Left : move the column left */
 #define CONSOLE_HOTKEY_MOVE_RIGHT   9u  /* Cmd+Ctrl+Right : move the column right */
-#define CONSOLE_HOTKEY_CLOSE        10u /* Cmd+W : close active window */
+#define CONSOLE_HOTKEY_CLOSE        10u /* Cmd+Q : close active window */
 #define CONSOLE_HOTKEY_JUMP_BASE    11u /* Cmd+1 .. Cmd+9 (codes 11..19) */
 #define CONSOLE_HOTKEY_JUMP(n)      (CONSOLE_HOTKEY_JUMP_BASE + ((unsigned)(n) - 1u))
 #define CONSOLE_HOTKEY_TAP          20u /* 47.12: a touch tap, at console_touch_tap()'s point */

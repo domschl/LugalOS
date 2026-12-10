@@ -73,7 +73,7 @@ def _portrait(session: QemuSession) -> bool:
     session.send_and_expect("key cmd-down", r"lsh> ", timeout=5.0)
     _, down = _ribbon(session)
     check("Cmd+Down: the window below", down[1][5], down)
-    session.send_and_expect("key cmd-w", r"lsh> ", timeout=5.0)
+    session.send_and_expect("key cmd-q", r"lsh> ", timeout=5.0)
     _, closed = _ribbon(session)
     if not closed[0][5]:
         session.send_and_expect("key cmd-up", r"lsh> ", timeout=5.0)
@@ -167,7 +167,7 @@ def _stacks(session: QemuSession) -> bool:
     out, sto = listing()
     check("Cmd+]: out of the stack, a column of its own on the right",
           not sto and out[focused[0]][0] == "View" and out[focused[0]][3] > out[focused[0] - 1][4], (out, sto))
-    session.send_and_expect("key cmd-w", r"lsh> ", timeout=5.0)
+    session.send_and_expect("key cmd-q", r"lsh> ", timeout=5.0)
     ok = all(st_[1] for st_ in steps)
     for what, good, got in steps:
         print(f"    [{'PASS' if good else 'FAIL'}] {what}" + ("" if good else f": {got}"))
@@ -220,7 +220,7 @@ def _fullscreen(session: QemuSession) -> bool:
     session.send_and_expect("key cmd-shift-f", r"lsh> ", timeout=5.0)
     head, _ = status()
     check("Cmd+Shift+F again leaves", "full screen" not in head, head)
-    session.send_and_expect("key cmd-w", r"lsh> ", timeout=5.0)
+    session.send_and_expect("key cmd-q", r"lsh> ", timeout=5.0)
     session.send_and_expect("key cmd-shift-f", r"lsh> ", timeout=5.0)
     head, wins = status()
     term = [w for w in wins if w[5]]
@@ -358,7 +358,7 @@ def _handles(session: QemuSession) -> bool:
     _, _, st3 = listing()
     check("... and up: 1/3 (8 rows)", len(st3) == 2 and st3[0][2] == 8, st3)
     session.send_and_expect("key cmd-]", r"lsh> ", timeout=5.0)
-    session.send_and_expect("key cmd-w", r"lsh> ", timeout=5.0)
+    session.send_and_expect("key cmd-q", r"lsh> ", timeout=5.0)
     ok = all(st_[1] for st_ in steps)
     for what, good, got in steps:
         print(f"    [{'PASS' if good else 'FAIL'}] {what}" + ("" if good else f": {got}"))

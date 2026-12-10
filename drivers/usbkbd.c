@@ -723,8 +723,8 @@ int usbkbd_selftest(void) {
     uint8_t hk_cl = c.hotkey; c.hotkey = 0;
     (void)KEY(0x4f, 0x09);                      /* Super-Ctrl-Right */
     uint8_t hk_cr = c.hotkey; c.hotkey = 0;
-    (void)KEY(0x1a, 0x08);                      /* Super-w */
-    uint8_t hk_w = c.hotkey; c.hotkey = 0;
+    (void)KEY(0x14, 0x08);                      /* Super-q */
+    uint8_t hk_q = c.hotkey; c.hotkey = 0;
     (void)KEY(0x12, 0x08);                      /* Super-o */
     uint8_t hk_o = c.hotkey; c.hotkey = 0;
     (void)KEY(0x1e, 0x08);                      /* Super-1 */
@@ -743,12 +743,12 @@ int usbkbd_selftest(void) {
     uint8_t hk_up = c.hotkey; c.hotkey = 0;
     uint32_t m_bs = KEY(0x31, 0x08);            /* Super-\\: a program's now */
     uint8_t hk_bs = c.hotkey; c.hotkey = 0;
-    CHECK("Super window hotkeys: Enter/arrows/Ctrl-arrows/w/o/1/screenshot/[/]/f/F/r/-/+",
+    CHECK("Super window hotkeys: Enter/arrows/Ctrl-arrows/q/o/1/screenshot/[/]/f/F/r/-/+",
           m == 0 && m2 == 0 && m6 == 0 && hk1 == CONSOLE_HOTKEY_JOIN_LEFT &&
           hk2 == CONSOLE_HOTKEY_JOIN_RIGHT && hk6 == CONSOLE_HOTKEY_SCREENSHOT &&
           hk_ent == CONSOLE_HOTKEY_NEW_TERM && hk_l == CONSOLE_HOTKEY_FOCUS_LEFT &&
           hk_r == CONSOLE_HOTKEY_FOCUS_RIGHT && hk_cl == CONSOLE_HOTKEY_MOVE_LEFT &&
-          hk_cr == CONSOLE_HOTKEY_MOVE_RIGHT && hk_w == CONSOLE_HOTKEY_CLOSE &&
+          hk_cr == CONSOLE_HOTKEY_MOVE_RIGHT && hk_q == CONSOLE_HOTKEY_CLOSE &&
           hk_o == CONSOLE_HOTKEY_ORIENT && hk_1 == CONSOLE_HOTKEY_JUMP(1) &&
           hk_f == CONSOLE_HOTKEY_TOGGLE_MAX && hk_sf == CONSOLE_HOTKEY_FULLSCREEN &&
           hk_rr == CONSOLE_HOTKEY_WIDTH_NEXT && hk_min == CONSOLE_HOTKEY_WIDTH_DOWN &&

@@ -465,7 +465,7 @@ void console_canvas_clear_events(void) {
     __atomic_store_n(&g_canvas_key_tail, __atomic_load_n(&g_canvas_key_head, __ATOMIC_RELAXED), __ATOMIC_RELEASE);
 }
 
-/* A canvas window was closed (close box, Cmd+W): its program hears of it. */
+/* A canvas window was closed (close box, Cmd+Q): its program hears of it. */
 static void post_close(uint8_t cid) {
     win_event_t wev;
     memset(&wev, 0, sizeof(wev));
@@ -1518,7 +1518,7 @@ static void run_hotkey(void) {
                         if (key == OSK_KEY_ENTER || key == '\r' || key == '\n') {
                             console_hotkey(CONSOLE_HOTKEY_NEW_TERM);
                             continue;
-                        } else if (key == 'w' || key == 'W') {
+                        } else if (key == 'q' || key == 'Q') {
                             console_hotkey(CONSOLE_HOTKEY_CLOSE);
                             continue;
                         } else if (key == OSK_KEY_LEFT) {

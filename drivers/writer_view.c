@@ -549,7 +549,9 @@ static void draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
 
     char full[512];
     writer_vault_full_path(&ws->vault, (int)ei, full, sizeof(full));
-    bool sel = ((int)ei == ws->sidebar_sel) || (ws->path[0] && strcmp(full, ws->path) == 0);
+    bool sel = (ws->sidebar_focus && ws->sidebar_sel >= 0)
+                   ? ((int)ei == ws->sidebar_sel)
+                   : (((int)ei == ws->sidebar_sel) || (ws->path[0] && strcmp(full, ws->path) == 0));
     ugui_tree_row(s, ctx, row, &node, e->name, WID_VAULT_ROW, (int16_t)index, sel);
 }
 
@@ -877,6 +879,36 @@ static void writer_redraw(uint8_t wid, int clip_y0, int clip_y1) {
         ws->osk_want = want;
         console_osk_for_view(RIBBON_WIN_WRITER, ws->slot, want);
     }
+#endif
+}
+
+static void writer_redraw_sidebar(uint8_t wid) {
+    if (wid >= WRITER_MAX_INSTANCES || !s_writers[wid].active) return;
+    writer_state_t *ws = &s_writers[wid];
+    if (!ws->sidebar_open) {
+        writer_redraw(wid, 0, ws->win_h);
+        return;
+    }
+    canvas1_t *c = get_writer_canvas(wid);
+    if (!c) return;
+    int w = ws->win_w > 0 ? ws->win_w : (int)c->w;
+    int h = ws->win_h > 0 ? ws->win_h : (int)c->h;
+    ugui_begin(&ws->ui_ctx);
+    ugui_surface_t rd = {
+        .c1 = c,
+        .aa_fb = ws->aa_buf,
+        .aa_stride = ws->aa_stride,
+        .w = w,
+        .h = h,
+        .scale = (int)CHROME_SCALE,
+    };
+    draw_sidebar(ws, &rd, w, h);
+    draw_writer_action_bar(ws, &rd, w);
+    ugui_end(&rd, &ws->ui_ctx);
+    s_writer_seq[wid]++;
+#if !defined(LUGALOS_HOST_UI)
+    uint8_t req[2] = { 'W', ws->slot }, reply[SCREEN_REPLY_LEN];
+    (void)console_canvas(req, 2, reply);
 #endif
 }
 
@@ -1399,32 +1431,32 @@ static bool writer_sidebar_key(uint8_t wid, uint32_t key, uint8_t mods) {
 
     if (key == KEY_UP || key == 'k') {
         writer_sidebar_select_vis(ws, cur - 1);
-        writer_redraw(wid, 0, ws->win_h);
+        writer_redraw_sidebar(wid);
         return true;
     }
     if (key == KEY_DOWN || key == 'j') {
         writer_sidebar_select_vis(ws, cur + 1);
-        writer_redraw(wid, 0, ws->win_h);
+        writer_redraw_sidebar(wid);
         return true;
     }
     if (key == KEY_PGUP) {
         writer_sidebar_select_vis(ws, cur - page_rows);
-        writer_redraw(wid, 0, ws->win_h);
+        writer_redraw_sidebar(wid);
         return true;
     }
     if (key == KEY_PGDN) {
         writer_sidebar_select_vis(ws, cur + page_rows);
-        writer_redraw(wid, 0, ws->win_h);
+        writer_redraw_sidebar(wid);
         return true;
     }
     if (key == KEY_HOME) {
         writer_sidebar_select_vis(ws, 0);
-        writer_redraw(wid, 0, ws->win_h);
+        writer_redraw_sidebar(wid);
         return true;
     }
     if (key == KEY_END) {
         writer_sidebar_select_vis(ws, (int)ws->vault.vis_count - 1);
-        writer_redraw(wid, 0, ws->win_h);
+        writer_redraw_sidebar(wid);
         return true;
     }
 
@@ -1437,7 +1469,7 @@ static bool writer_sidebar_key(uint8_t wid, uint32_t key, uint8_t mods) {
             } else if (cur + 1 < (int)ws->vault.vis_count) {
                 writer_sidebar_select_vis(ws, cur + 1);
             }
-            writer_redraw(wid, 0, ws->win_h);
+            writer_redraw_sidebar(wid);
         }
         return true;
     }
@@ -1445,13 +1477,13 @@ static bool writer_sidebar_key(uint8_t wid, uint32_t key, uint8_t mods) {
         if (ws->vault.entries[ei].is_dir && ws->vault.entries[ei].expanded) {
             writer_vault_toggle_dir(&ws->vault, (int)ei);
             writer_sidebar_reveal(ws, cur);
-            writer_redraw(wid, 0, ws->win_h);
+            writer_redraw_sidebar(wid);
         } else if (ws->vault.entries[ei].parent_idx >= 0) {
             int p_ei = ws->vault.entries[ei].parent_idx;
             for (uint16_t vi = 0; vi < ws->vault.vis_count; vi++) {
                 if ((int)ws->vault.vis_map[vi] == p_ei) {
                     writer_sidebar_select_vis(ws, (int)vi);
-                    writer_redraw(wid, 0, ws->win_h);
+                    writer_redraw_sidebar(wid);
                     break;
                 }
             }
@@ -1462,7 +1494,7 @@ static bool writer_sidebar_key(uint8_t wid, uint32_t key, uint8_t mods) {
         if (ws->vault.entries[ei].is_dir) {
             writer_vault_toggle_dir(&ws->vault, (int)ei);
             writer_sidebar_reveal(ws, cur);
-            writer_redraw(wid, 0, ws->win_h);
+            writer_redraw_sidebar(wid);
         } else {
             char full[512];
             writer_vault_full_path(&ws->vault, (int)ei, full, sizeof(full));
@@ -1492,7 +1524,7 @@ static bool writer_sidebar_key(uint8_t wid, uint32_t key, uint8_t mods) {
             uint32_t lc = (ch >= 'A' && ch <= 'Z') ? (uint32_t)(ch + 32) : (uint32_t)(unsigned char)ch;
             if (lc == target) {
                 writer_sidebar_select_vis(ws, vi);
-                writer_redraw(wid, 0, ws->win_h);
+                writer_redraw_sidebar(wid);
                 return true;
             }
         }

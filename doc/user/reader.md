@@ -59,7 +59,7 @@ Opening a directory (such as `reader /sd0/Books`, or clicking **Reader** in the 
 Every Reader window includes a classic Macintosh-style close box (`[X]`) at the left edge of its title bar:
 * **Close Box Tap / Click**: Tapping or clicking the close box closes that specific Reader instance immediately, releasing its PSRAM backing store and refocusing the ribbon.
 * **Maximize / Restore**: Pressing `Cmd+F` toggles the focused Reader window between half-screen and full-screen ribbon width.
-* **Keyboard Close**: Pressing `q` or `Cmd-W` closes the active Reader window and returns focus to the terminal.
+* **Keyboard Close**: Pressing `q` or `Cmd-Q` closes the active Reader window and returns focus to the terminal.
 
 ## Keyboard Navigation
 
@@ -83,9 +83,9 @@ When the Reader window has focus, standard keyboard navigation shortcuts are act
   * `r`: Reload and redraw the current document.
   * `Super+O` / `Cmd+O` / `o`: Toggle display orientation between Portrait and Landscape (Tab5).
   * `f`: Toggle distraction-free Fullscreen Book Mode (hides the action bar, TOC button, and scrollbar).
-  * `n` / `p`: Next / previous chapter when reading an `.epub` book.
+  * `n` / `p`: Next / previous chapter when reading an `.epub` book (scrolling, paging, or swiping past the bottom/top of a chapter also crosses chapters).
   * `Cmd+F`: Toggle Maximize / Restore window width.
-  * `q` / `Cmd-W`: Close the reader window and return focus to the terminal.
+  * `q` / `Cmd-Q`: Close the reader window and return focus to the terminal.
 * **File-Pane Keyboard Navigation** (when the file-pane has focus):
   * `Up` / `k`, `Down` / `j`, `PgUp` / `PgDn`, `Home` / `End`: Move selection through visible entries.
   * `Right` / `Left`: Expand folder (or enter first child) / collapse folder (or jump to parent folder).

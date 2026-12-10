@@ -17,7 +17,7 @@ typedef struct {
 /* Cmd+1..9 are the jumps, outside the table. */
 static const wm_key_t k_wm_keys[] = {
     { '\r',      WM_ANY_SHIFT, CONSOLE_HOTKEY_NEW_TERM },
-    { 'w',       WM_ANY_SHIFT, CONSOLE_HOTKEY_CLOSE },
+    { 'q',       WM_ANY_SHIFT, CONSOLE_HOTKEY_CLOSE },
     { 'o',       WM_ANY_SHIFT, CONSOLE_HOTKEY_ORIENT },
     { '3',       KMOD_SHIFT,   CONSOLE_HOTKEY_SCREENSHOT },
     { 'f',       0,            CONSOLE_HOTKEY_TOGGLE_MAX },

@@ -1473,7 +1473,7 @@ static const menu_text_t k_menu_text[MI_COUNT] LCDTERM_URODATA = {
     { "Move Up", "Ctrl+Cmd+Up" }, { "Move Down", "Ctrl+Cmd+Down" },
     { "Join Left", "Cmd+[" }, { "Join Right", "Cmd+]" },
     { "Leave Stack Left", "Cmd+[" }, { "Leave Stack Right", "Cmd+]" },
-    { "Full Screen", "Shift+Cmd+F" }, { "Close", "Cmd+W" },
+    { "Full Screen", "Shift+Cmd+F" }, { "Close", "Cmd+Q" },
 };
 
 LCDTERM_UTEXT static int menu_item_h(void) { return (int)FONT_CELL_H + 4 * (int)CHROME_SCALE; }
@@ -3901,7 +3901,7 @@ LCDTERM_UTEXT void screen_canvas_vterm(screen_t *scr, uint8_t vid, const uint8_t
         reply[12] = menu_win(scr) != RIBBON_NONE ? scr->menu_n : 0u;   /* an open title-bar menu's items */
         return;
     } else if (op == 'C') {
-        /* Close active window (Cmd+W) */
+        /* Close active window (Cmd+Q) */
         status = close_window(scr, scr->ribbon.active_idx, reply) ? 0 : 1;
     } else if (op == 'u') {
         /* 'u' type slot: view `type`'s window on reader slot `slot`, closed

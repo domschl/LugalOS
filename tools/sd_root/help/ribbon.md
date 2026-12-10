@@ -74,8 +74,8 @@ Every non-root window on the ribbon (terminals, canvases, and readers) features 
 * **Title-bar menu**: a long press or a right click on a title bar opens a menu under it, as a Macintosh pull-down: the widths (2/5, 1/2, 2/3, Full; down a portrait screen Alone and One of a Pair), in a stack the heights (1/3, 1/2, 2/3), Move Left / Right (Up / Down), Join Left / Right or, in a stack, Leave Stack Left / Right, Full Screen, Close. The window's width and height now are ticked, what cannot apply is dimmed (Close on the launcher, Move Right on the last column), and each item shows its key. A tap or click on an item does it; anywhere else closes the menu, and that tap goes nowhere else. With a mouse the item under the pointer is highlighted.
 * **Handles** (across a landscape screen): the gap right of a column is its edge -- dragged with a finger or the mouse, the column snaps to 2/5, 1/2, 2/3 or the full width as it passes them. The gap between two stacked windows drags their heights the same way: the window above it to 1/3, 1/2 or 2/3 of the column, the others sharing the rest. The windows are laid out at each snap, so the drag shows the result as it goes. A drag that starts on a handle never pans the ribbon; a swipe on a title bar still does. At the screen's left and right edges the touch edge band comes first (a swipe there pans).
 * **Maximize (`Cmd+F`)**: Toggles the active window between the full ribbon width and half of it.
-* **Close Window (`Super+W` / `Cmd+W`)**: Closes the active non-root window from keyboard.
-* **A program's window** (a game, chess): the close box and `Cmd+W` ask the program to close it, and it closes it itself -- ending, or saving first. A program that has not read the request after 200 ms -- or read it and still has its window 5 seconds later -- gets an alert over the launcher, with a bomb: "*Ceres* is not responding." A game shutting its sound down takes longer than 200 ms; having read the request, it is answering.
+* **Close Window (`Super+Q` / `Cmd+Q`)**: Closes the active non-root window from keyboard.
+* **A program's window** (a game, chess): the close box and `Cmd+Q` ask the program to close it, and it closes it itself -- ending, or saving first. A program that has not read the request after 200 ms -- or read it and still has its window 5 seconds later -- gets an alert over the launcher, with a bomb: "*Ceres* is not responding." A game shutting its sound down takes longer than 200 ms; having read the request, it is answering.
   * **Wait** (the default; `Enter` or `Esc`): the window stays, and the alert comes back after 5 seconds if the program still has not answered. It goes away by itself as soon as the program closes its window.
   * **Close Window**: the window goes at once. The program keeps running -- a program stuck in the kernel cannot be stopped from outside safely -- and keeps drawing into a canvas no one sees, freed when the program lets go of it or ends. Meanwhile the program cannot be started again: it says it is in use.
   * A window no program reads (a canvas opened with `canvas open`, or one whose program has ended) closes at once, as before.
@@ -98,7 +98,7 @@ Every non-root window on the ribbon (terminals, canvases, and readers) features 
 | `Cmd+Shift+F` | Full screen and back (any window) |
 | `Cmd+Enter` | New terminal |
 | `Cmd+O` | Turn the display between portrait and landscape (Tab5) |
-| `Cmd+W` | Close the focused non-root window |
+| `Cmd+Q` | Close the focused non-root window |
 | `Cmd+1`..`Cmd+9` | Jump to window 1..9 |
 | `Cmd+Shift+3` | Screenshot (PBM) to `/sd0/screenshots/` |
 | `Cmd+,` | The Settings app, at the section it was left at |

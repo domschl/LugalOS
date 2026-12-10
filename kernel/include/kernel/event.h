@@ -15,7 +15,7 @@
  *     merged while unread) and UP, as long as the window had the focus when
  *     the contact began and it did not begin at the screen's edge (that one
  *     is the window manager's).
- *   - WIN_EV_CLOSE_REQUEST when the window's close box or Cmd+W closed it.
+ *   - WIN_EV_CLOSE_REQUEST when the window's close box or Cmd+Q closed it.
  *
  * Keys are not here: they reach the focused window as bytes, through
  * keyseq_read_canvas() (kernel/keyseq.h), which decodes the sequences.
