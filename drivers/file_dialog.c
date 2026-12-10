@@ -319,13 +319,13 @@ static void fd_draw_frame(const ugui_surface_t *s, ugui_rect_t r, int t, uint8_t
     ugui_fill(s, (ugui_rect_t){ (int16_t)(r.x + r.w - t), r.y, (int16_t)t, r.h }, g8, c1);
 }
 
-void file_dialog_draw(file_dialog_t *fd, const ugui_surface_t *s,
-                      ugui_ctx_t *ctx, uint16_t base_id) {
+void file_dialog_draw_ex(file_dialog_t *fd, const ugui_surface_t *s,
+                         ugui_ctx_t *ctx, uint16_t base_id, bool dim_bg) {
     if (!fd || !fd->open || !s || !ctx) return;
     int sc = s->scale > 0 ? s->scale : 1;
     fd->last_scale = sc;
 
-    ugui_modal_begin(s, ctx);
+    ugui_modal_begin(dim_bg ? s : NULL, ctx);
 
     int dw = s->w - 24 * sc;
     if (dw > 520 * sc) dw = 520 * sc;
@@ -493,6 +493,11 @@ void file_dialog_draw(file_dialog_t *fd, const ugui_surface_t *s,
     if (sb.w > 0) {
         ugui_scrollbar(s, sb, fd->scroll_px, total_h, list_r.h);
     }
+}
+
+void file_dialog_draw(file_dialog_t *fd, const ugui_surface_t *s,
+                      ugui_ctx_t *ctx, uint16_t base_id) {
+    file_dialog_draw_ex(fd, s, ctx, base_id, true);
 }
 
 static file_dialog_res_t fd_enter_dir(file_dialog_t *fd, const char *name) {

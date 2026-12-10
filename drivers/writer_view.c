@@ -1016,6 +1016,36 @@ static void writer_open_save_as_dialog(uint8_t wid) {
 
 static void request_open_note(uint8_t wid, const char *path, uint8_t pend_act);
 
+static void writer_redraw_fdialog(uint8_t wid) {
+    if (wid >= WRITER_MAX_INSTANCES || !s_writers[wid].active) return;
+    writer_state_t *ws = &s_writers[wid];
+    canvas1_t *c = get_writer_canvas(wid);
+    if (!c) return;
+    int w = ws->win_w > 0 ? ws->win_w : (int)c->w;
+    int h = ws->win_h > 0 ? ws->win_h : (int)c->h;
+    ugui_begin(&ws->ui_ctx);
+    ugui_surface_t rd = {
+        .c1 = c,
+        .aa_fb = ws->aa_buf,
+        .aa_stride = ws->aa_stride,
+        .w = w,
+        .h = h,
+        .scale = (int)CHROME_SCALE,
+    };
+    file_dialog_draw_ex(&ws->fdialog, &rd, &ws->ui_ctx, WID_FDIALOG_BASE, false);
+    ugui_end(&rd, &ws->ui_ctx);
+    s_writer_seq[wid]++;
+#if !defined(LUGALOS_HOST_UI)
+    uint8_t req[2] = { 'W', ws->slot }, reply[SCREEN_REPLY_LEN];
+    (void)console_canvas(req, 2, reply);
+    bool want = ws->active && file_dialog_wants_osk(&ws->fdialog);
+    if (want != ws->osk_want) {
+        ws->osk_want = want;
+        console_osk_for_view(RIBBON_WIN_WRITER, ws->slot, want);
+    }
+#endif
+}
+
 static void writer_handle_fdialog_res(uint8_t wid, file_dialog_res_t res) {
     writer_state_t *ws = &s_writers[wid];
     if (res == FDIALOG_CONFIRMED) {
@@ -1046,7 +1076,9 @@ static void writer_handle_fdialog_res(uint8_t wid, file_dialog_res_t res) {
             ws->sidebar_focus = false;
             request_open_note(wid, ws->fdialog.result_path, WPEND_OPEN_PATH);
         }
-    } else if (res == FDIALOG_REDRAW || res == FDIALOG_CANCELLED) {
+    } else if (res == FDIALOG_REDRAW) {
+        writer_redraw_fdialog(wid);
+    } else if (res == FDIALOG_CANCELLED) {
         writer_redraw(wid, 0, ws->win_h);
     }
 }
@@ -2087,7 +2119,7 @@ static void writer_scroll_by(uint8_t wid, int delta_y, int x) {
 
     if (file_dialog_is_open(&ws->fdialog)) {
         if (file_dialog_scroll(&ws->fdialog, delta_y) == FDIALOG_REDRAW) {
-            writer_redraw(wid, 0, h);
+            writer_redraw_fdialog(wid);
         }
         return;
     }

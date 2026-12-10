@@ -439,8 +439,15 @@ uint32_t usbkbd_translate(usbkbd_xlate_t *x, uint32_t ev, uint32_t now_ms, uint8
     if (u >= 0xE0 && u <= 0xE7) return 0;       /* modifiers: state only */
     if (!make) {
         if (u == x->repeat_usage) x->repeat_usage = 0;
+        x->last_break_usage = (uint8_t)u;
+        x->last_break_ms = now_ms;
         return 0;
     }
+    if (u == x->last_break_usage && (uint32_t)(now_ms - x->last_break_ms) < USBKBD_DEBOUNCE_MS) {
+        x->last_break_usage = 0;
+        return 0;
+    }
+    x->last_break_usage = 0;
     /* the window manager's keys (kernel/wmkeys.h), before anything else sees them. */
     if (x->mods & MOD_GUI) {
         uint8_t m = KMOD_SUPER;

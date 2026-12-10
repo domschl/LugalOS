@@ -1541,6 +1541,20 @@ static void reader_open_file_dialog(uint8_t rid) {
     reader_update_instance(rid);
 }
 
+static void reader_redraw_fdialog(uint8_t rid) {
+    reader_state_t *r = &s_readers[rid];
+    canvas1_t *c = get_reader_canvas(rid);
+    if (!c) return;
+    int w = r->win_w > 0 ? r->win_w : (int)c->w;
+    int h = r->win_h > 0 ? r->win_h : (int)c->h;
+    ugui_surface_t rd = { .c1 = c, .aa_fb = r->aa_buf, .aa_stride = r->aa_stride, .w = w, .h = h, .scale = (int)CHROME_SCALE };
+    ugui_begin(&r->ui_ctx);
+    file_dialog_draw_ex(&r->fdialog, &rd, &r->ui_ctx, READER_UI_FDIALOG_BASE, false);
+    ugui_end(&rd, &r->ui_ctx);
+    s_reader_seq[rid]++;
+    reader_show(rid);
+}
+
 static void reader_handle_fdialog_res(uint8_t rid, file_dialog_res_t res) {
     reader_state_t *r = &s_readers[rid];
     if (res == FDIALOG_CONFIRMED) {
@@ -1560,7 +1574,9 @@ static void reader_handle_fdialog_res(uint8_t rid, file_dialog_res_t res) {
             (void)reader_open_internal(rid, r->fdialog.result_path, true);
         }
         reader_update_instance(rid);
-    } else if (res == FDIALOG_REDRAW || res == FDIALOG_CANCELLED) {
+    } else if (res == FDIALOG_REDRAW) {
+        reader_redraw_fdialog(rid);
+    } else if (res == FDIALOG_CANCELLED) {
         reader_update_instance(rid);
     }
 }
@@ -2026,7 +2042,7 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
         if (rid < READER_MAX_INSTANCES && s_readers[rid].active &&
             file_dialog_is_open(&s_readers[rid].fdialog)) {
             if (file_dialog_scroll(&s_readers[rid].fdialog, -ev->dy) == FDIALOG_REDRAW) {
-                reader_update_instance(rid);
+                reader_redraw_fdialog(rid);
             }
             return;
         }
@@ -2058,7 +2074,7 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
             int step = (ev->flags & WIN_EVF_WHEEL) ? -(int)ev->dy * 3 * 22 * (int)CHROME_SCALE
                                                    : (ev->dy > 0 ? -120 : 120);
             if (file_dialog_scroll(&s_readers[rid].fdialog, step) == FDIALOG_REDRAW) {
-                reader_update_instance(rid);
+                reader_redraw_fdialog(rid);
             }
             return;
         }
@@ -2342,7 +2358,7 @@ static void reader_redraw_bar(uint8_t rid) {
     reader_state_t *r = &s_readers[rid];
 #if READER_HAS_SIDEBAR
     if (file_dialog_is_open(&r->fdialog)) {
-        reader_update_instance(rid);
+        reader_redraw_fdialog(rid);
         return;
     }
 #endif

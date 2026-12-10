@@ -66,6 +66,8 @@ bool file_dialog_is_open(const file_dialog_t *fd);
 bool file_dialog_wants_osk(const file_dialog_t *fd);
 void file_dialog_draw(file_dialog_t *fd, const ugui_surface_t *s,
                       ugui_ctx_t *ctx, uint16_t base_id);
+void file_dialog_draw_ex(file_dialog_t *fd, const ugui_surface_t *s,
+                         ugui_ctx_t *ctx, uint16_t base_id, bool dim_bg);
 file_dialog_res_t file_dialog_key(file_dialog_t *fd, uint32_t key, uint8_t mods);
 file_dialog_res_t file_dialog_tap(file_dialog_t *fd, ugui_ctx_t *ctx,
                                   int x, int y, uint16_t base_id);

@@ -99,6 +99,7 @@ bool usbmouse_decode(const usbmouse_layout_t *l, const uint8_t *r, uint32_t n, u
  * ms, every USBKBD_REPEAT_EVERY ms, until it (or anything else) changes. */
 #define USBKBD_REPEAT_DELAY 500u
 #define USBKBD_REPEAT_EVERY  33u
+#define USBKBD_DEBOUNCE_MS   20u
 #define USBKBD_SEQ_MAX       10u    /* the longest sequence: CSI-u, ESC [ 127 ; 16 u */
 
 typedef struct {
@@ -108,7 +109,9 @@ typedef struct {
     uint8_t  compose_first; /* the first key's character, in state 2 */
     uint32_t repeat_at;     /* ms: when it next repeats */
     uint8_t  hotkey;        /* CONSOLE_HOTKEY_* (wm_hotkey()), for the caller to take */
-    uint8_t  _pad[3];
+    uint8_t  last_break_usage; /* software debounce for bouncy 1ms switches */
+    uint8_t  _pad[2];
+    uint32_t last_break_ms;
 } usbkbd_xlate_t;
 
 /* Keys the screen takes before any program sees them produce no bytes, only

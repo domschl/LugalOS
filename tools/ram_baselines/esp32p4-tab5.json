@@ -92,7 +92,7 @@
     "drivers/ugui.c": 16,
     "drivers/ui_sound.c": 41,
     "drivers/usbhost_esp32p4.c": 1108,
-    "drivers/usbkbd_host.c": 109,
+    "drivers/usbkbd_host.c": 113,
     "drivers/view.c": 28,
     "drivers/winclose.c": 4,
     "fs/9p.c": 9989,
@@ -215,9 +215,9 @@
     "sensors": 8786,
     "shell": 13764,
     "storage": 7456,
-    "usb": 1217,
+    "usb": 1221,
     "vfs": 3727
   },
   "ram_code": 1806,
-  "total": 223559
+  "total": 223563
 }
