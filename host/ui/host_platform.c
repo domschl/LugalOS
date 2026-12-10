@@ -353,10 +353,12 @@ const char *clipboard_data(uint32_t *n) {
 #define HOST_MAX_FDS 64
 
 typedef struct {
-    bool in_use;
-    int  host_fd;
-    char host_path[1024];
-    bool is_dir;
+    bool  in_use;
+    int   host_fd;
+    char  host_path[1024];
+    bool  is_dir;
+    DIR  *dirp;
+    uint32_t dir_next_idx;
 } host_fd_t;
 
 static host_fd_t s_fds[HOST_MAX_FDS];
@@ -407,8 +409,11 @@ int vfs_open(const char *path, int flags) {
         if (!s_fds[i].in_use) {
             s_fds[i].in_use = true;
             s_fds[i].host_fd = fd;
+            s_fds[i].host_path[0] = '\0';
             snprintf(s_fds[i].host_path, sizeof(s_fds[i].host_path), "%s", host_path);
             s_fds[i].is_dir = is_dir;
+            s_fds[i].dirp = NULL;
+            s_fds[i].dir_next_idx = 0;
             return i + 3;
         }
     }
@@ -425,6 +430,11 @@ static host_fd_t *get_fd(int vfd) {
 int vfs_close(int vfd) {
     host_fd_t *f = get_fd(vfd);
     if (!f) return -EBADF;
+    if (f->dirp) {
+        closedir(f->dirp);
+        f->dirp = NULL;
+    }
+    f->dir_next_idx = 0;
     close(f->host_fd);
     f->in_use = false;
     f->host_fd = -1;
@@ -470,13 +480,20 @@ int vfs_stat(const char *path, vfs_stat_t *out) {
 int vfs_readdir(int vfd, uint32_t index, char *name_out, uint32_t name_max, vfs_stat_t *stat_out) {
     host_fd_t *f = get_fd(vfd);
     if (!f || !f->is_dir || !name_out || name_max == 0) return -EBADF;
-    DIR *d = opendir(f->host_path);
-    if (!d) return -errno;
-    uint32_t cur = 0;
+    if (!f->dirp || index < f->dir_next_idx) {
+        if (f->dirp) {
+            rewinddir(f->dirp);
+        } else {
+            f->dirp = opendir(f->host_path);
+            if (!f->dirp) return -errno;
+        }
+        f->dir_next_idx = 0;
+    }
     struct dirent *de;
     int rc = -ENOENT;
-    while ((de = readdir(d)) != NULL) {
+    while ((de = readdir(f->dirp)) != NULL) {
         if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        uint32_t cur = f->dir_next_idx++;
         if (cur == index) {
             snprintf(name_out, name_max, "%s", de->d_name);
             if (stat_out) {
@@ -494,9 +511,7 @@ int vfs_readdir(int vfd, uint32_t index, char *name_out, uint32_t name_max, vfs_
             rc = 0;
             break;
         }
-        cur++;
     }
-    closedir(d);
     return rc;
 }
 

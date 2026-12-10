@@ -8,6 +8,9 @@
 
 /* No screen, no launcher: nothing kept. */
 void shortcuts_load(void) {}
+void shortcuts_ensure_user_dirs(void) {}
+const char *shortcuts_default_books_dir(void) { return "/sd0/Books"; }
+const char *shortcuts_default_notes_dir(void) { return "/sd0/Notes"; }
 int shortcuts_count(void) { return 0; }
 const shortcut_t *shortcuts_at(int i) { (void)i; return 0; }
 const char *shortcuts_icon(const shortcut_t *s) { (void)s; return "app"; }
@@ -91,15 +94,82 @@ static bool append(shortcut_type_t type, const char *target, const char *label, 
     return true;
 }
 
+static bool ci_same_name(const char *a, const char *b) {
+    for (;; a++, b++) {
+        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a;
+        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
+        if (ca != cb) return false;
+        if (!*a) return true;
+    }
+}
+
+static void ensure_named_dir(const char *vol_root, const char *want_name) {
+    int fd = vfs_open(vol_root, VFS_O_READ);
+    if (fd < 0) return;
+
+    char name[64];
+    vfs_stat_t st;
+    bool found = false;
+    bool need_rename = false;
+    char old_name[64];
+    old_name[0] = '\0';
+
+    for (uint32_t idx = 0;; idx++) {
+        if (vfs_readdir(fd, idx, name, sizeof(name), &st) < 0) break;
+        if (st.is_dir && ci_same_name(name, want_name)) {
+            found = true;
+            if (strcmp(name, want_name) != 0) {
+                need_rename = true;
+                copy(old_name, name, sizeof(old_name));
+            }
+            break;
+        }
+    }
+    vfs_close(fd);
+
+    char want_path[96];
+    ksnprintf(want_path, sizeof(want_path), "%s/%s", vol_root, want_name);
+    if (!found) {
+        (void)vfs_mkdir(want_path);
+    } else if (need_rename && old_name[0]) {
+        char old_path[96];
+        ksnprintf(old_path, sizeof(old_path), "%s/%s", vol_root, old_name);
+        (void)vfs_rename(old_path, want_path);
+    }
+}
+
+void shortcuts_ensure_user_dirs(void) {
+    if (vfs_volume_mounted("nvme0")) {
+        ensure_named_dir("/nvme0", "Books");
+        ensure_named_dir("/nvme0", "Notes");
+    }
+    if (vfs_volume_mounted("sd0")) {
+        ensure_named_dir("/sd0", "Books");
+        ensure_named_dir("/sd0", "Notes");
+    }
+}
+
+const char *shortcuts_default_books_dir(void) {
+    shortcuts_ensure_user_dirs();
+    return vfs_volume_mounted("nvme0") ? "/nvme0/Books" : "/sd0/Books";
+}
+
+const char *shortcuts_default_notes_dir(void) {
+    shortcuts_ensure_user_dirs();
+    return vfs_volume_mounted("nvme0") ? "/nvme0/Notes" : "/sd0/Notes";
+}
+
 /* What a person starts by touch first: the applications that need no file,
  * the help, the documents folder. */
 static void defaults(void) {
     s_sc.n = 0;
-    static const char *const k_apps[] = { "settings", "term", "chess", "moonbase" };
+    static const char *const k_apps[] = {
+        "settings", "term", "reader", "writer", "chess", "moonbase", "ceres"
+    };
     for (unsigned i = 0; i < sizeof k_apps / sizeof k_apps[0]; i++)
         if (app_find(k_apps[i])) (void)append(SHORTCUT_APP, k_apps[i], NULL, NULL);
     bool nvme = vfs_volume_mounted("nvme0");
-    (void)append(SHORTCUT_DOC, nvme ? "/nvme0/help/index.md" : "/sd0/help/index.md", "Help", "reader");
+    (void)append(SHORTCUT_DOC, nvme ? "/nvme0/help/index.md" : "/sd0/help/index.md", "Help", "book");
     (void)append(SHORTCUT_DIR, nvme ? "/nvme0/docs" : "/sd0/docs", "Documents", "folder");
 }
 
@@ -117,6 +187,7 @@ static void parse_line(char *line) {
 }
 
 void shortcuts_load(void) {
+    shortcuts_ensure_user_dirs();
     int n = -1;
     if (vfs_volume_mounted("nvme0")) n = vfs_read(SC_NVME, s_sc.file, sizeof s_sc.file - 1);
     if (n < 0 && vfs_volume_mounted("sd0")) n = vfs_read(SC_SD, s_sc.file, sizeof s_sc.file - 1);
@@ -236,6 +307,8 @@ bool shortcuts_rename(int i, const char *label) {
 }
 
 bool shortcuts_reset(void) {
+    shortcuts_ensure_user_dirs();
+    (void)vfs_remove(SC_NVME);
     (void)vfs_remove(SC_SD);
     (void)vfs_remove(SC_FLASH);
     defaults();

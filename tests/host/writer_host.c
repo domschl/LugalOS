@@ -67,6 +67,15 @@ int vfs_pwrite(int fd, const void *buf, uint32_t count, uint64_t offset) {
     return (n < 0) ? -errno : (int)n;
 }
 
+int vfs_fstat(int fd, vfs_stat_t *out) {
+    if (fd < 1 || fd > 32 || !g_vfs_fds[fd - 1].in_use || !out) return -EBADF;
+    struct stat st;
+    if (fstat(g_vfs_fds[fd - 1].host_fd, &st) < 0) return -errno;
+    out->size = (uint32_t)st.st_size;
+    out->is_dir = S_ISDIR(st.st_mode) ? 1u : 0u;
+    return 0;
+}
+
 int vfs_stat(const char *path, vfs_stat_t *out) {
     struct stat st;
     if (stat(path, &st) < 0) return -errno;
@@ -436,6 +445,9 @@ static void test_vault_operations(void) {
     assert(writer_vault_toggle_dir(&v, v.vis_map[0]));
     assert(v.vis_count == 4u);
 
+    /* Ensure all scanned for link resolution and filter */
+    assert(writer_vault_ensure_all_scanned(&v));
+
     /* Link resolution: relative ../ and [[wikilink]] */
     char resolved[512];
     assert(writer_vault_resolve_link(&v, p2, "../readme.md#top", resolved, sizeof(resolved)) >= 0);
@@ -469,6 +481,73 @@ static void test_vault_operations(void) {
     PASS();
 }
 
+static void test_large_file_load_16kb(void) {
+    TEST("Large file load (>16 KB) preserves byte 0..EOF");
+    const char *path = "/tmp/writer_host_16k.md";
+    FILE *fp = fopen(path, "wb");
+    assert(fp != NULL);
+    for (int i = 0; i < 600; i++) {
+        fprintf(fp, "# Heading %03d\n\nParagraph line %03d with content.\n\n", i, i);
+    }
+    fclose(fp);
+
+    writer_doc_t doc;
+    assert(writer_doc_init(&doc));
+    assert(writer_doc_load_file(&doc, path));
+    unlink(path);
+    assert(doc.len > 16384u);
+    assert(strncmp(doc.buf, "# Heading 000", 13) == 0);
+    assert_blocks_cover_doc(&doc);
+    assert(doc.blocks[0].type == WBLK_HEADING);
+
+    writer_doc_free(&doc);
+    PASS();
+}
+
+static void test_large_vault_3000(void) {
+    TEST("Large vault (>3000 notes) lazy dir expansion");
+    char root[] = "/tmp/lugal_vault3k_XXXXXX";
+    assert(mkdtemp(root) != NULL);
+
+    char dpath[256], fpath[512];
+    for (int d = 0; d < 30; d++) {
+        snprintf(dpath, sizeof(dpath), "%s/dir_%02d", root, d);
+        assert(mkdir(dpath, 0755) == 0);
+        for (int f = 0; f < 105; f++) {
+            snprintf(fpath, sizeof(fpath), "%s/note_%03d.md", dpath, f);
+            FILE *fp = fopen(fpath, "wb");
+            assert(fp != NULL);
+            fputs("# Note\n", fp);
+            fclose(fp);
+        }
+    }
+
+    writer_vault_t v;
+    assert(writer_vault_init(&v));
+    assert(writer_vault_scan(&v, root));
+    assert(v.vis_count == 30u);
+
+    /* Expand the final directory (dir_29) */
+    uint16_t last_idx = v.vis_map[29];
+    assert(strcmp(v.entries[last_idx].name, "dir_29") == 0);
+    assert(writer_vault_toggle_dir(&v, last_idx));
+    assert(v.vis_count == 30u + 105u);
+    assert(strcmp(v.entries[v.vis_map[30]].name, "note_000.md") == 0);
+    assert(strcmp(v.entries[v.vis_map[134]].name, "note_104.md") == 0);
+
+    writer_vault_free(&v);
+    for (int d = 0; d < 30; d++) {
+        snprintf(dpath, sizeof(dpath), "%s/dir_%02d", root, d);
+        for (int f = 0; f < 105; f++) {
+            snprintf(fpath, sizeof(fpath), "%s/note_%03d.md", dpath, f);
+            unlink(fpath);
+        }
+        rmdir(dpath);
+    }
+    rmdir(root);
+    PASS();
+}
+
 int main(int argc, char **argv) {
     int iter = 1000;
     uint32_t seed = 0x40c0ffeeu;
@@ -483,6 +562,8 @@ int main(int argc, char **argv) {
     test_vfs_save_load();
     test_block_indexer();
     test_vault_operations();
+    test_large_file_load_16kb();
+    test_large_vault_3000();
     test_fuzz_edits(iter, seed);
 
     printf("writer_host: %d / %d passed\n", g_tests_passed, g_tests_run);

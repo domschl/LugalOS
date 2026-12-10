@@ -24,7 +24,7 @@ static const app_desc_t k_apps[] = {
     { "settings", "Settings", "settings open", "settings", "Settings", APP_TOUCH | APP_KBD | APP_SINGLETON },
     { "term",     "Terminal", "vterm new",   "terminal", NULL,       APP_KBD },
 #if WRITER_MAX_INSTANCES > 0
-    { "writer",   "Writer",   "writer %s",   "editor",   NULL,       APP_TOUCH | APP_KBD },
+    { "writer",   "Writer",   "writer %s",   "writer",   NULL,       APP_TOUCH | APP_KBD },
 #endif
 };
 

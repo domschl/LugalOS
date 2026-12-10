@@ -1145,6 +1145,19 @@ static bool launch_app(const char *id, const char *path) {
             launcher_alert("Settings did not open.", "There is no room for another window:\nclose one first (its close box, or Cmd-W).");
         return true;
     }
+    if (strcmp(id, "reader") == 0) {
+        const char *target = (path && *path) ? path : shortcuts_default_books_dir();
+        open_doc_in_reader(target);
+        return true;
+    }
+#if WRITER_MAX_INSTANCES > 0
+    if (strcmp(id, "writer") == 0) {
+        const char *target = (path && *path) ? path : shortcuts_default_notes_dir();
+        if (writer_open_window(target) < 0)
+            launcher_alert("Writer did not open.", "There is no room for another window:\nclose one first (its close box, or Cmd-W).");
+        return true;
+    }
+#endif
     const app_desc_t *a = app_find(id);
     if (!a) return false;
     if ((a->caps & APP_SINGLETON) && a->window &&

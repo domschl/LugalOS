@@ -36,11 +36,15 @@ static void run_smoke_edit(void) {
     /* Type a heading, newline, math block, and table */
     send_text_keys("# Live Preview\n\n$$E = mc^2$$\n\n| A | B |\n|---|---|\n| 1 | 2 |\n");
 
-    /* Move cursor up and down across blocks to trigger raw <-> rendered transitions */
+    /* Move cursor up, down, and page-up/down across blocks to trigger raw <-> rendered transitions */
     win_event_t up = { .type = WIN_EV_KEY_DOWN, .key = KEY_UP };
     win_event_t down = { .type = WIN_EV_KEY_DOWN, .key = KEY_DOWN };
+    win_event_t pgup = { .type = WIN_EV_KEY_DOWN, .key = KEY_PGUP };
+    win_event_t pgdn = { .type = WIN_EV_KEY_DOWN, .key = KEY_PGDN };
     for (int i = 0; i < 6; i++) g_writer_view.event(0, &up);
     for (int i = 0; i < 6; i++) g_writer_view.event(0, &down);
+    g_writer_view.event(0, &pgup);
+    g_writer_view.event(0, &pgdn);
 
     /* Undo + Redo */
     win_event_t undo = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 'z' };

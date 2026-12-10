@@ -1711,6 +1711,7 @@ static void cmd_reader(const char *arg) {
     }
 }
 
+#if WRITER_MAX_INSTANCES > 0
 typedef struct {
     const char *path;
     int         wid;
@@ -1720,6 +1721,7 @@ static void writer_cmd_open(void *arg) {
     writer_cmd_t *wc = (writer_cmd_t *)arg;
     wc->wid = writer_open_window(wc->path);
 }
+#endif
 
 static void cmd_writer(const char *arg) {
 #if WRITER_MAX_INSTANCES > 0

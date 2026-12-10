@@ -13,13 +13,13 @@
 From the shell (`lsh`), pass either a Markdown file or a directory (note vault):
 
 ```text
-lsh> writer /sd0/notes/todo.md      # Single-file mode
-lsh> writer /sd0/notes              # Directory-tree vault mode
+lsh> writer /sd0/Notes/todo.md      # Single-file mode
+lsh> writer /sd0/Notes              # Directory-tree vault mode
 lsh> writer                         # New untitled note
 lsh> writer list                    # List active Writer windows
 ```
 
-From the [Launcher](launcher.md), long-press or right-click a `.md`/`.txt` file or a folder and choose **Open in Writer**.
+From the [Launcher](launcher.md), tap **Writer** to open `/sd0/Notes` (or `/nvme0/Notes`), or long-press / right-click any `.md`/`.txt` file or folder and choose **Open in Writer**.
 
 ---
 

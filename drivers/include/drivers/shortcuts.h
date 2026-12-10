@@ -32,6 +32,9 @@ typedef struct {
 
 /* Read again from the file, or the defaults. */
 void shortcuts_load(void);
+void shortcuts_ensure_user_dirs(void);
+const char *shortcuts_default_books_dir(void);
+const char *shortcuts_default_notes_dir(void);
 int  shortcuts_count(void);
 const shortcut_t *shortcuts_at(int i);
 /* The icon to draw for s: its own, or by its type and target. */

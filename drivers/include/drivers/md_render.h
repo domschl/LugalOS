@@ -33,6 +33,7 @@ typedef struct {
     int                   line_h;
     int                   math_scale;
     int                   is_hidpi;
+    bool                  has_aa;
     int                   margin_x;
     int                   max_w;
     int                   scroll_y;

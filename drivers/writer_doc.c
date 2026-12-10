@@ -328,6 +328,20 @@ static bool doc_apply_raw(writer_doc_t *doc, uint32_t pos, uint32_t del_len,
     return true;
 }
 
+static bool buf_has_newline(const char *s, uint32_t len) {
+    if (!s) return false;
+    for (uint32_t i = 0; i < len; i++) {
+        if (s[i] == '\n') return true;
+    }
+    return false;
+}
+
+static bool writer_doc_reindex_preserve(writer_doc_t *doc, uint32_t edit_pos, int32_t delta);
+static writer_block_type_t map_md_line_type(md_line_type_t t);
+static void copy_line_payload(const char *buf, uint32_t start, uint32_t end,
+                              char *out, size_t cap);
+static bool line_has_pipe(const char *line);
+
 bool writer_doc_replace(writer_doc_t *doc,
                         uint32_t pos, uint32_t del_len,
                         const char *ins, uint32_t ins_len,
@@ -341,6 +355,24 @@ bool writer_doc_replace(writer_doc_t *doc,
     uint32_t new_len = doc->len - del_len + ins_len;
     if (!doc_ensure_cap(doc, new_len)) return false;
 
+    bool single_line_edit = !buf_has_newline(doc->buf + pos, del_len) &&
+                            !buf_has_newline(ins, ins_len);
+    int bi = -1;
+    bool can_fast_blk = false;
+    if (single_line_edit && doc->block_count > 0) {
+        bi = writer_doc_block_at(doc, pos);
+        if (bi >= 0 && (uint32_t)bi < doc->block_count) {
+            const writer_block_t *b = &doc->blocks[bi];
+            bool non_struct = (b->type != WBLK_CODE && b->type != WBLK_MATH &&
+                               b->type != WBLK_TABLE && b->type != WBLK_QUOTE);
+            bool has_nl = (b->byte_end > b->byte_start && doc->buf[b->byte_end - 1u] == '\n');
+            uint32_t max_end = has_nl ? (b->byte_end - 1u) : b->byte_end;
+            if (non_struct && pos >= b->byte_start && pos + del_len <= max_end) {
+                can_fast_blk = true;
+            }
+        }
+    }
+
     uint32_t gen_before = doc->edit_gen;
     uint32_t gen_after = doc->edit_gen + 1u;
     undo_push(&doc->undo, pos, doc->buf + pos, del_len, ins, ins_len,
@@ -348,7 +380,38 @@ bool writer_doc_replace(writer_doc_t *doc,
 
     if (!doc_apply_raw(doc, pos, del_len, ins, ins_len)) return false;
     doc->edit_gen = gen_after;
-    return writer_doc_reindex(doc);
+
+    int32_t delta = (int32_t)ins_len - (int32_t)del_len;
+    if (can_fast_blk) {
+        writer_block_t *b = &doc->blocks[bi];
+        uint32_t new_end = (uint32_t)((int32_t)b->byte_end + delta);
+        char lbuf[MD_LINE_MAX];
+        copy_line_payload(doc->buf, b->byte_start, new_end, lbuf, sizeof(lbuf));
+        bool in_code = false, in_math = false;
+        md_line_t md;
+        md_parse_line(lbuf, &in_code, &in_math, &md);
+        bool might_struct = in_code || in_math ||
+                            md.type == MD_LINE_CODE_TOGGLE ||
+                            md.type == MD_LINE_MATH_TOGGLE ||
+                            md.type == MD_LINE_MATH_TEXT ||
+                            md.type == MD_LINE_QUOTE ||
+                            md.type == MD_LINE_ALERT ||
+                            line_has_pipe(lbuf) ||
+                            md_is_table_separator(lbuf);
+        if (!might_struct && new_end > b->byte_start) {
+            b->byte_end = new_end;
+            b->type = (uint8_t)map_md_line_type(md.type);
+            b->rendered_mode = WBLK_MODE_UNMEASURED;
+            b->dirty = 1;
+            for (uint32_t j = (uint32_t)bi + 1u; j < doc->block_count; j++) {
+                doc->blocks[j].byte_start = (uint32_t)((int32_t)doc->blocks[j].byte_start + delta);
+                doc->blocks[j].byte_end = (uint32_t)((int32_t)doc->blocks[j].byte_end + delta);
+            }
+            return true;
+        }
+    }
+
+    return writer_doc_reindex_preserve(doc, pos, delta);
 }
 
 bool writer_doc_undo(writer_doc_t *doc, uint32_t *out_caret) {
@@ -363,7 +426,7 @@ bool writer_doc_undo(writer_doc_t *doc, uint32_t *out_caret) {
     doc->edit_gen = r.gen_before;
     doc->undo.break_next = true;
     if (out_caret) *out_caret = r.caret_before;
-    return writer_doc_reindex(doc);
+    return writer_doc_reindex_preserve(doc, r.pos, (int32_t)r.old_len - (int32_t)r.new_len);
 }
 
 bool writer_doc_redo(writer_doc_t *doc, uint32_t *out_caret) {
@@ -377,11 +440,12 @@ bool writer_doc_redo(writer_doc_t *doc, uint32_t *out_caret) {
     doc->edit_gen = r.gen_after;
     doc->undo.break_next = true;
     if (out_caret) *out_caret = r.caret_after;
-    return writer_doc_reindex(doc);
+    return writer_doc_reindex_preserve(doc, r.pos, (int32_t)r.new_len - (int32_t)r.old_len);
 }
 
 bool writer_doc_load_mem(writer_doc_t *doc, const char *data, uint32_t len) {
     if (!doc) return false;
+    doc->len = 0;
     if (!doc_ensure_cap(doc, len)) return false;
 
     uint32_t out = 0;
@@ -409,6 +473,12 @@ bool writer_doc_load_file(writer_doc_t *doc, const char *path) {
     int fd = vfs_open(path, VFS_O_READ);
     if (fd < 0) return false;
 
+    doc->len = 0;
+    vfs_stat_t st;
+    if (vfs_fstat(fd, &st) == 0 && st.size > 0 && st.size <= WRITER_MAX_DOC_BYTES) {
+        (void)doc_ensure_cap(doc, (uint32_t)st.size);
+    }
+
     char tmp[4096];
     uint64_t off = 0;
     uint32_t out = 0;
@@ -423,6 +493,7 @@ bool writer_doc_load_file(writer_doc_t *doc, const char *path) {
         if (n == 0) break;
         off += (uint64_t)n;
 
+        doc->len = out;
         if (!doc_ensure_cap(doc, out + (uint32_t)n)) {
             vfs_close(fd);
             return false;
@@ -636,6 +707,64 @@ bool writer_doc_reindex(writer_doc_t *doc) {
     if (doc->len == 0 || doc->buf[doc->len - 1u] == '\n') {
         push_block(doc, doc->len, doc->len, WBLK_BLANK);
     }
+    return true;
+}
+
+static bool writer_doc_reindex_preserve(writer_doc_t *doc, uint32_t edit_pos, int32_t delta) {
+    if (!doc || !doc->blocks) return false;
+    uint32_t old_count = doc->block_count;
+    if (old_count == 0) return writer_doc_reindex(doc);
+
+    uint32_t snap_bytes = old_count * (uint32_t)sizeof(writer_block_t);
+    uint32_t snap_pages = (snap_bytes + WDOC_PAGE_SIZE - 1u) / WDOC_PAGE_SIZE;
+    writer_block_t *old_blocks = (writer_block_t *)palloc_pages_bulk(snap_pages);
+    if (!old_blocks) {
+        return writer_doc_reindex(doc);
+    }
+    memcpy(old_blocks, doc->blocks, snap_bytes);
+
+    if (!writer_doc_reindex(doc)) {
+        palloc_free(old_blocks, snap_pages);
+        return false;
+    }
+
+    uint32_t prefix_n = 0;
+    while (prefix_n < old_count && prefix_n < doc->block_count) {
+        const writer_block_t *ob = &old_blocks[prefix_n];
+        writer_block_t *nb = &doc->blocks[prefix_n];
+        if (nb->byte_end > edit_pos ||
+            nb->byte_start != ob->byte_start ||
+            nb->byte_end != ob->byte_end ||
+            nb->type != ob->type) {
+            break;
+        }
+        if (ob->rendered_mode != WBLK_MODE_UNMEASURED && !ob->dirty) {
+            nb->h = ob->h;
+            nb->rendered_mode = ob->rendered_mode;
+            nb->dirty = 0;
+        }
+        prefix_n++;
+    }
+
+    uint32_t suf = 0;
+    while (suf < old_count - prefix_n && suf < doc->block_count - prefix_n) {
+        const writer_block_t *ob = &old_blocks[old_count - 1u - suf];
+        writer_block_t *nb = &doc->blocks[doc->block_count - 1u - suf];
+        if (ob->byte_start < edit_pos ||
+            (int64_t)nb->byte_start != (int64_t)ob->byte_start + (int64_t)delta ||
+            (int64_t)nb->byte_end != (int64_t)ob->byte_end + (int64_t)delta ||
+            nb->type != ob->type) {
+            break;
+        }
+        if (ob->rendered_mode != WBLK_MODE_UNMEASURED && !ob->dirty) {
+            nb->h = ob->h;
+            nb->rendered_mode = ob->rendered_mode;
+            nb->dirty = 0;
+        }
+        suf++;
+    }
+
+    palloc_free(old_blocks, snap_pages);
     return true;
 }
 

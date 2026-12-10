@@ -55,9 +55,15 @@ static bool ci_contains(const char *hay, const char *needle) {
     return false;
 }
 
-static bool is_note_filename(const char *name) {
-    return ci_ends_with(name, ".md") || ci_ends_with(name, ".markdown") ||
-           ci_ends_with(name, ".txt") || ci_ends_with(name, ".gmi");
+static bool is_accepted_filename(const char *name, uint8_t filter_mode) {
+    if (ci_ends_with(name, ".md") || ci_ends_with(name, ".markdown") ||
+        ci_ends_with(name, ".txt") || ci_ends_with(name, ".gmi")) {
+        return true;
+    }
+    if (filter_mode == VAULT_FILTER_READER && ci_ends_with(name, ".epub")) {
+        return true;
+    }
+    return false;
 }
 
 static bool is_valid_item_name(const char *name) {
@@ -70,7 +76,10 @@ static bool is_valid_item_name(const char *name) {
 
 bool writer_vault_init(writer_vault_t *v) {
     if (!v) return false;
+    uint8_t saved_filter = v->filter_mode;
     memset(v, 0, sizeof(*v));
+    v->first_root = -1;
+    v->filter_mode = saved_filter;
     if (WRITER_VAULT_MAX_ENTRIES == 0) return false;
 
     uint32_t eb = WRITER_VAULT_MAX_ENTRIES * (uint32_t)sizeof(writer_vault_entry_t);
@@ -96,6 +105,12 @@ void writer_vault_free(writer_vault_t *v) {
     if (v->entries) palloc_free(v->entries, v->entry_pages);
     if (v->vis_map) palloc_free(v->vis_map, v->vis_pages);
     memset(v, 0, sizeof(*v));
+    v->first_root = -1;
+}
+
+void writer_vault_set_filter(writer_vault_t *v, writer_vault_filter_t mode) {
+    if (!v) return;
+    v->filter_mode = (uint8_t)mode;
 }
 
 static void strip_trailing_slashes(char *p) {
@@ -126,22 +141,87 @@ static void sort_entries_slice(writer_vault_entry_t *entries, uint32_t first, ui
 }
 
 typedef struct {
-    char    rel[192];
-    uint8_t expanded;
+    char rel[192];
 } prev_exp_t;
 
-static uint8_t lookup_prev_expanded(const prev_exp_t *prev, uint32_t prev_n,
-                                    const char *rel, uint8_t depth) {
-    for (uint32_t i = 0; i < prev_n; i++) {
-        if (strcmp(prev[i].rel, rel) == 0) return prev[i].expanded;
+static void relink_children(writer_vault_t *v, int16_t parent_idx, uint32_t first, uint32_t last) {
+    int16_t head = (first < last) ? (int16_t)first : -1;
+    for (uint32_t i = first; i < last; i++) {
+        v->entries[i].next_sibling = (i + 1u < last) ? (int16_t)(i + 1u) : -1;
     }
-    if (depth == 0) return 1u;
-    return 0u;
+    if (parent_idx < 0) {
+        v->first_root = head;
+    } else {
+        v->entries[parent_idx].first_child = head;
+    }
 }
 
-static void scan_dir_rec(writer_vault_t *v, const char *rel_dir, uint8_t depth,
-                         int16_t parent_idx, const prev_exp_t *prev, uint32_t prev_n) {
-    if (depth >= WRITER_VAULT_MAX_DEPTH || v->entry_count >= v->entry_cap) return;
+static bool entry_has_collapsed_ancestor(const writer_vault_t *v, int16_t p) {
+    while (p >= 0 && (uint32_t)p < v->entry_count) {
+        if (!v->entries[p].expanded) return true;
+        p = v->entries[p].parent_idx;
+    }
+    return false;
+}
+
+/* Reclaim slots held by children of collapsed directories when entry_cap fills. */
+static bool prune_collapsed_subtrees(writer_vault_t *v) {
+    if (!v || !v->entries || v->entry_count == 0) return false;
+    uint32_t remap_pages = (v->entry_cap * (uint32_t)sizeof(int16_t) + WVAULT_PAGE_SIZE - 1u) / WVAULT_PAGE_SIZE;
+    int16_t *remap = (int16_t *)palloc_pages_bulk(remap_pages);
+    if (!remap) return false;
+
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < v->entry_count; i++) {
+        if (entry_has_collapsed_ancestor(v, v->entries[i].parent_idx)) {
+            remap[i] = -1;
+        } else {
+            remap[i] = (int16_t)kept;
+            if (kept != i) {
+                v->entries[kept] = v->entries[i];
+            }
+            kept++;
+        }
+    }
+    if (kept == v->entry_count) {
+        palloc_free(remap, remap_pages);
+        return false;
+    }
+    v->entry_count = kept;
+    v->first_root = (v->first_root >= 0) ? remap[v->first_root] : -1;
+    for (uint32_t i = 0; i < kept; i++) {
+        writer_vault_entry_t *e = &v->entries[i];
+        e->parent_idx = (e->parent_idx >= 0) ? remap[e->parent_idx] : -1;
+        e->first_child = (e->first_child >= 0) ? remap[e->first_child] : -1;
+        e->next_sibling = (e->next_sibling >= 0) ? remap[e->next_sibling] : -1;
+        if (e->is_dir && !e->expanded) {
+            e->scanned = 0u;
+            e->first_child = -1;
+        }
+    }
+    palloc_free(remap, remap_pages);
+    return true;
+}
+
+static bool scan_single_dir(writer_vault_t *v, int16_t parent_idx) {
+    const char *rel_dir = "";
+    uint8_t depth = 0;
+    if (parent_idx >= 0) {
+        if ((uint32_t)parent_idx >= v->entry_count) return false;
+        writer_vault_entry_t *pe = &v->entries[parent_idx];
+        if (!pe->is_dir) return false;
+        if (pe->scanned) return true;
+        rel_dir = pe->rel_path;
+        depth = (uint8_t)(pe->depth + 1u);
+    }
+    if (depth >= WRITER_VAULT_MAX_DEPTH) {
+        if (parent_idx >= 0) v->entries[parent_idx].scanned = 1u;
+        return true;
+    }
+    if (v->entry_count >= v->entry_cap) {
+        (void)prune_collapsed_subtrees(v);
+        if (v->entry_count >= v->entry_cap) return false;
+    }
 
     char full_dir[512];
     if (rel_dir[0]) {
@@ -152,16 +232,21 @@ static void scan_dir_rec(writer_vault_t *v, const char *rel_dir, uint8_t depth,
     }
 
     int fd = vfs_open(full_dir, VFS_O_READ);
-    if (fd < 0) return;
+    if (fd < 0) return false;
 
     uint32_t first = v->entry_count;
     char name[64];
     vfs_stat_t st;
-    for (uint32_t idx = 0; v->entry_count < v->entry_cap; idx++) {
+    bool hit_cap = false;
+    for (uint32_t idx = 0;; idx++) {
         int rc = vfs_readdir(fd, idx, name, sizeof(name), &st);
         if (rc < 0) break;
         if (name[0] == '.') continue;
-        if (!st.is_dir && !is_note_filename(name)) continue;
+        if (!st.is_dir && !is_accepted_filename(name, v->filter_mode)) continue;
+        if (v->entry_count >= v->entry_cap) {
+            hit_cap = true;
+            break;
+        }
 
         writer_vault_entry_t *e = &v->entries[v->entry_count++];
         memset(e, 0, sizeof(*e));
@@ -174,33 +259,32 @@ static void scan_dir_rec(writer_vault_t *v, const char *rel_dir, uint8_t depth,
         e->depth = depth;
         e->is_dir = st.is_dir ? 1u : 0u;
         e->parent_idx = parent_idx;
-        if (e->is_dir) {
-            e->expanded = lookup_prev_expanded(prev, prev_n, e->rel_path, depth);
-        }
+        e->first_child = -1;
+        e->next_sibling = -1;
     }
     vfs_close(fd);
 
     uint32_t last = v->entry_count;
     sort_entries_slice(v->entries, first, last);
-
-    for (uint32_t i = first; i < last; i++) {
-        if (v->entries[i].is_dir) {
-            scan_dir_rec(v, v->entries[i].rel_path, (uint8_t)(depth + 1u),
-                         (int16_t)i, prev, prev_n);
-        }
+    relink_children(v, parent_idx, first, last);
+    if (parent_idx >= 0) {
+        v->entries[parent_idx].scanned = hit_cap ? 0u : 1u;
     }
+    return !hit_cap;
 }
 
-static void emit_visible_rec(writer_vault_t *v, int16_t parent_idx, uint8_t depth) {
+static void emit_visible_rec(writer_vault_t *v, int16_t idx, uint8_t depth) {
     if (depth >= WRITER_VAULT_MAX_DEPTH) return;
-    for (uint32_t i = 0; i < v->entry_count; i++) {
-        writer_vault_entry_t *e = &v->entries[i];
-        if (e->parent_idx != parent_idx) continue;
+    while (idx >= 0 && (uint32_t)idx < v->entry_count) {
+        writer_vault_entry_t *e = &v->entries[idx];
         e->visible = 1u;
-        v->vis_map[v->vis_count++] = (uint16_t)i;
-        if (e->is_dir && e->expanded) {
-            emit_visible_rec(v, (int16_t)i, (uint8_t)(depth + 1u));
+        if (v->vis_count < v->entry_cap) {
+            v->vis_map[v->vis_count++] = (uint16_t)idx;
         }
+        if (e->is_dir && e->expanded && e->first_child >= 0) {
+            emit_visible_rec(v, e->first_child, (uint8_t)(depth + 1u));
+        }
+        idx = e->next_sibling;
     }
 }
 
@@ -210,7 +294,15 @@ void writer_vault_rebuild_visible(writer_vault_t *v) {
         v->entries[i].visible = 0u;
     }
     v->vis_count = 0;
-    emit_visible_rec(v, -1, 0);
+    emit_visible_rec(v, v->first_root, 0);
+}
+
+static int find_rel_path(const writer_vault_t *v, const char *rel) {
+    if (!v || !rel || !rel[0]) return -1;
+    for (uint32_t i = 0; i < v->entry_count; i++) {
+        if (strcmp(v->entries[i].rel_path, rel) == 0) return (int)i;
+    }
+    return -1;
 }
 
 bool writer_vault_scan(writer_vault_t *v, const char *root_dir) {
@@ -229,10 +321,9 @@ bool writer_vault_scan(writer_vault_t *v, const char *root_dir) {
         prev = (prev_exp_t *)palloc_pages_bulk(1u);
         if (prev) {
             for (uint32_t i = 0; i < v->entry_count && prev_n < prev_cap; i++) {
-                if (v->entries[i].is_dir) {
+                if (v->entries[i].is_dir && v->entries[i].expanded) {
                     ksnprintf(prev[prev_n].rel, sizeof(prev[prev_n].rel), "%s",
                               v->entries[i].rel_path);
-                    prev[prev_n].expanded = v->entries[i].expanded;
                     prev_n++;
                 }
             }
@@ -242,19 +333,57 @@ bool writer_vault_scan(writer_vault_t *v, const char *root_dir) {
     ksnprintf(v->root, sizeof(v->root), "%s", clean_root);
     v->entry_count = 0;
     v->vis_count = 0;
+    v->first_root = -1;
     v->active = true;
 
-    scan_dir_rec(v, "", 0, -1, prev, prev_n);
+    (void)scan_single_dir(v, -1);
+
+    if (prev && prev_n > 0) {
+        for (uint32_t k = 0; k < prev_n; k++) {
+            int idx = find_rel_path(v, prev[k].rel);
+            if (idx >= 0 && v->entries[idx].is_dir) {
+                v->entries[idx].expanded = 1u;
+                (void)scan_single_dir(v, (int16_t)idx);
+            }
+        }
+    }
     if (prev) palloc_free(prev, 1u);
     writer_vault_rebuild_visible(v);
     return true;
 }
 
+bool writer_vault_ensure_all_scanned(writer_vault_t *v) {
+    if (!v || !v->active || !v->entries) return false;
+    for (uint32_t i = 0; i < v->entry_count && v->entry_count < v->entry_cap; i++) {
+        if (v->entries[i].is_dir && !v->entries[i].scanned) {
+            (void)scan_single_dir(v, (int16_t)i);
+        }
+    }
+    return true;
+}
+
 bool writer_vault_toggle_dir(writer_vault_t *v, int entry_idx) {
     if (!v || entry_idx < 0 || (uint32_t)entry_idx >= v->entry_count) return false;
-    writer_vault_entry_t *e = &v->entries[entry_idx];
-    if (!e->is_dir) return false;
-    e->expanded = e->expanded ? 0u : 1u;
+    if (!v->entries[entry_idx].is_dir) return false;
+    if (v->entries[entry_idx].expanded) {
+        v->entries[entry_idx].expanded = 0u;
+    } else {
+        char rel[192];
+        ksnprintf(rel, sizeof(rel), "%s", v->entries[entry_idx].rel_path);
+        v->entries[entry_idx].expanded = 1u;
+        if (!v->entries[entry_idx].scanned) {
+            if (!scan_single_dir(v, (int16_t)entry_idx)) {
+                /* Retry once after pruning collapsed subtrees if cap was hit mid-dir */
+                if (prune_collapsed_subtrees(v)) {
+                    int new_idx = find_rel_path(v, rel);
+                    if (new_idx >= 0) {
+                        v->entries[new_idx].expanded = 1u;
+                        (void)scan_single_dir(v, (int16_t)new_idx);
+                    }
+                }
+            }
+        }
+    }
     writer_vault_rebuild_visible(v);
     return true;
 }
@@ -433,7 +562,14 @@ bool writer_vault_create_note(writer_vault_t *v, const char *dir_rel, const char
     if (out_full_path && cap > 0) {
         ksnprintf(out_full_path, (uint32_t)cap, "%s", full);
     }
-    return writer_vault_scan(v, v->root);
+    if (!writer_vault_scan(v, v->root)) return false;
+    if (dir_rel && dir_rel[0]) {
+        int di = find_rel_path(v, dir_rel);
+        if (di >= 0 && v->entries[di].is_dir && !v->entries[di].expanded) {
+            (void)writer_vault_toggle_dir(v, di);
+        }
+    }
+    return true;
 }
 
 bool writer_vault_create_folder(writer_vault_t *v, const char *dir_rel, const char *name) {

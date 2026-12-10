@@ -286,6 +286,14 @@ static void writer_on_link(void *user, int16_t x0, int16_t y0,
     ksnprintf(lb->url, sizeof(lb->url), "%s", url);
 }
 
+static int writer_math_scale(void) {
+    if (s_wm.face) {
+        int s = (s_wm.face->h + 8) / 16;
+        return s > 1 ? s : 1;
+    }
+    return WRITER_IS_HIDPI ? 2 : 1;
+}
+
 static void make_md_cfg(writer_state_t *ws, const ugui_surface_t *surf,
                         int w, int h, int scroll_y, bool measure_only,
                         md_render_cfg_t *out) {
@@ -297,8 +305,9 @@ static void make_md_cfg(writer_state_t *ws, const ugui_surface_t *surf,
     out->surf = surf;
     out->face = s_wm.face;
     out->line_h = writer_line_h();
-    out->math_scale = WRITER_IS_HIDPI ? 2 : 1;
+    out->math_scale = writer_math_scale();
     out->is_hidpi = WRITER_IS_HIDPI;
+    out->has_aa = (ws->aa_buf != NULL);
     out->margin_x = margin_x;
     out->max_w = max_w;
     out->scroll_y = scroll_y;
@@ -960,6 +969,7 @@ static void open_modal_text(uint8_t wid, writer_modal_t m, const char *initial) 
             else ksnprintf(dir, sizeof(dir), ".");
             writer_vault_scan(&ws->vault, dir);
         }
+        writer_vault_ensure_all_scanned(&ws->vault);
         ws->qs_count = writer_vault_filter(&ws->vault, ws->modal_buf, ws->qs_matches, 64);
         ws->qs_sel = 0;
         ws->qs_scroll = 0;
@@ -1138,32 +1148,74 @@ static void move_caret_vertical(writer_state_t *ws, int dir, bool shift) {
     if (bi < 0) return;
 
     int line_h = writer_line_h();
-    int target_y = cy + dir * line_h;
     const writer_block_t *b = &ws->doc.blocks[bi];
     int pad_top = WRITER_IS_HIDPI ? 4 : 2;
+    int cols = raw_cols_for_width(&cfg, cfg.max_w);
+    int cur_rows = count_raw_rows(&ws->doc, b->byte_start, b->byte_end, cols, NULL, 0);
+    int cur_row = (cy - (b->y + pad_top)) / line_h;
+    if (cur_row < 0) cur_row = 0;
+    if (cur_row >= cur_rows) cur_row = cur_rows - 1;
 
     uint32_t next_pos = ws->caret;
-    if (target_y < b->y + pad_top) {
-        if (bi > 0) {
-            int pbi = bi - 1;
-            const writer_block_t *pb = &ws->doc.blocks[pbi];
-            int cols = raw_cols_for_width(&cfg, cfg.max_w);
-            int rows = count_raw_rows(&ws->doc, pb->byte_start, pb->byte_end, cols, NULL, 0);
-            int fake_y = pb->y + pad_top + (rows - 1) * line_h;
-            next_pos = hit_test_raw_block(ws, &cfg, pbi, ws->goal_x, fake_y);
+    if (dir == -1 || dir == 1) {
+        int want_row = cur_row + dir;
+        if (want_row < 0) {
+            if (bi > 0) {
+                int pbi = bi - 1;
+                const writer_block_t *pb = &ws->doc.blocks[pbi];
+                int prows = count_raw_rows(&ws->doc, pb->byte_start, pb->byte_end, cols, NULL, 0);
+                int fake_y = pb->y + pad_top + (prows - 1) * line_h;
+                next_pos = hit_test_raw_block(ws, &cfg, pbi, ws->goal_x, fake_y);
+            } else {
+                next_pos = 0;
+            }
+        } else if (want_row >= cur_rows) {
+            if ((uint32_t)(bi + 1) < ws->doc.block_count) {
+                int nbi = bi + 1;
+                const writer_block_t *nb = &ws->doc.blocks[nbi];
+                next_pos = hit_test_raw_block(ws, &cfg, nbi, ws->goal_x, nb->y + pad_top);
+            } else {
+                next_pos = ws->doc.len;
+            }
         } else {
-            next_pos = 0;
-        }
-    } else if (target_y >= b->y + b->h) {
-        if ((uint32_t)(bi + 1) < ws->doc.block_count) {
-            int nbi = bi + 1;
-            const writer_block_t *nb = &ws->doc.blocks[nbi];
-            next_pos = hit_test_raw_block(ws, &cfg, nbi, ws->goal_x, nb->y + pad_top);
-        } else {
-            next_pos = ws->doc.len;
+            next_pos = hit_test_raw_block(ws, &cfg, bi, ws->goal_x,
+                                          b->y + pad_top + want_row * line_h);
         }
     } else {
-        next_pos = hit_test_raw_block(ws, &cfg, bi, ws->goal_x, target_y);
+        int target_y = cy + dir * line_h;
+        int tbi = 0;
+        if (target_y <= ws->doc.blocks[0].y) {
+            tbi = 0;
+        } else {
+            tbi = (int)ws->doc.block_count - 1;
+            for (uint32_t i = 0; i < ws->doc.block_count; i++) {
+                if (target_y < ws->doc.blocks[i].y + ws->doc.blocks[i].h) {
+                    tbi = (int)i;
+                    break;
+                }
+            }
+        }
+        if (tbi == bi) {
+            if (dir > 0 && cur_row >= cur_rows - 1 && (uint32_t)(bi + 1) < ws->doc.block_count) {
+                tbi = bi + 1;
+            } else if (dir < 0 && cur_row == 0 && bi > 0) {
+                tbi = bi - 1;
+            }
+        }
+        const writer_block_t *tb = &ws->doc.blocks[tbi];
+        if (tbi == 0 && target_y <= tb->y) {
+            next_pos = 0;
+        } else if (tbi == (int)ws->doc.block_count - 1 && target_y >= tb->y + tb->h) {
+            next_pos = ws->doc.len;
+        } else {
+            int trows = count_raw_rows(&ws->doc, tb->byte_start, tb->byte_end, cols, NULL, 0);
+            int min_y = tb->y + pad_top;
+            int max_y = tb->y + pad_top + (trows - 1) * line_h;
+            int clamped_y = target_y;
+            if (clamped_y < min_y) clamped_y = min_y;
+            if (clamped_y > max_y) clamped_y = max_y;
+            next_pos = hit_test_raw_block(ws, &cfg, tbi, ws->goal_x, clamped_y);
+        }
     }
 
     if (shift) {
@@ -1608,6 +1660,9 @@ static void writer_tap(uint8_t wid, int x, int y) {
         const writer_link_box_t *lb = &ws->links[i];
         if (x >= lb->x0 && x <= lb->x1 && y >= lb->y0 && y <= lb->y1) {
             char resolved[512];
+            if (lb->url[0] == '[' && lb->url[1] == '[') {
+                writer_vault_ensure_all_scanned(&ws->vault);
+            }
             if (writer_vault_resolve_link(&ws->vault, ws->path, lb->url,
                                           resolved, sizeof(resolved)) >= 0) {
                 request_open_note(wid, resolved, WPEND_OPEN_PATH);

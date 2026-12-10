@@ -29,7 +29,14 @@
 #include "kernel/vterm.h"
 #include "kernel/palloc.h"
 #include "kernel/time.h"
+#include "drivers/writer_vault.h"
 #include <string.h>
+
+#if WRITER_VAULT_MAX_ENTRIES > 0
+#define READER_HAS_SIDEBAR 1
+#else
+#define READER_HAS_SIDEBAR 0
+#endif
 
 #if defined(CONFIG_PSRAM_BYTES) || defined(CONFIG_BOARD_VISIONFIVE2)
 #define READER_EPUB_SUPPORT 1
@@ -212,6 +219,13 @@ typedef struct {
     uint32_t            epub_md_len;
     uint32_t            epub_md_pages;
     char                epub_err[96];
+#endif
+#if READER_HAS_SIDEBAR
+    writer_vault_t      vault;
+    bool                sidebar_open;
+    int                 sidebar_scroll;
+    int                 sidebar_sel;
+    char                vault_dir[128];
 #endif
 } reader_state_t;
 
@@ -529,6 +543,61 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
         resolved[sizeof(resolved) - 1] = '\0';
     }
 
+#if READER_HAS_SIDEBAR
+    {
+        vfs_stat_t dst;
+        if (vfs_stat(resolved, &dst) == 0 && dst.is_dir) {
+            writer_vault_set_filter(&r->vault, VAULT_FILTER_READER);
+            if (!r->vault.entries && !writer_vault_init(&r->vault)) return false;
+            if (!writer_vault_scan(&r->vault, resolved)) return false;
+            strncpy(r->vault_dir, resolved, sizeof(r->vault_dir) - 1);
+            r->vault_dir[sizeof(r->vault_dir) - 1] = '\0';
+            r->sidebar_open = true;
+            r->sidebar_scroll = 0;
+            r->sidebar_sel = -1;
+
+            char first_doc[512];
+            first_doc[0] = '\0';
+            for (uint32_t i = 0; i < r->vault.entry_count; i++) {
+                if (!r->vault.entries[i].is_dir) {
+                    writer_vault_full_path(&r->vault, (int)i, first_doc, sizeof(first_doc));
+                    r->sidebar_sel = (int)i;
+                    break;
+                }
+            }
+            if (first_doc[0]) {
+                return reader_open_internal(rid, first_doc, push_history);
+            }
+
+            console_lock();
+#if READER_EPUB_SUPPORT
+            reader_free_epub(r);
+#endif
+            r->fullscreen = false;
+            r->path[0] = '\0';
+            const char *slash = NULL;
+            for (const char *sp = resolved; *sp; sp++) {
+                if (*sp == '/') slash = sp;
+            }
+            const char *name = (slash && slash[1]) ? slash + 1 : resolved;
+            strncpy(r->title, name, sizeof(r->title) - 1);
+            r->title[sizeof(r->title) - 1] = '\0';
+            r->scroll_y = 0;
+            r->total_h = 0;
+            r->link_count = 0;
+            r->cp_valid = false;
+            r->drawn_scroll_y = -1;
+            r->active = true;
+#if READER_HAS_AA
+            canvas1_t *c = get_reader_canvas(rid);
+            reader_ensure_aa_buf(r, c ? c->w : 0u, c ? c->h : 0u);
+#endif
+            console_unlock();
+            return true;
+        }
+    }
+#endif
+
     if (push_history && r->path[0] && r->history_depth < READER_STACK_MAX) {
         strncpy(r->history[r->history_depth].path, r->path, sizeof(r->history[0].path) - 1);
         r->history[r->history_depth].path[sizeof(r->history[0].path) - 1] = '\0';
@@ -580,6 +649,12 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
 #if READER_EPUB_SUPPORT
     if (has_epub_ext(resolved)) {
         (void)reader_open_epub(r, resolved);
+    }
+#endif
+#if READER_HAS_SIDEBAR
+    if (r->vault.active) {
+        int idx = writer_vault_find_path(&r->vault, resolved);
+        if (idx >= 0) r->sidebar_sel = idx;
     }
 #endif
 
@@ -673,6 +748,10 @@ void reader_close_instance(uint8_t rid) {
         s_readers[rid].title[0] = '\0';
 #if READER_EPUB_SUPPORT
         reader_free_epub(&s_readers[rid]);
+#endif
+#if READER_HAS_SIDEBAR
+        writer_vault_free(&s_readers[rid].vault);
+        s_readers[rid].sidebar_open = false;
 #endif
         if (s_readers[rid].aa_buf) {
             console_frame_lock();
@@ -1049,7 +1128,107 @@ enum {
     READER_UI_TOP      = 4,
     READER_UI_FULL     = 5,
     READER_UI_SEPIA    = 6,
+    READER_UI_FILES    = 10,
+    READER_UI_VAULT_ROW = 200,
 };
+
+#if READER_HAS_SIDEBAR
+static bool reader_sidebar_is_docked(const reader_state_t *r, int w) {
+    if (!r || r->fullscreen || r->toc_mode) return false;
+    return w >= (READER_IS_HIDPI ? 960 : 700);
+}
+
+static int reader_sidebar_width(const reader_state_t *r, int w) {
+    int sc = (int)CHROME_SCALE;
+    if (reader_sidebar_is_docked(r, w)) {
+        int sw = 210 * sc;
+        if (sw > w / 3) sw = w / 3;
+        return sw;
+    }
+    int dw = 240 * sc;
+    int maxw = (w * 3) / 4;
+    return (dw > maxw) ? maxw : dw;
+}
+
+static int reader_content_x0(const reader_state_t *r, int w) {
+    if (r && r->sidebar_open && reader_sidebar_is_docked(r, w)) {
+        return reader_sidebar_width(r, w);
+    }
+    return 0;
+}
+
+static void reader_toggle_sidebar(uint8_t rid) {
+    if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
+    reader_state_t *r = &s_readers[rid];
+    r->sidebar_open = !r->sidebar_open;
+    if (r->sidebar_open && !r->vault.active) {
+        char dir[128];
+        if (r->vault_dir[0]) {
+            strncpy(dir, r->vault_dir, sizeof(dir) - 1);
+            dir[sizeof(dir) - 1] = '\0';
+        } else if (r->path[0]) {
+            strncpy(dir, r->path, sizeof(dir) - 1);
+            dir[sizeof(dir) - 1] = '\0';
+            char *sl = NULL;
+            for (char *p = dir; *p; p++) {
+                if (*p == '/') sl = p;
+            }
+            if (sl && sl != dir) *sl = '\0';
+            else strcpy(dir, ".");
+        } else {
+            strcpy(dir, ".");
+        }
+        writer_vault_set_filter(&r->vault, VAULT_FILTER_READER);
+        if (r->vault.entries || writer_vault_init(&r->vault)) {
+            (void)writer_vault_scan(&r->vault, dir);
+            if (r->path[0]) {
+                r->sidebar_sel = writer_vault_find_path(&r->vault, r->path);
+            }
+        }
+    }
+    r->cp_valid = false;
+    reader_update_instance(rid);
+}
+
+static void reader_draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
+                                     ugui_rect_t row, int index, void *user) {
+    reader_state_t *r = (reader_state_t *)user;
+    if (!r || index < 0 || (uint32_t)index >= r->vault.vis_count) return;
+    uint16_t ei = r->vault.vis_map[index];
+    const writer_vault_entry_t *e = &r->vault.entries[ei];
+
+    char label[80];
+    int indent = (int)e->depth * 2;
+    if (indent > 12) indent = 12;
+    for (int i = 0; i < indent; i++) label[i] = ' ';
+    if (e->is_dir) {
+        ksnprintf(label + indent, (uint32_t)(sizeof(label) - (size_t)indent),
+                  "%s %s/", e->expanded ? "v" : ">", e->name);
+    } else {
+        ksnprintf(label + indent, (uint32_t)(sizeof(label) - (size_t)indent),
+                  "  %s", e->name);
+    }
+
+    char full[512];
+    writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
+    bool sel = ((int)ei == r->sidebar_sel) || (r->path[0] && strcmp(full, r->path) == 0);
+    ugui_list_row(s, ctx, row, NULL, label, NULL, READER_UI_VAULT_ROW, (int16_t)index, sel);
+}
+
+static void reader_draw_sidebar(reader_state_t *r, ugui_surface_t *rd, int w, int h) {
+    if (!r->sidebar_open || r->fullscreen) return;
+    int sc = (int)CHROME_SCALE;
+    int bar_h = reader_bar_h();
+    int sw = reader_sidebar_width(r, w);
+    int row_h = 20 * sc;
+
+    ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)sw, (int16_t)(h - bar_h) };
+    ugui_fill(rd, box, 244u, CANVAS1_WHITE);
+    ugui_vline(rd, sw - 1, bar_h, h - 1, 1, 140u, CANVAS1_BLACK);
+    ugui_vlist(rd, &r->ui_ctx, box, (int)r->vault.vis_count, row_h,
+               &r->sidebar_scroll, reader_draw_vault_row_cb, r);
+}
+#endif
 
 static bool reader_tap_act(uint8_t rid, int client_x, int client_y);
 
@@ -1059,15 +1238,15 @@ uint8_t reader_active_instance(void) {
     return s_active_reader_rid;
 }
 
-static uint16_t reader_hit(const reader_state_t *r, int x, int y, int *link);
+static uint16_t reader_hit(const reader_state_t *r, int x, int y, int *link, int16_t *idx_out);
 
 /* Arms what a tap there would act on (reader_hit()): nothing on a link. */
 void reader_press(uint8_t rid, int client_x, int client_y) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
     reader_state_t *r = &s_readers[rid];
     int link;
-    bool changed = reader_hit(r, client_x, client_y, &link) ? ugui_arm(&r->ui_ctx, client_x, client_y)
-                                                            : ugui_disarm(&r->ui_ctx);
+    bool changed = reader_hit(r, client_x, client_y, &link, NULL) ? ugui_arm(&r->ui_ctx, client_x, client_y)
+                                                                  : ugui_disarm(&r->ui_ctx);
     if (changed) reader_redraw_bar(rid);
 }
 
@@ -1101,12 +1280,12 @@ static int reader_link_at(const reader_state_t *r, int x, int y) {
 /* What is under a finger at (x, y), in this order: a button as drawn, a
  * link as drawn, a button's grown touch area. So a button is easy to hit
  * where nothing else is, and a link just under the bar stays the link's. */
-static uint16_t reader_hit(const reader_state_t *r, int x, int y, int *link) {
-    uint16_t hit = ugui_hit_test_drawn(&r->ui_ctx, x, y, NULL);
+static uint16_t reader_hit(const reader_state_t *r, int x, int y, int *link, int16_t *idx_out) {
+    uint16_t hit = ugui_hit_test_drawn(&r->ui_ctx, x, y, idx_out);
     *link = -1;
     if (hit) return hit;
     *link = reader_link_at(r, x, y);
-    return *link >= 0 ? 0 : ugui_hit_test(&r->ui_ctx, x, y, NULL);
+    return *link >= 0 ? 0 : ugui_hit_test(&r->ui_ctx, x, y, idx_out);
 }
 
 static bool reader_page_step(uint8_t rid, int dir) {
@@ -1201,7 +1380,34 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
     reader_state_t *r = &s_readers[rid];
 
     int link = -1;
-    uint16_t hit = reader_hit(r, client_x, client_y, &link);
+    int16_t hit_idx = -1;
+    uint16_t hit = reader_hit(r, client_x, client_y, &link, &hit_idx);
+#if READER_HAS_SIDEBAR
+    if (hit == READER_UI_FILES) {
+        reader_toggle_sidebar(rid);
+        return true;
+    }
+    if (hit == READER_UI_VAULT_ROW && hit_idx >= 0 && (uint32_t)hit_idx < r->vault.vis_count) {
+        uint16_t ei = r->vault.vis_map[hit_idx];
+        if (r->vault.entries[ei].is_dir) {
+            writer_vault_toggle_dir(&r->vault, (int)ei);
+            r->sidebar_sel = (int)ei;
+            reader_update_instance(rid);
+        } else {
+            char full[512];
+            writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
+            r->sidebar_sel = (int)ei;
+            int w = r->win_w > 0 ? r->win_w : 800;
+            if (!reader_sidebar_is_docked(r, w)) {
+                r->sidebar_open = false;
+            }
+            if (reader_open_internal(rid, full, true)) {
+                reader_update_instance(rid);
+            }
+        }
+        return true;
+    }
+#endif
     if (hit == READER_UI_BACK) {
         (void)reader_back_instance(rid);
         return true;
@@ -1298,6 +1504,11 @@ static void reader_key(uint8_t rid, uint32_t key, uint8_t mods) {
         return;
     }
     switch (key) {
+#if READER_HAS_SIDEBAR
+    case 0x02: /* Ctrl+B: toggle files sidebar */
+        reader_toggle_sidebar(rid);
+        return;
+#endif
     case 0x08: case '?': case 'h':
         reader_open_instance(rid, vfs_volume_mounted("nvme0") ? "/nvme0/help/reader.md" : "/sd0/help/reader.md");
         reader_update_instance(rid);
@@ -1419,6 +1630,18 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
             reader_redraw_bar(rid);
         return;
     case WIN_EV_DRAG:
+#if READER_HAS_SIDEBAR
+        if (rid < READER_MAX_INSTANCES && s_readers[rid].active && s_readers[rid].sidebar_open &&
+            !s_readers[rid].fullscreen) {
+            int w = s_readers[rid].win_w > 0 ? s_readers[rid].win_w : 800;
+            if (ev->x >= 0 && ev->x < reader_sidebar_width(&s_readers[rid], w)) {
+                s_readers[rid].sidebar_scroll -= ev->dy;
+                if (s_readers[rid].sidebar_scroll < 0) s_readers[rid].sidebar_scroll = 0;
+                reader_update_instance(rid);
+                return;
+            }
+        }
+#endif
         reader_drag(ev->dy);
         return;
     case WIN_EV_DRAG_END:
@@ -1430,6 +1653,20 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
         reader_drag_end(ev->dy, ev->key);
         return;
     case WIN_EV_SCROLL:
+#if READER_HAS_SIDEBAR
+        if (rid < READER_MAX_INSTANCES && s_readers[rid].active && s_readers[rid].sidebar_open &&
+            !s_readers[rid].fullscreen) {
+            int w = s_readers[rid].win_w > 0 ? s_readers[rid].win_w : 800;
+            if (ev->x >= 0 && ev->x < reader_sidebar_width(&s_readers[rid], w)) {
+                int step = (ev->flags & WIN_EVF_WHEEL) ? -(int)ev->dy * 3 * 20 * (int)CHROME_SCALE
+                                                       : (ev->dy > 0 ? -120 : 120);
+                s_readers[rid].sidebar_scroll += step;
+                if (s_readers[rid].sidebar_scroll < 0) s_readers[rid].sidebar_scroll = 0;
+                reader_update_instance(rid);
+                return;
+            }
+        }
+#endif
         if (rid < READER_MAX_INSTANCES && s_readers[rid].fullscreen &&
             !s_readers[rid].toc_mode && !(ev->flags & WIN_EVF_WHEEL) && ev->dy > 60) {
             reader_set_fullscreen(rid, false);
@@ -1607,14 +1844,20 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
     /* Dimmed when they cannot act: Back with no history and no contents
      * view open, Top at the top. Contents is not a lit toggle (inverted is
      * the finger's): while the contents view is open it says Close. */
-    ugui_rect_t b_back = { .x = (int16_t)pad_x, .y = (int16_t)btn_y, .w = (int16_t)(58 * sc), .h = (int16_t)btn_h };
+    int lx = pad_x;
+#if READER_HAS_SIDEBAR
+    ugui_rect_t b_files = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(44 * sc), .h = (int16_t)btn_h };
+    ugui_toolbar_button(&surf, &r->ui_ctx, b_files, "Files", READER_UI_FILES, r->sidebar_open);
+    lx = b_files.x + b_files.w + gap;
+#endif
+    ugui_rect_t b_back = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(54 * sc), .h = (int16_t)btn_h };
     if (!r->toc_mode && r->history_depth <= 0) ugui_disable_next(&r->ui_ctx, 1);
     ugui_toolbar_button(&surf, &r->ui_ctx, b_back, "< Back", READER_UI_BACK, false);
 
     ugui_rect_t b_toc = {
         .x = (int16_t)(b_back.x + b_back.w + gap),
         .y = (int16_t)btn_y,
-        .w = (int16_t)(72 * sc),
+        .w = (int16_t)(68 * sc),
         .h = (int16_t)btn_h,
     };
     ugui_toolbar_button(&surf, &r->ui_ctx, b_toc, r->toc_mode ? "Close" : "Contents", READER_UI_CONTENTS, false);
@@ -1752,9 +1995,24 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
     /* Fill background */
     rdraw_fill(&rd, 0, 0, w - 1, h - 1, READER_BG_GRAY8, CANVAS1_WHITE);
 
-    if (strip && (!r->active || !r->path[0])) { r->strip_failed = true; return; }
+    if (strip && (!r->active || (!r->path[0]
+#if READER_HAS_SIDEBAR
+        && !r->sidebar_open
+#endif
+        ))) { r->strip_failed = true; return; }
     if (!r->active || !r->path[0]) {
-        rdraw_serif_text(&rd, READER_MARGIN_X, bar_h + 16 * sc, "No document loaded. Use 'reader <file.md>' to open.", 51, false, false);
+        int msg_x = READER_MARGIN_X;
+#if READER_HAS_SIDEBAR
+        msg_x += reader_content_x0(r, w);
+        if (r->active && r->sidebar_open) {
+            rdraw_serif_text(&rd, msg_x, bar_h + 16 * sc, "Select a book or document from the Files pane.", 46, false, false);
+            if (!r->fullscreen) reader_draw_sidebar(r, &rd, w, h);
+            draw_reader_action_bar(r, &rd, w, h);
+            s_reader_seq[rid]++;
+            return;
+        }
+#endif
+        rdraw_serif_text(&rd, msg_x, bar_h + 16 * sc, "No document loaded. Use 'reader <file.md>' to open.", 51, false, false);
         draw_reader_action_bar(r, &rd, w, h);
         return;
     }
@@ -1796,8 +2054,13 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
         file_size = vfs_fstat(fd, &st) == 0 ? (uint32_t)st.size : 0xffffffffu;
     }
 
-    int margin_x = READER_MARGIN_X;
-    int max_w = w - 2 * margin_x;
+#if READER_HAS_SIDEBAR
+    int content_x0 = reader_content_x0(r, w);
+#else
+    int content_x0 = 0;
+#endif
+    int margin_x = content_x0 + READER_MARGIN_X;
+    int max_w = (w - content_x0) - 2 * READER_MARGIN_X;
     if (max_w < 60) max_w = 60;
 
     int doc_y = bar_h + 12 * sc;
@@ -1811,6 +2074,7 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
         .line_h = READER_LINE_H,
         .math_scale = reader_math_scale(),
         .is_hidpi = READER_IS_HIDPI,
+        .has_aa = (r->aa_buf != NULL),
         .margin_x = margin_x,
         .max_w = max_w,
         .scroll_y = scroll_y,
@@ -2082,6 +2346,9 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
     }
     if (!r->fullscreen) {
         draw_reader_scrollbar(r, &rd, w, h);
+#if READER_HAS_SIDEBAR
+        if (r->sidebar_open) reader_draw_sidebar(r, &rd, w, h);
+#endif
         draw_reader_action_bar(r, &rd, w, h);
     }
     r->drawn_scroll_y = r->scroll_y;
@@ -2112,6 +2379,9 @@ static bool reader_scroll_step(uint8_t rid, const canvas1_t *c, int w, int h) {
     }
     if (dy == 0) return true;
     if (r->drawn_scroll_y < 0 || !r->cp_valid || r->cp_w != w || !READER_CP_TSIZE_OK(r) || r->toc_mode || !c ||
+#if READER_HAS_SIDEBAR
+        r->sidebar_open ||
+#endif
         dy >= area || -dy >= area || (r->aa_buf && (w > r->aa_w || h > r->aa_h)))
         return false;
     /* Rows y <- y + dy, front to back for dy > 0 and back to front otherwise. */

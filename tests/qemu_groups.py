@@ -243,7 +243,19 @@ def launcher_files_by_keys(session: Session) -> Result:
     confirmed. The shortcuts put back to the defaults after."""
     name = "Launcher By Keys: Files To A Document, Shortcut Added And Removed (77.2)"
     _only_terminal(session)
-    session.send_and_expect("shortcuts reset", r"shortcuts: ok", timeout=10.0)
+    ok, log = session.send_and_expect("shortcuts reset", r"shortcuts: ok, (\d+)", timeout=10.0)
+    m0 = re.search(r"shortcuts: ok, (\d+)", log)
+    if not ok or not m0:
+        return name, False, f"shortcuts reset:\n{log}"
+    n0 = int(m0.group(1))
+    ok, sc_log = session.send_and_expect("shortcuts", r"lsh> ", timeout=10.0)
+    if not ok or "Reader" not in sc_log or "Writer" not in sc_log:
+        return name, False, f"default shortcuts missing Reader/Writer:\n{sc_log}"
+    ok, ls_log = session.send_and_expect("ls /sd0", r"lsh> ", timeout=10.0)
+    if not ok or "Books" not in ls_log or "Notes" not in ls_log:
+        return name, False, f"/sd0 missing Books/Notes:\n{ls_log}"
+    moves = " ".join(["down"] * (n0 // 8) + ["right"] * (n0 % 8))
+    move_count = (n0 // 8) + (n0 % 8)
     ok, log = _steps(session, [
         ("launcher", r"launcher: (opened|focused)"),
         ("key ctrl-tab tab", r"key: 2 sent"), ("launcher status", r"face Files"),
@@ -254,12 +266,12 @@ def launcher_files_by_keys(session: Session) -> Result:
         ("ribbon", r"Reader [^\n]*\*"),
         ("key cmd-space", r"key: 1 sent"), ("launcher status", r'focus: file \d+ "shell\.md"'),
         ("key shift-enter", r"key: 1 sent"), ("launcher status", r"sheet: shell\.md: [^\n]*\[2\] Add to Shortcuts"),
-        ("key down down enter", r"key: 3 sent"), ("shortcuts", r"shortcuts: ok, 7[^$]*/sd0/help/shell\.md"),
+        ("key down down enter", r"key: 3 sent"), ("shortcuts", rf"shortcuts: ok, {n0 + 1}[^$]*/sd0/help/shell\.md"),
         ("key ctrl-tab", r"key: 1 sent"), ("launcher status", r'focus: shortcut 0'),
-        ("key right right right right right right", r"key: 6 sent"), ("launcher status", r'focus: shortcut 6'),
+        (f"key {moves}", rf"key: {move_count} sent"), ("launcher status", rf'focus: shortcut {n0}'),
         ("key m", r"key: 1 sent"), ("launcher status", r"sheet: [^\n]*\[2\] Remove"),
         ("key down down enter", r"key: 3 sent"), ("launcher status", r"alert: Remove the shortcut\?"),
-        ("key enter", r"key: 1 sent"), ("shortcuts", r"shortcuts: ok, 6\r?\n"),
+        ("key enter", r"key: 1 sent"), ("shortcuts", rf"shortcuts: ok, {n0}\r?\n"),
     ])
     session.send_and_expect("shortcuts reset", r"shortcuts: ok", timeout=10.0)
     session.send_and_expect("launcher close", r"launcher: closed", timeout=10.0)
@@ -337,6 +349,11 @@ def launcher_by_mouse(session: Session) -> Result:
     name = "Mouse: Hover, Click, Context Menu, Wheel Under The Pointer (71.7 ms)"
     _only_terminal(session)
     session.send_and_expect("shortcuts reset", r"shortcuts: ok", timeout=10.0)
+    ok, sc_log = session.send_and_expect("shortcuts", r"\[(\d+)\] doc\s+Help\b", timeout=10.0)
+    hm = re.search(r"\[(\d+)\] doc\s+Help\b", sc_log)
+    if not ok or not hm:
+        return name, False, f"Help shortcut not found in:\n{sc_log}"
+    help_idx = int(hm.group(1))
     ok, log = session.send_and_expect("launcher", r"launcher: (opened|focused)", timeout=10.0)
     if not ok:
         return name, False, log
@@ -344,11 +361,11 @@ def launcher_by_mouse(session: Session) -> Result:
     if "face Files" in log:
         session.send_and_expect("key ctrl-tab", r"key: 1 sent", timeout=10.0)
         hits, log = _launcher_hits(session)
-    help_tile = next((k for k in hits if k[0] == 10 and k[1] == 4), None)       # Settings, Terminal, Chess, Moonbase, Help
+    help_tile = next((k for k in hits if k[0] == 10 and k[1] == help_idx), None)
     if not help_tile:
-        return name, False, f"no fifth shortcut tile in:\n{log}"
+        return name, False, f"no Help shortcut tile (index {help_idx}) in:\n{log}"
     hx, hy = hits[help_tile]
-    steps = [(f"ms move {hx} {hy}", r"ms: moved"), ("launcher status", r"hover: id 10 index 4"),
+    steps = [(f"ms move {hx} {hy}", r"ms: moved"), ("launcher status", rf"hover: id 10 index {help_idx}"),
              (f"ms click {hx} {hy} right", r"ms: right click"), ("launcher status", r"sheet: Help"),
              (f"ms click {hx} {hy}", r"ms: left click"), ("launcher status", r"launcher: open"),
              (f"ms click {hx} {hy}", r"ms: left click"), ("launcher status", r"launcher: open"),

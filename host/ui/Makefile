@@ -35,6 +35,7 @@ COMMON_SRCS := \
 	$(ROOT)/kernel/zlib.c
 
 READER_SRCS := $(COMMON_SRCS) \
+	$(ROOT)/drivers/writer_vault.c \
 	$(ROOT)/drivers/reader_view.c \
 	main_reader.c
 
@@ -90,6 +91,16 @@ test: all
 	@mkdir -p $(OBJ_DIR)/tmp_vault/sub
 	@printf '# Index\n\nSee [sub note](sub/note2.md).\n' > $(OBJ_DIR)/tmp_vault/index.md
 	@printf '# Note 2\n\nBack to [[index]].\n' > $(OBJ_DIR)/tmp_vault/sub/note2.md
+	@echo "=== Testing lugal-writer live initial render & Down/PgDn nav (tab5) ==="
+	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+		./bin/lugal-writer --profile tab5 --mode live --test-frames 1 \
+		--screenshot $(OBJ_DIR)/wshell_tab5.ppm $(ROOT)/doc/user/shell.md || exit 1
+	@python3 -c 'd=open("$(OBJ_DIR)/wshell_tab5.ppm","rb").read().split(b"\n",3); w,h=map(int,d[1].split()); px=d[3]; ink=sum(1 for y in range(80,400) for x in range(0,w*3,3) if px[y*w*3+x]<230); assert ink>10000, f"shell.md live ink too low: {ink}"' || exit 1
+	@echo "=== Testing lugal-reader directory file-pane (tab5) ==="
+	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+		./bin/lugal-reader --profile tab5 --test-frames 2 \
+		--screenshot $(OBJ_DIR)/rdir_tab5.ppm $(ROOT)/doc/user || exit 1
+	@test -s $(OBJ_DIR)/rdir_tab5.ppm || exit 1
 	@echo "=== Testing lugal-writer --smoke-vault (tab5) ==="
 	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
 		./bin/lugal-writer --profile tab5 --test-frames 2 --smoke-vault \

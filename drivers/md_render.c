@@ -66,7 +66,7 @@ int md_render_serif_text(const md_render_cfg_t *cfg, int x, int y,
 
 int md_render_mono_cell_w(const md_render_cfg_t *cfg) {
     if (!cfg) return 8;
-    if (cfg->face && cfg->surf && cfg->surf->aa_fb) {
+    if (cfg->face && (cfg->has_aa || (cfg->surf && cfg->surf->aa_fb))) {
         int cw = (cfg->face->h + 1) / 2;
         return cw > 0 ? cw : (cfg->is_hidpi ? 16 : 8);
     }
@@ -622,7 +622,7 @@ void md_render_line(const md_render_cfg_t *cfg, const md_line_t *md,
     }
 
     case MD_LINE_CODE_TOGGLE:
-        *inout_doc_y += (cfg->face && cfg->surf && cfg->surf->aa_fb)
+        *inout_doc_y += (cfg->face && (cfg->has_aa || (cfg->surf && cfg->surf->aa_fb)))
                             ? (line_h / 2)
                             : (cfg->is_hidpi ? 16 : 8);
         break;
@@ -630,7 +630,7 @@ void md_render_line(const md_render_cfg_t *cfg, const md_line_t *md,
     case MD_LINE_CODE_TEXT: {
         int cw = md_render_mono_cell_w(cfg);
         int pad_x = cfg->is_hidpi ? 16 : 12;
-        int code_h = (cfg->face && cfg->surf && cfg->surf->aa_fb)
+        int code_h = (cfg->face && (cfg->has_aa || (cfg->surf && cfg->surf->aa_fb)))
                          ? line_h
                          : (cfg->is_hidpi ? 34 : 16);
         if (draw && screen_y + code_h >= 0 && screen_y < h) {

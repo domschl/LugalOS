@@ -16,16 +16,21 @@
 #if defined(CONFIG_BOARD_ESP32C6) || (defined(CONFIG_BOARD_RP2350) && !defined(CONFIG_LCD_PCLK_GPIO))
 #define WRITER_VAULT_MAX_ENTRIES 0u
 #elif defined(CONFIG_BOARD_RP2350)
-#define WRITER_VAULT_MAX_ENTRIES 256u
+#define WRITER_VAULT_MAX_ENTRIES 512u
 #elif defined(CONFIG_BOARD_ESP32P4)
-#define WRITER_VAULT_MAX_ENTRIES 1024u
+#define WRITER_VAULT_MAX_ENTRIES 2048u
 #elif defined(CONFIG_BOARD_VISIONFIVE2) || defined(LUGALOS_HOST_UI) || defined(LUGALOS_HOST_TEST)
-#define WRITER_VAULT_MAX_ENTRIES 4096u
+#define WRITER_VAULT_MAX_ENTRIES 8192u
 #else
-#define WRITER_VAULT_MAX_ENTRIES 256u
+#define WRITER_VAULT_MAX_ENTRIES 512u
 #endif
 
 #define WRITER_VAULT_MAX_DEPTH 8
+
+typedef enum {
+    VAULT_FILTER_NOTES  = 0,
+    VAULT_FILTER_READER = 1,
+} writer_vault_filter_t;
 
 typedef struct {
     char     rel_path[192];
@@ -34,7 +39,10 @@ typedef struct {
     uint8_t  is_dir;
     uint8_t  expanded;
     uint8_t  visible;
+    uint8_t  scanned;
     int16_t  parent_idx;
+    int16_t  first_child;
+    int16_t  next_sibling;
 } writer_vault_entry_t;
 
 typedef struct {
@@ -48,13 +56,17 @@ typedef struct {
     uint32_t              vis_count;
     uint32_t              vis_pages;
 
+    int16_t               first_root;
+    uint8_t               filter_mode;
     bool                  active;
 } writer_vault_t;
 
 bool writer_vault_init(writer_vault_t *v);
 void writer_vault_free(writer_vault_t *v);
+void writer_vault_set_filter(writer_vault_t *v, writer_vault_filter_t mode);
 
 bool writer_vault_scan(writer_vault_t *v, const char *root_dir);
+bool writer_vault_ensure_all_scanned(writer_vault_t *v);
 void writer_vault_rebuild_visible(writer_vault_t *v);
 bool writer_vault_toggle_dir(writer_vault_t *v, int entry_idx);
 
