@@ -146,10 +146,11 @@ Resource limits should be derived from platform capabilities rather than fixed m
 * Extract `drivers/md_render.c` and `drivers/include/drivers/md_render.h` from `drivers/reader_view.c` (including grouped multi-row GFM tables and display-math blocks), and refactor `reader_view.c` to use it.
 * **Acceptance**: `tests/test_markdown.py` and `tests/hw/lcdterm_shots.py` produce identical output to baseline; RP2350 builds show reduced PSRAM usage and zero SRAM growth.
 
-### 85.2 — Linux SDL3 Host Runner (`host/ui/`) for `reader` & `writer`
+### 85.2 — Linux SDL3 Host Runner (`host/ui/`) for `reader` & `writer` [DONE]
 * Implement `host/ui/` (`view_ops_t` + `ugui` + POSIX VFS + SDL3 display/event/clipboard shim) with `--profile rp2350|lcd7b|tab5|vf2` and ASan/UBSan build target.
 * Bring up `lugal-reader` natively on Linux rendering `.md`, `.gmi`, `.epub`, tables, LaTeX math, and `.ttf` fonts.
 * **Acceptance**: `lugal-reader` runs cleanly on Linux under ASan/UBSan across all 4 hardware profiles (including 1-bpp RP2350 and 2× HiDPI Tab5) with zero leaks or UB.
+  * *Verified*: `make -C host/ui test` passes all 4 profiles (`rp2350`, `lcd7b`, `tab5`, `vf2`) under `SDL_VIDEO_DRIVER=dummy` + `ASAN_OPTIONS=detect_leaks=1:abort_on_error=1` with non-blank PPM screenshots; 6 affected presets (`esp32p4-tab5`, `esp32p4-lcd7b`, `visionfive2`, `rp2350-terminal`, `rv32`, `rv64`) build cleanly; `python3 tests/quick.py reader screen settings` 10/10 on `rv32`; `sizereport.py --check` (`esp32p4-tab5`, `rp2350-terminal`) and `racescan.py --check` pass.
 
 ### 85.3 — `writer` Core Engine & Block-Level Live Preview (Developed on SDL3 Host)
 * Implement `drivers/writer_doc.c` (UTF-8 buffer, `writer_doc_replace()`, undo/redo ring, block indexer) and `drivers/writer_view.c` (raw active block editor, caret/selection, soft wrap, dirty-band redraw, scroll anchoring, `(x, y) <-> byte_offset` hit-testing, toolbar, save).

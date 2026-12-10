@@ -26,7 +26,7 @@
 #define UGUI_TTF_SUPPORT 0
 #endif
 
-#if defined(CONFIG_BOARD_TAB5)
+#if defined(CONFIG_BOARD_TAB5) || defined(LUGALOS_HOST_UI)
 #define UGUI_HAS_NOTO_FONTS 1
 #else
 #define UGUI_HAS_NOTO_FONTS 0
@@ -728,6 +728,31 @@ static int raw_text_serif(const ugui_surface_t *s, int x, int y, const char *str
 
 /* The pair this build's panels use, and only that pair linked: 13 / 24 px
  * around a 1x panel's 16, 24 / 40 px around a 2x panel's 32. */
+#if defined(LUGALOS_HOST_UI)
+extern bool host_is_hidpi(void);
+static const ugui_face_t k_small_1x = { 13, 7, font_serif13_widths, &font_serif13_aa[0][0][0], false };
+static const ugui_face_t k_large_1x = { 24, 12, font_serif24_widths, &font_serif24_aa[0][0][0], false };
+static const ugui_face_t k_small_2x = { 24, 12, font_serif24_widths, &font_serif24_aa[0][0][0], false };
+static const ugui_face_t k_large_2x = { 40, 20, font_serif40_widths, &font_serif40_aa[0][0][0], false };
+static const ugui_face_t k_ttf_small_1x = { 13, 0, NULL, NULL, true };
+static const ugui_face_t k_ttf_med_1x   = { 16, 0, NULL, NULL, true };
+static const ugui_face_t k_ttf_large_1x = { 24, 0, NULL, NULL, true };
+static const ugui_face_t k_ttf_small_2x = { 24, 0, NULL, NULL, true };
+static const ugui_face_t k_ttf_med_2x   = { 32, 0, NULL, NULL, true };
+static const ugui_face_t k_ttf_large_2x = { 40, 0, NULL, NULL, true };
+
+const ugui_face_t *ugui_face(int size) {
+    bool hi = host_is_hidpi();
+    if (ttf_cache_ensure_default()) {
+        if (size == 0) return hi ? &k_ttf_small_2x : &k_ttf_small_1x;
+        if (size == 2) return hi ? &k_ttf_large_2x : &k_ttf_large_1x;
+        return hi ? &k_ttf_med_2x : &k_ttf_med_1x;
+    }
+    if (size == 0) return hi ? &k_small_2x : &k_small_1x;
+    if (size == 2) return hi ? &k_large_2x : &k_large_1x;
+    return NULL;
+}
+#else
 #if defined(UGUI_BITMAP_SERIF_FACES) && defined(CONFIG_FONT_CELL_W) && (CONFIG_FONT_CELL_W == 16)
 static const ugui_face_t k_small = { 24, 12, font_serif24_widths, &font_serif24_aa[0][0][0], false };
 static const ugui_face_t k_large = { 40, 20, font_serif40_widths, &font_serif40_aa[0][0][0], false };
@@ -766,6 +791,7 @@ const ugui_face_t *ugui_face(int size) {
 #endif
     return NULL;
 }
+#endif
 
 const ugui_face_t *ugui_face_px(int px) {
 #if defined(UGUI_TEXT_SIZES) && UGUI_TTF_SUPPORT

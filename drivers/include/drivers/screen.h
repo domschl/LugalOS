@@ -54,7 +54,12 @@
  * CANVAS output still lands in the shadow, and a narrower window keeps each
  * row's left part. */
 
+#if defined(LUGALOS_HOST_UI)
+extern int host_chrome_scale(void);
+#define CHROME_SCALE         host_chrome_scale()
+#else
 #define CHROME_SCALE         ((FONT_CELL_W == 16u) ? 2 : 1)
+#endif
 #define SCREEN_MENU_H        (20 * CHROME_SCALE)
 #define SCREEN_TILE_Y        (22 * CHROME_SCALE)
 #define SCREEN_TITLEBAR_H    (17 * CHROME_SCALE)

@@ -11,7 +11,7 @@
 #include "drivers/latex_layout.h"
 #include "drivers/font_math.h"
 #include "drivers/font_serif.h"
-#if defined(CONFIG_FONT_HIDPI) || (defined(CONFIG_FONT_CELL_H) && (CONFIG_FONT_CELL_H == 32)) || defined(CONFIG_BOARD_VISIONFIVE2) || defined(LUGALOS_HOST_TEST)
+#if defined(CONFIG_FONT_HIDPI) || (defined(CONFIG_FONT_CELL_H) && (CONFIG_FONT_CELL_H == 32)) || defined(CONFIG_BOARD_VISIONFIVE2) || defined(LUGALOS_HOST_TEST) || defined(LUGALOS_HOST_UI)
 #include "drivers/font_noto_serif.h"
 #define MATH_USE_HIDPI 1
 #else

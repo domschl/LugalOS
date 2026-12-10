@@ -246,7 +246,11 @@ static inline bool lcdterm_focused_window(uint8_t *type, uint8_t *id) { return r
 static inline bool lcdterm_room(int *windows, int *canvases) { (void)windows; (void)canvases; return false; }
 static inline bool lcdterm_osk_rect(int *x0, int *y0, int *w, int *h) { (void)x0; (void)y0; (void)w; (void)h; return false; }
 static inline void lcdterm_pointer_changed(void) { }
+#if defined(LUGALOS_HOST_UI)
+unsigned lcdterm_dpi(void);
+#else
 static inline unsigned lcdterm_dpi(void) { return 0; }
+#endif
 /* No panel: the RAM screen's windows (drivers/ramscreen.h). */
 static inline bool lcdterm_window_at(int x, int y, uint8_t *type, uint8_t *id, int *cx, int *cy) {
     return ramscreen_window_at(x, y, type, id, cx, cy);

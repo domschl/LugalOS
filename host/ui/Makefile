@@ -1,0 +1,73 @@
+# host/ui/Makefile — Host SDL3 UI runners for LugalOS Reader (& Writer)
+
+ROOT := ../..
+CC ?= gcc
+CFLAGS := -std=c11 -O2 -g -Wall -Wextra -Werror \
+          -Wno-unused-function -Wno-format-truncation -Wno-stringop-truncation \
+          -DLUGALOS_HOST_UI=1 \
+          -fsanitize=address,undefined -fno-omit-frame-pointer \
+          -I. -I$(ROOT) -I$(ROOT)/drivers/include -I$(ROOT)/kernel/include \
+          -I$(ROOT)/fs/include -I$(ROOT)/net/include \
+          $(shell pkg-config --cflags sdl3)
+
+LDFLAGS := -fsanitize=address,undefined $(shell pkg-config --libs sdl3) -lm
+
+COMMON_SRCS := \
+	host_platform.c \
+	host_sdl3.c \
+	$(ROOT)/drivers/canvas1.c \
+	$(ROOT)/drivers/font8x16.c \
+	$(ROOT)/drivers/font_math.c \
+	$(ROOT)/drivers/font_noto_mono.c \
+	$(ROOT)/drivers/font_noto_serif.c \
+	$(ROOT)/drivers/font_serif.c \
+	$(ROOT)/drivers/font_serif_faces.c \
+	$(ROOT)/drivers/latex_layout.c \
+	$(ROOT)/drivers/md_render.c \
+	$(ROOT)/drivers/ttf.c \
+	$(ROOT)/drivers/ttf_cache.c \
+	$(ROOT)/drivers/ttf_ot.c \
+	$(ROOT)/drivers/ugui.c \
+	$(ROOT)/fs/epub.c \
+	$(ROOT)/fs/gemtext.c \
+	$(ROOT)/fs/latex_math.c \
+	$(ROOT)/fs/markdown.c \
+	$(ROOT)/kernel/zlib.c
+
+READER_SRCS := $(COMMON_SRCS) \
+	$(ROOT)/drivers/reader_view.c \
+	main_reader.c
+
+OBJ_DIR := build
+READER_OBJS := $(patsubst %.c,$(OBJ_DIR)/%.o,$(subst $(ROOT)/,repo/,$(READER_SRCS)))
+
+.PHONY: all clean test
+
+all: bin/lugal-reader
+
+bin/lugal-reader: $(READER_OBJS)
+	@mkdir -p bin
+	$(CC) $(READER_OBJS) -o $@ $(LDFLAGS)
+
+$(OBJ_DIR)/repo/%.o: $(ROOT)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJ_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+test: all
+	@mkdir -p $(OBJ_DIR)
+	@for p in rp2350 lcd7b tab5 vf2; do \
+		echo "=== Testing lugal-reader profile $$p ==="; \
+		SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+			./bin/lugal-reader --profile $$p --test-frames 2 \
+			--screenshot $(OBJ_DIR)/shot_$$p.ppm \
+			$(ROOT)/doc/user/cas.md || exit 1; \
+		test -s $(OBJ_DIR)/shot_$$p.ppm || exit 1; \
+	done
+	@echo "PASS: all 4 profiles rendered with ASan/UBSan/LSan"
+
+clean:
+	rm -rf $(OBJ_DIR) bin

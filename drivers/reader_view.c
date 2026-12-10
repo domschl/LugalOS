@@ -76,7 +76,13 @@
 #endif
 #endif
 
-#if defined(CONFIG_FONT_HIDPI) || (defined(CONFIG_FONT_CELL_H) && (CONFIG_FONT_CELL_H == 32))
+#if defined(LUGALOS_HOST_UI)
+extern bool host_is_hidpi(void);
+extern bool host_is_bilevel(void);
+#define READER_IS_HIDPI    host_is_hidpi()
+#define READER_MARGIN_X    (host_is_hidpi() ? 36 : 24)
+#define READER_LINE_H_BASE (host_is_hidpi() ? 30 : 18)
+#elif defined(CONFIG_FONT_HIDPI) || (defined(CONFIG_FONT_CELL_H) && (CONFIG_FONT_CELL_H == 32))
 #define READER_IS_HIDPI    1
 #define READER_MARGIN_X    36
 #define READER_LINE_H_BASE 30
@@ -550,6 +556,9 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
 #endif
 
 #if READER_HAS_AA
+#if defined(LUGALOS_HOST_UI)
+    if (!host_is_bilevel()) {
+#endif
     canvas1_t *c = get_reader_canvas(rid);
     if (r->aa_buf && c && (c->w > r->aa_w || c->h > r->aa_h)) {
         palloc_free(r->aa_buf, r->aa_pages);
@@ -571,6 +580,9 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
             r->aa_h = aa_h;
         }
     }
+#if defined(LUGALOS_HOST_UI)
+    }
+#endif
 #endif
     console_unlock();
     return true;
@@ -878,19 +890,20 @@ void reader_touch_fling_instance(uint8_t rid, int dy, uint32_t ms) {
 
     /* Moving finger up (dy < 0) scrolls down (positive scroll_y change).
      * Scaled for responsive, rapid fling speed with smooth inertia. */
-#if READER_IS_HIDPI
-    int v = -(dy * 110) / (int)ms;
-    if (v > 360) v = 360;
-    if (v < -360) v = -360;
-    if (v >= 0 && v < 24) v = 36;
-    if (v < 0 && v > -24) v = -36;
-#else
-    int v = -(dy * 70) / (int)ms;
-    if (v > 220) v = 220;
-    if (v < -220) v = -220;
-    if (v >= 0 && v < 16) v = 24;
-    if (v < 0 && v > -16) v = -24;
-#endif
+    int v;
+    if (READER_IS_HIDPI) {
+        v = -(dy * 110) / (int)ms;
+        if (v > 360) v = 360;
+        if (v < -360) v = -360;
+        if (v >= 0 && v < 24) v = 36;
+        if (v < 0 && v > -24) v = -36;
+    } else {
+        v = -(dy * 70) / (int)ms;
+        if (v > 220) v = 220;
+        if (v < -220) v = -220;
+        if (v >= 0 && v < 16) v = 24;
+        if (v < 0 && v > -16) v = -24;
+    }
 
     uint32_t start_presses = touch_press_count();
 
