@@ -130,7 +130,7 @@ Resource limits should be derived from platform capabilities rather than fixed m
 
 ## 2. Milestones
 
-### 85.0 — Preparations: Move Moonbase Assets & Redundant Bitmap Fonts to `/sd0`
+### 85.0 — Preparations: Move Moonbase Assets & Redundant Bitmap Fonts to `/sd0` [DONE]
 * **Moonbase Assets to `/sd0/games/moonbase.pak`**:
   * Add `user/moonbase/tools/pack_assets.py` to pack `user/moonbase/src/moon_sprites.c` (196,608 B) and `user/moonbase/src/moon_textures.c` (24,608 B) into a single `"MPAK"` binary with IEEE CRC-32 (`221,248` B total), staged to `sd_root/games/moonbase.pak` and excluded from 1 MB `flashfs.bin` in `tools/create_flash_fs.py`.
   * Add `user/moonbase/src/moon_assets_sd.c` (`MOONBASE_EXTERNAL_ASSETS`) to load `moonbase.pak` from `/nvme0/games/moonbase.pak` or `/sd0/games/moonbase.pak` into PSRAM (`palloc_pages_bulk()` + `BULK_BSS`) on `moon_platform_init()` and release on `moon_platform_shutdown()`, keeping host `user/moonbase/Makefile` compiled-in unchanged.
@@ -138,6 +138,7 @@ Resource limits should be derived from platform capabilities rather than fixed m
   * Gate `font_serif_faces.c` and its `k_small`/`k_large` bitmap tables behind `UGUI_BITMAP_SERIF_FACES` (enabled where `UGUI_TEXT_SIZES` is set and neither `CONFIG_BOARD_ESP32P4` nor `CONFIG_BOARD_VISIONFIVE2` is defined, so QEMU keeps its bitmap faces when `fonts/` is excluded from `lugalos_sd.img`).
   * Frees ~104 KB on Tab5 and ~37 KB on LCD-7B / VisionFive 2; if `/sd0/fonts/NotoSerif-Regular.ttf` is absent, `ugui_face()` falls back cleanly to the board's built-in medium serif face.
 * **Acceptance**: `lugalos-xip.bin` on `esp32p4-tab5` drops by ≥ 300 KB (and `esp32p4-lcd7b` by ≥ 250 KB); `make -C user/moonbase test`, `python3 tests/quick.py reader screen settings`, and `python3 tools/precommit.py` pass with zero SRAM regression.
+  * *Measured*: Tab5 `lugalos-xip.bin` `1,835,444 B` → `1,511,580 B` (`-323,864 B`, leaving `~454 KB` XIP headroom); LCD-7B `lugalos-xip.bin` `1,435,124 B`; VisionFive 2 ELF text `2,806,008 B` → `2,549,488 B`; `moonbase.pak` `221,248 B`; `+0 B` internal SRAM (`+16,553 B` `BULK_BSS` PSRAM on P4).
 
 ### 85.1 — Platform-Dependent View/Resource Limits & Shared `md_render` Extraction
 * Make `SCREEN_MAX_READERS`, compositor visible-view arrays (`drivers/dsi_esp32p4.c`, `drivers/dc8200_jh7110.c`), `READER_MAX_INSTANCES`, and view/buffer limits platform-dependent across `screen.h`, `reader_view.h`, and board configs (§0 table).

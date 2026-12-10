@@ -573,6 +573,20 @@ set(STORY_FILES
     ${CMAKE_CURRENT_SOURCE_DIR}/user/zmachine/games/zork2/zork2-mit.z3
     ${CMAKE_CURRENT_SOURCE_DIR}/user/zmachine/games/zork3/zork3-mit.z3)
 
+if(LUGALOS_ENABLE_MOONBASE AND (LUGALOS_TARGET STREQUAL "ESP32P4" OR LUGALOS_TARGET STREQUAL "VISIONFIVE2"))
+    list(APPEND SD_STAGE_COMMANDS
+        COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/user/moonbase/tools/pack_assets.py
+                --sprites ${CMAKE_CURRENT_SOURCE_DIR}/user/moonbase/src/moon_sprites.c
+                --textures ${CMAKE_CURRENT_SOURCE_DIR}/user/moonbase/src/moon_textures.c
+                --out ${SD_STAGE}/games/moonbase.pak)
+    set(MOONBASE_PAK_DEPS
+        ${CMAKE_CURRENT_SOURCE_DIR}/user/moonbase/tools/pack_assets.py
+        ${CMAKE_CURRENT_SOURCE_DIR}/user/moonbase/src/moon_sprites.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/user/moonbase/src/moon_textures.c)
+else()
+    set(MOONBASE_PAK_DEPS "")
+endif()
+
 # two forms of the same
 # image, and which one is built is the whole point of the milestone.
 #
@@ -617,6 +631,7 @@ add_custom_command(
             ${SD_ROOT_FILES}
             ${CAS_FILES}
             ${STORY_FILES}
+            ${MOONBASE_PAK_DEPS}
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/fonts/NotoSerif-Regular.ttf
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/fonts/Jomolhari-Regular.ttf
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/fonts/NotoSansMath-Regular.ttf
@@ -952,8 +967,6 @@ set(SOURCES
     drivers/screen.c
     drivers/canvas1.c
     drivers/font_serif.c
-    # the reader's other text sizes (77.1, tools/gen_serif_faces.py)
-    drivers/font_serif_faces.c
     drivers/font_noto_mono.c
     drivers/font_noto_serif.c
     drivers/font_math.c
@@ -1235,15 +1248,19 @@ if(LUGALOS_ENABLE_ZMACHINE)
         user/zmachine/zmap.c
         user/zmachine/zwrap.c)
 endif()
+if(NOT LUGALOS_TARGET STREQUAL "ESP32P4" AND NOT LUGALOS_TARGET STREQUAL "VISIONFIVE2")
+    # the reader's other text sizes (77.1, tools/gen_serif_faces.py); omitted on SD/TTF boards
+    list(APPEND SOURCES drivers/font_serif_faces.c)
+endif()
 if(LUGALOS_ENABLE_MOONBASE)
+    add_compile_definitions(MOONBASE_EXTERNAL_ASSETS=1)
     list(APPEND SOURCES
         user/moonbase/src/platform_p4.c
         user/moonbase/src/moon_fixed.c
         user/moonbase/src/moon_font8x16.c
         user/moonbase/src/moon_blitter.c
         user/moonbase/src/moon_grid.c
-        user/moonbase/src/moon_sprites.c
-        user/moonbase/src/moon_textures.c
+        user/moonbase/src/moon_assets_sd.c
         user/moonbase/src/moon_structures.c
         user/moonbase/src/moon_resources.c
         user/moonbase/src/moon_starship.c
@@ -1257,8 +1274,8 @@ if(LUGALOS_ENABLE_MOONBASE)
     set_source_files_properties(
         user/moonbase/src/platform_p4.c user/moonbase/src/moon_fixed.c
         user/moonbase/src/moon_font8x16.c user/moonbase/src/moon_blitter.c
-        user/moonbase/src/moon_grid.c user/moonbase/src/moon_sprites.c
-        user/moonbase/src/moon_textures.c user/moonbase/src/moon_structures.c
+        user/moonbase/src/moon_grid.c user/moonbase/src/moon_assets_sd.c
+        user/moonbase/src/moon_structures.c
         user/moonbase/src/moon_resources.c user/moonbase/src/moon_starship.c
         user/moonbase/src/moon_ui.c user/moonbase/src/moon_ambient.c
         user/moonbase/src/moon_cyber.c

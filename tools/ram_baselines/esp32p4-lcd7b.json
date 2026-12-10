@@ -16,12 +16,12 @@
     "user/ceres/src/platform_p4.c": 31896,
     "user/chess/src/chess_ui.c": 1852,
     "user/lisp/lisp.c": 1532288,
-    "user/moonbase/src/moon_textures.c": 32768,
+    "user/moonbase/src/moon_assets_sd.c": 49321,
     "user/moonbase/src/platform_p4.c": 41120
   },
   "bulk_per_subsystem": {
     "app:ceres": 31896,
-    "app:moonbase": 73888,
+    "app:moonbase": 90441,
     "chess": 1852,
     "display": 153016,
     "drivers": 36160,
@@ -29,7 +29,7 @@
     "lisp": 1532288,
     "selftest": 64
   },
-  "bulk_total": 1864524,
+  "bulk_total": 1881077,
   "heap_bytes": 360448,
   "heap_pages": 88,
   "per_file": {
@@ -182,7 +182,6 @@
     "user/moonbase/src/moon_cyber.c": 104,
     "user/moonbase/src/moon_game.c": 72,
     "user/moonbase/src/moon_structures.c": 14,
-    "user/moonbase/src/moon_textures.c": 1,
     "user/moonbase/src/platform_p4.c": 1364
   },
   "per_subsystem": {
@@ -192,7 +191,7 @@
     "app:cc": 462,
     "app:ceres": 2059,
     "app:ed": 100,
-    "app:moonbase": 2153,
+    "app:moonbase": 2152,
     "audio": 25381,
     "chess": 21396,
     "clock-app": 136,
@@ -218,5 +217,5 @@
     "vfs": 3727
   },
   "ram_code": 1806,
-  "total": 223605
+  "total": 223604
 }

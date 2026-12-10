@@ -12,6 +12,7 @@
 #include "moon_ambient.h"
 #include "moonbase.h"
 #include "moon_bench.h"
+#include "moon_sprites.h"
 
 #include "lugalos_config.h"
 #include "kernel/lock.h"
@@ -137,6 +138,10 @@ bool moon_platform_init(int width, int height, const char *title) {
     (void)height;
     (void)title;
 
+    if (!moon_assets_load()) {
+        return false;
+    }
+
 #if defined(CONFIG_BOARD_TAB5)
     s_scale = 2;
     s_width = MOON_PRESET_TAB5_W;   /* 1280 */
@@ -254,7 +259,10 @@ bool moon_platform_init(int width, int height, const char *title) {
  * queue and the console still holds key bytes), then give the terminal its canvas
  * back, and only then free the buffers the canvas pointed at. Safe to call twice. */
 void moon_platform_shutdown(void) {
-    if (!s_active) return;
+    if (!s_active) {
+        moon_assets_unload();
+        return;
+    }
     s_active = false;
 
     /* Stop the audio stream and mute the amplifier, unless another game
@@ -314,6 +322,7 @@ void moon_platform_shutdown(void) {
     if (lcdterm_is_double_buffered()) {
         lcdterm_sync_post();
     }
+    moon_assets_unload();
 }
 
 int moon_platform_get_width(void) {

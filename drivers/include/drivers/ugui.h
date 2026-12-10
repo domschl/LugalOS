@@ -367,6 +367,13 @@ ugui_rect_t ugui_action_sheet(const ugui_surface_t *s, ugui_ctx_t *ctx, const ch
 #define UGUI_TEXT_SIZES 1
 #endif
 
+/* Boards with SD/NVMe storage + TTF support load NotoSerif-Regular.ttf from
+ * /sd0/fonts/ and do not need the compiled-in Gentium bitmap faces; QEMU
+ * targets exclude fonts/ from lugalos_sd.img and keep the bitmap faces. */
+#if defined(UGUI_TEXT_SIZES) && !defined(CONFIG_BOARD_ESP32P4) && !defined(CONFIG_BOARD_VISIONFIVE2)
+#define UGUI_BITMAP_SERIF_FACES 1
+#endif
+
 typedef struct {
     uint8_t        h;           /* cell height, px */
     uint8_t        stride;      /* bytes a coverage row: ceil(h / 2) */

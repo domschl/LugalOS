@@ -728,22 +728,22 @@ static int raw_text_serif(const ugui_surface_t *s, int x, int y, const char *str
 
 /* The pair this build's panels use, and only that pair linked: 13 / 24 px
  * around a 1x panel's 16, 24 / 40 px around a 2x panel's 32. */
-#if defined(UGUI_TEXT_SIZES) && defined(CONFIG_FONT_CELL_W) && (CONFIG_FONT_CELL_W == 16)
+#if defined(UGUI_BITMAP_SERIF_FACES) && defined(CONFIG_FONT_CELL_W) && (CONFIG_FONT_CELL_W == 16)
 static const ugui_face_t k_small = { 24, 12, font_serif24_widths, &font_serif24_aa[0][0][0], false };
 static const ugui_face_t k_large = { 40, 20, font_serif40_widths, &font_serif40_aa[0][0][0], false };
-#if UGUI_TTF_SUPPORT
+#elif defined(UGUI_BITMAP_SERIF_FACES)
+static const ugui_face_t k_small = { 13, 7, font_serif13_widths, &font_serif13_aa[0][0][0], false };
+static const ugui_face_t k_large = { 24, 12, font_serif24_widths, &font_serif24_aa[0][0][0], false };
+#endif
+
+#if defined(UGUI_TEXT_SIZES) && UGUI_TTF_SUPPORT && defined(CONFIG_FONT_CELL_W) && (CONFIG_FONT_CELL_W == 16)
 static const ugui_face_t k_ttf_small = { 24, 0, NULL, NULL, true };
 static const ugui_face_t k_ttf_med   = { 32, 0, NULL, NULL, true };
 static const ugui_face_t k_ttf_large = { 40, 0, NULL, NULL, true };
-#endif
-#elif defined(UGUI_TEXT_SIZES)
-static const ugui_face_t k_small = { 13, 7, font_serif13_widths, &font_serif13_aa[0][0][0], false };
-static const ugui_face_t k_large = { 24, 12, font_serif24_widths, &font_serif24_aa[0][0][0], false };
-#if UGUI_TTF_SUPPORT
+#elif defined(UGUI_TEXT_SIZES) && UGUI_TTF_SUPPORT
 static const ugui_face_t k_ttf_small = { 13, 0, NULL, NULL, true };
 static const ugui_face_t k_ttf_med   = { 16, 0, NULL, NULL, true };
 static const ugui_face_t k_ttf_large = { 24, 0, NULL, NULL, true };
-#endif
 #endif
 
 const ugui_face_t *ugui_face(int size) {
@@ -755,8 +755,12 @@ const ugui_face_t *ugui_face(int size) {
         return &k_ttf_med;
     }
 #endif
+#if defined(UGUI_BITMAP_SERIF_FACES)
     if (size == 0) return &k_small;
     if (size == 2) return &k_large;
+#else
+    (void)size;
+#endif
 #else
     (void)size;
 #endif
