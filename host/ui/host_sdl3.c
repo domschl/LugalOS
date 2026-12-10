@@ -162,6 +162,16 @@ int host_ui_run(const view_ops_t *view, const char *window_title,
         return 1;
     }
 
+    {
+        int nw = 0, nh = 0;
+        if (SDL_GetWindowSizeInPixels(win, &nw, &nh) && nw > 0 && nh > 0 &&
+            (nw != w || nh != h)) {
+            w = nw;
+            h = nh;
+            host_platform_resize(w, h);
+        }
+    }
+
     SDL_Texture *tex = SDL_CreateTexture(
         ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
     uint32_t *pixels = (uint32_t *)calloc((size_t)w * (size_t)h, sizeof(uint32_t));

@@ -157,6 +157,8 @@ unsigned md_render_text_width(const md_render_cfg_t *cfg, bool is_code_mono,
 int md_render_wrapped_spans(const md_render_cfg_t *cfg, int x0, int max_w,
                             const char *text, int line_h, uint16_t extra_style,
                             int *inout_doc_y, int *inout_link_idx) {
+    int local_link = 0;
+    if (!inout_link_idx) inout_link_idx = &local_link;
     int cur_x = x0;
     int cur_y = *inout_doc_y;
     int base_scale = cfg->math_scale > 0 ? cfg->math_scale : (cfg->is_hidpi ? 2 : 1);
@@ -383,7 +385,9 @@ void md_render_display_math(const md_render_cfg_t *cfg, const char *expr,
 
 void md_render_line(const md_render_cfg_t *cfg, const md_line_t *md,
                     const char *raw_line, int *inout_doc_y, int *inout_link_idx) {
-    if (!cfg || !md || !inout_doc_y || !inout_link_idx) return;
+    if (!cfg || !md || !inout_doc_y) return;
+    int local_link = 0;
+    if (!inout_link_idx) inout_link_idx = &local_link;
 
     int margin_x = cfg->margin_x;
     int max_w = cfg->max_w;
@@ -679,7 +683,9 @@ void md_render_line(const md_render_cfg_t *cfg, const md_line_t *md,
 
 int md_render_block(const md_render_cfg_t *cfg, const char *buf, size_t len,
                     int *inout_doc_y, int *inout_link_idx) {
-    if (!cfg || !buf || !inout_doc_y || !inout_link_idx) return 0;
+    if (!cfg || !buf || !inout_doc_y) return 0;
+    int local_link = 0;
+    if (!inout_link_idx) inout_link_idx = &local_link;
     int start_y = *inout_doc_y;
 
     bool in_code = false;

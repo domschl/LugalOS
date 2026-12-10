@@ -317,7 +317,8 @@ static void relayout_all(writer_state_t *ws, int w, int h, bool anchor_active) {
     int old_screen_y = 0;
     bool had_anchor = false;
     if (anchor_active && ws->layout_valid && ws->active_block >= 0 &&
-        (uint32_t)ws->active_block < ws->doc.block_count) {
+        (uint32_t)ws->active_block < ws->doc.block_count &&
+        ws->doc.blocks[ws->active_block].rendered_mode != WBLK_MODE_UNMEASURED) {
         old_screen_y = ws->doc.blocks[ws->active_block].y - ws->scroll_y;
         had_anchor = true;
     }
@@ -326,6 +327,7 @@ static void relayout_all(writer_state_t *ws, int w, int h, bool anchor_active) {
     make_md_cfg(ws, NULL, w, h, 0, true, &cfg);
 
     int cur_y = bar_h + 12 * sc;
+    int link_idx = 0;
     for (uint32_t i = 0; i < ws->doc.block_count; i++) {
         writer_block_t *b = &ws->doc.blocks[i];
         bool raw = block_is_raw(ws, (int)i);
@@ -341,7 +343,7 @@ static void relayout_all(writer_state_t *ws, int w, int h, bool anchor_active) {
             } else {
                 int dy = cur_y;
                 uint32_t blen = b->byte_end - b->byte_start;
-                md_render_block(&cfg, ws->doc.buf + b->byte_start, blen, &dy, NULL);
+                md_render_block(&cfg, ws->doc.buf + b->byte_start, blen, &dy, &link_idx);
                 int bh = dy - cur_y;
                 b->h = (bh < line_h) ? line_h : bh;
             }
@@ -783,6 +785,7 @@ static void writer_draw_band(uint8_t wid, const canvas1_t *c, int w, int full_h,
     md_render_fill(&cfg, full ? 0 : ex0, clip_y0, w, clip_y1, MD_RENDER_BG_GRAY8, 0u);
 
     int doc_clip0 = (clip_y0 < bar_h) ? bar_h : clip_y0;
+    int link_idx = 0;
     for (uint32_t i = 0; i < ws->doc.block_count; i++) {
         const writer_block_t *b = &ws->doc.blocks[i];
         int sy0 = b->y - ws->scroll_y;
@@ -795,7 +798,7 @@ static void writer_draw_band(uint8_t wid, const canvas1_t *c, int w, int full_h,
         } else if (b->type != WBLK_BLANK) {
             int dy = b->y;
             uint32_t blen = b->byte_end - b->byte_start;
-            md_render_block(&cfg, ws->doc.buf + b->byte_start, blen, &dy, NULL);
+            md_render_block(&cfg, ws->doc.buf + b->byte_start, blen, &dy, &link_idx);
         }
     }
 
@@ -1061,7 +1064,7 @@ static void writer_apply_edit(uint8_t wid, uint32_t pos, uint32_t del_len,
     int w = ws->win_w > 0 ? ws->win_w : 800;
     int h = ws->win_h > 0 ? ws->win_h : 480;
     int old_scroll = ws->scroll_y;
-    relayout_all(ws, w, h, true);
+    relayout_all(ws, w, h, false);
     ensure_caret_visible(ws);
 
     bool dirty_flipped = (was_dirty != writer_doc_is_dirty(&ws->doc));

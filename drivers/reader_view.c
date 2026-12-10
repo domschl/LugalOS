@@ -491,6 +491,34 @@ static bool reader_open_epub(reader_state_t *r, const char *path) {
 
 static canvas1_t *get_reader_canvas(uint8_t rid);
 
+#if READER_HAS_AA
+static void reader_ensure_aa_buf(reader_state_t *r, uint32_t w, uint32_t h) {
+#if defined(LUGALOS_HOST_UI)
+    if (host_is_bilevel()) return;
+#endif
+    if (r->aa_buf && (w > (uint32_t)r->aa_w || h > (uint32_t)r->aa_h)) {
+        palloc_free(r->aa_buf, r->aa_pages);
+        r->aa_buf = NULL;
+        r->aa_pages = 0;
+        r->aa_w = 0;
+        r->aa_h = 0;
+        r->aa_stride = 0;
+    }
+    if (!r->aa_buf) {
+        uint32_t aa_w = (w > 1280u) ? w : 1280u;
+        uint32_t aa_h = (h > 1280u) ? h : 1280u;
+        uint32_t pages = (aa_w * aa_h + 4095u) / 4096u;
+        r->aa_buf = (uint8_t *)palloc_pages_bulk(pages);
+        if (r->aa_buf) {
+            r->aa_pages = pages;
+            r->aa_stride = aa_w;
+            r->aa_w = (int)aa_w;
+            r->aa_h = (int)aa_h;
+        }
+    }
+}
+#endif
+
 static bool reader_open_internal(uint8_t rid, const char *resource, bool push_history) {
     if (!resource || !*resource || rid >= READER_MAX_INSTANCES) return false;
     reader_state_t *r = &s_readers[rid];
@@ -556,33 +584,8 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
 #endif
 
 #if READER_HAS_AA
-#if defined(LUGALOS_HOST_UI)
-    if (!host_is_bilevel()) {
-#endif
     canvas1_t *c = get_reader_canvas(rid);
-    if (r->aa_buf && c && (c->w > r->aa_w || c->h > r->aa_h)) {
-        palloc_free(r->aa_buf, r->aa_pages);
-        r->aa_buf = NULL;
-        r->aa_pages = 0;
-        r->aa_w = 0;
-        r->aa_h = 0;
-        r->aa_stride = 0;
-    }
-    if (!r->aa_buf) {
-        uint32_t aa_w = (c && c->w > 1280u) ? c->w : 1280u;
-        uint32_t aa_h = (c && c->h > 1280u) ? c->h : 1280u;
-        uint32_t pages = (aa_w * aa_h + 4095u) / 4096u;
-        r->aa_buf = (uint8_t *)palloc_pages_bulk(pages);
-        if (r->aa_buf) {
-            r->aa_pages = pages;
-            r->aa_stride = aa_w;
-            r->aa_w = aa_w;
-            r->aa_h = aa_h;
-        }
-    }
-#if defined(LUGALOS_HOST_UI)
-    }
-#endif
+    reader_ensure_aa_buf(r, c ? c->w : 0u, c ? c->h : 0u);
 #endif
     console_unlock();
     return true;
@@ -1448,6 +1451,11 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
 }
 
 static void reader_view_resize(uint8_t rid, int w, int h) {
+#if READER_HAS_AA
+    if (rid < READER_MAX_INSTANCES && w > 0 && h > 0) {
+        reader_ensure_aa_buf(&s_readers[rid], (uint32_t)w, (uint32_t)h);
+    }
+#endif
     bool changed = reader_set_target(rid, w, h);
     if (rid < READER_MAX_INSTANCES) {
         bool os_fs = lcdterm_fullscreen();
@@ -1723,6 +1731,9 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
     if (!strip) reader_metrics();
     int h = strip ? clip_y1 - clip_y0 : full_h;
     if (h <= 0) return;
+#if READER_HAS_AA
+    reader_ensure_aa_buf(r, (uint32_t)w, (uint32_t)full_h);
+#endif
 
     canvas1_t sub;
     if (strip && c) canvas1_init(&sub, c->fb + (uint32_t)clip_y0 * c->stride, c->stride, c->w, (unsigned)h);
