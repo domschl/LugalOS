@@ -73,9 +73,26 @@ static void run_smoke_vault(void) {
     win_event_t save = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 's' };
     g_writer_view.event(0, &save);
 
-    /* Navigate back (Alt+Left) and toggle sidebar twice (Ctrl+B) */
+    /* Navigate back (Alt+Left) and test hover+press+tap on sidebar row */
     win_event_t back = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = KEY_LEFT };
     g_writer_view.event(0, &back);
+    win_event_t mv = { .type = WIN_EV_POINTER_MOVE, .x = 60, .y = 115 };
+    g_writer_view.event(0, &mv);
+    win_event_t dn = { .type = WIN_EV_POINTER_DOWN, .button = 1, .flags = WIN_EVF_PRESS, .x = 60, .y = 115 };
+    g_writer_view.event(0, &dn);
+    win_event_t up = { .type = WIN_EV_POINTER_UP, .button = 1, .flags = WIN_EVF_TAP, .x = 60, .y = 115 };
+    g_writer_view.event(0, &up);
+
+    /* Keyboard-only sidebar focus & navigation + Alt+ accelerators */
+    win_event_t ctab = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = '\t' };
+    g_writer_view.event(0, &ctab);
+    win_event_t down = { .type = WIN_EV_KEY_DOWN, .key = KEY_DOWN };
+    g_writer_view.event(0, &down);
+    g_writer_view.event(0, &enter);
+    win_event_t altm = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'm' };
+    g_writer_view.event(0, &altm);
+    win_event_t altl = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'l' };
+    g_writer_view.event(0, &altl);
     win_event_t tb = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 'b' };
     g_writer_view.event(0, &tb);
     g_writer_view.event(0, &tb);

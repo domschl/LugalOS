@@ -149,7 +149,7 @@ typedef struct {
 } reader_link_t;
 
 typedef struct {
-    char path[128];
+    char path[256];
     int  scroll_y;
 } reader_hist_entry_t;
 
@@ -192,7 +192,7 @@ typedef struct {
     bool                strip_failed;   /* the last strip draw could not lay out from checkpoints */
     int                 strip_diff_y0, strip_diff_y1; /* reader_strip_check()'s differing GRAY8 rows */
     int                 win_w, win_h;
-    char                path[128];
+    char                path[256];
     char                title[64];
     int                 scroll_y;
     int                 total_h;
@@ -223,9 +223,10 @@ typedef struct {
 #if READER_HAS_SIDEBAR
     writer_vault_t      vault;
     bool                sidebar_open;
+    bool                sidebar_focus;
     int                 sidebar_scroll;
     int                 sidebar_sel;
-    char                vault_dir[128];
+    char                vault_dir[256];
 #endif
 } reader_state_t;
 
@@ -537,7 +538,7 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
     if (!resource || !*resource || rid >= READER_MAX_INSTANCES) return false;
     reader_state_t *r = &s_readers[rid];
 
-    char resolved[128];
+    char resolved[256];
     if (!resolve_doc_path(resource, resolved, sizeof(resolved))) {
         strncpy(resolved, resource, sizeof(resolved) - 1);
         resolved[sizeof(resolved) - 1] = '\0';
@@ -752,6 +753,7 @@ void reader_close_instance(uint8_t rid) {
 #if READER_HAS_SIDEBAR
         writer_vault_free(&s_readers[rid].vault);
         s_readers[rid].sidebar_open = false;
+        s_readers[rid].sidebar_focus = false;
 #endif
         if (s_readers[rid].aa_buf) {
             console_frame_lock();
@@ -1157,36 +1159,90 @@ static int reader_content_x0(const reader_state_t *r, int w) {
     return 0;
 }
 
-static void reader_toggle_sidebar(uint8_t rid) {
+static void reader_ensure_vault_loaded(reader_state_t *r) {
+    if (!r || r->vault.active) return;
+    char dir[256];
+    if (r->vault_dir[0]) {
+        strncpy(dir, r->vault_dir, sizeof(dir) - 1);
+        dir[sizeof(dir) - 1] = '\0';
+    } else if (r->path[0]) {
+        strncpy(dir, r->path, sizeof(dir) - 1);
+        dir[sizeof(dir) - 1] = '\0';
+        char *sl = NULL;
+        for (char *p = dir; *p; p++) {
+            if (*p == '/') sl = p;
+        }
+        if (sl && sl != dir) *sl = '\0';
+        else strcpy(dir, ".");
+    } else {
+        strcpy(dir, ".");
+    }
+    writer_vault_set_filter(&r->vault, VAULT_FILTER_READER);
+    if (r->vault.entries || writer_vault_init(&r->vault)) {
+        (void)writer_vault_scan(&r->vault, dir);
+        if (r->path[0]) {
+            r->sidebar_sel = writer_vault_find_path(&r->vault, r->path);
+        }
+    }
+}
+
+static int reader_sidebar_vis_index(const reader_state_t *r) {
+    if (!r || !r->vault.active || r->vault.vis_count == 0) return -1;
+    if (r->sidebar_sel >= 0) {
+        for (uint32_t i = 0; i < r->vault.vis_count; i++) {
+            if ((int)r->vault.vis_map[i] == r->sidebar_sel) return (int)i;
+        }
+    }
+    return 0;
+}
+
+static void reader_sidebar_reveal(reader_state_t *r, int vis_idx) {
+    if (!r || vis_idx < 0 || (uint32_t)vis_idx >= r->vault.vis_count) return;
+    int sc = (int)CHROME_SCALE;
+    int row_h = 24 * sc;
+    int h = r->win_h > 0 ? r->win_h : 480;
+    int view_h = h - reader_bar_h();
+    if (view_h < row_h) view_h = row_h;
+    r->sidebar_scroll = ugui_vlist_reveal(r->sidebar_scroll, view_h, row_h, vis_idx);
+}
+
+static void reader_toggle_sidebar(uint8_t rid, bool focus_on_open) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
     reader_state_t *r = &s_readers[rid];
     r->sidebar_open = !r->sidebar_open;
-    if (r->sidebar_open && !r->vault.active) {
-        char dir[128];
-        if (r->vault_dir[0]) {
-            strncpy(dir, r->vault_dir, sizeof(dir) - 1);
-            dir[sizeof(dir) - 1] = '\0';
-        } else if (r->path[0]) {
-            strncpy(dir, r->path, sizeof(dir) - 1);
-            dir[sizeof(dir) - 1] = '\0';
-            char *sl = NULL;
-            for (char *p = dir; *p; p++) {
-                if (*p == '/') sl = p;
-            }
-            if (sl && sl != dir) *sl = '\0';
-            else strcpy(dir, ".");
-        } else {
-            strcpy(dir, ".");
-        }
-        writer_vault_set_filter(&r->vault, VAULT_FILTER_READER);
-        if (r->vault.entries || writer_vault_init(&r->vault)) {
-            (void)writer_vault_scan(&r->vault, dir);
-            if (r->path[0]) {
-                r->sidebar_sel = writer_vault_find_path(&r->vault, r->path);
+    if (r->sidebar_open) {
+        reader_ensure_vault_loaded(r);
+        if (focus_on_open) {
+            r->sidebar_focus = true;
+            int vi = reader_sidebar_vis_index(r);
+            if (vi >= 0) {
+                r->sidebar_sel = (int)r->vault.vis_map[vi];
+                reader_sidebar_reveal(r, vi);
             }
         }
+    } else {
+        r->sidebar_focus = false;
     }
     r->cp_valid = false;
+    reader_update_instance(rid);
+}
+
+static void reader_open_sidebar_focused(uint8_t rid) {
+    if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
+    reader_state_t *r = &s_readers[rid];
+    if (!r->sidebar_open) {
+        reader_toggle_sidebar(rid, true);
+        return;
+    }
+    r->sidebar_focus = !r->sidebar_focus;
+    if (r->sidebar_focus) {
+        reader_ensure_vault_loaded(r);
+        int vi = reader_sidebar_vis_index(r);
+        if (vi >= 0) {
+            r->sidebar_sel = (int)r->vault.vis_map[vi];
+            reader_sidebar_reveal(r, vi);
+        }
+    }
     reader_update_instance(rid);
 }
 
@@ -1239,7 +1295,12 @@ static void reader_draw_sidebar(reader_state_t *r, ugui_surface_t *rd, int w, in
 
     ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)(sw - 1), (int16_t)(h - bar_h) };
     ugui_fill(rd, box, 246u, CANVAS1_WHITE);
-    ugui_vline(rd, sw - 1, bar_h, h - 1, 1, 140u, CANVAS1_BLACK);
+    ugui_vline(rd, sw - 1, bar_h, h - 1, r->sidebar_focus ? 2 * sc : 1,
+               r->sidebar_focus ? UGUI_GRAY_INK : 140u, CANVAS1_BLACK);
+    if (r->sidebar_focus) {
+        ugui_hline(rd, 0, sw - 1, bar_h, 2 * sc, UGUI_GRAY_INK, CANVAS1_BLACK);
+        ugui_cut_top(&box, 2 * sc);
+    }
 
     int total_h = (int)r->vault.vis_count * row_h;
     ugui_rect_t sb_track = { 0, 0, 0, 0 };
@@ -1388,7 +1449,7 @@ static bool reader_follow_target(uint8_t rid, const char *target) {
         if (reader_jump_anchor(rid, target)) return true;
     }
 
-    char resolved[128];
+    char resolved[256];
     bool ok = false;
     if (md_resolve_url(r->path, target, resolved, sizeof(resolved)) ||
         resolve_doc_path(target, resolved, sizeof(resolved))) {
@@ -1408,7 +1469,7 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
     uint16_t hit = reader_hit(r, client_x, client_y, &link, &hit_idx);
 #if READER_HAS_SIDEBAR
     if (hit == READER_UI_FILES) {
-        reader_toggle_sidebar(rid);
+        reader_toggle_sidebar(rid, false);
         return true;
     }
     if (hit == READER_UI_VAULT_ROW && hit_idx >= 0 && (uint32_t)hit_idx < r->vault.vis_count) {
@@ -1421,6 +1482,7 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
             char full[512];
             writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
             r->sidebar_sel = (int)ei;
+            r->sidebar_focus = false;
             int w = r->win_w > 0 ? r->win_w : 800;
             if (!reader_sidebar_is_docked(r, w)) {
                 r->sidebar_open = false;
@@ -1430,6 +1492,17 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
             }
         }
         return true;
+    }
+    if (r->sidebar_open) {
+        int w = r->win_w > 0 ? r->win_w : 800;
+        if (client_x >= reader_sidebar_width(r, w)) {
+            r->sidebar_focus = false;
+            if (!reader_sidebar_is_docked(r, w) && client_y >= reader_effective_bar_h(r)) {
+                r->sidebar_open = false;
+                reader_update_instance(rid);
+                return true;
+            }
+        }
     }
 #endif
     if (hit == READER_UI_BACK) {
@@ -1510,6 +1583,119 @@ bool reader_follow_link_num(int num) {
     return reader_follow_link_num_instance(s_active_reader_rid, num);
 }
 
+#if READER_HAS_SIDEBAR
+static bool reader_sidebar_key(uint8_t rid, uint32_t key, uint8_t mods) {
+    reader_state_t *r = &s_readers[rid];
+    if (!r->sidebar_open || !r->sidebar_focus) return false;
+    int w = r->win_w > 0 ? r->win_w : 800;
+
+    if (key == 0x1Bu) {
+        r->sidebar_focus = false;
+        if (!reader_sidebar_is_docked(r, w)) r->sidebar_open = false;
+        reader_update_instance(rid);
+        return true;
+    }
+
+    reader_ensure_vault_loaded(r);
+    int n = (int)r->vault.vis_count;
+    if (n <= 0) return false;
+
+    int cur_vi = reader_sidebar_vis_index(r);
+    if (cur_vi < 0) cur_vi = 0;
+
+    int sc = (int)CHROME_SCALE;
+    int row_h = 24 * sc;
+    int view_h = (r->win_h > 0 ? r->win_h : 480) - reader_bar_h();
+    int page_rows = view_h / row_h;
+    if (page_rows < 1) page_rows = 1;
+
+    int next_vi = cur_vi;
+    if (key == KEY_UP || key == 'k') {
+        if (cur_vi > 0) next_vi = cur_vi - 1;
+    } else if (key == KEY_DOWN || key == 'j') {
+        if (cur_vi + 1 < n) next_vi = cur_vi + 1;
+    } else if (key == KEY_PGUP) {
+        next_vi = (cur_vi > page_rows) ? (cur_vi - page_rows) : 0;
+    } else if (key == KEY_PGDN) {
+        next_vi = (cur_vi + page_rows < n) ? (cur_vi + page_rows) : (n - 1);
+    } else if (key == KEY_HOME) {
+        next_vi = 0;
+    } else if (key == KEY_END) {
+        next_vi = n - 1;
+    } else if (key == KEY_RIGHT) {
+        uint16_t ei = r->vault.vis_map[cur_vi];
+        if (r->vault.entries[ei].is_dir) {
+            if (!r->vault.entries[ei].expanded) {
+                writer_vault_toggle_dir(&r->vault, (int)ei);
+                reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
+                reader_update_instance(rid);
+            } else if (cur_vi + 1 < n) {
+                uint16_t ci = r->vault.vis_map[cur_vi + 1];
+                if (r->vault.entries[ci].parent_idx == (int16_t)ei) {
+                    r->sidebar_sel = (int)ci;
+                    reader_sidebar_reveal(r, cur_vi + 1);
+                    reader_update_instance(rid);
+                }
+            }
+        } else {
+            char full[512];
+            writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
+            r->sidebar_focus = false;
+            if (!reader_sidebar_is_docked(r, w)) r->sidebar_open = false;
+            if (reader_open_internal(rid, full, true)) reader_update_instance(rid);
+        }
+        return true;
+    } else if (key == KEY_LEFT) {
+        uint16_t ei = r->vault.vis_map[cur_vi];
+        if (r->vault.entries[ei].is_dir && r->vault.entries[ei].expanded) {
+            writer_vault_toggle_dir(&r->vault, (int)ei);
+            reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
+            reader_update_instance(rid);
+        } else if (r->vault.entries[ei].parent_idx >= 0) {
+            r->sidebar_sel = r->vault.entries[ei].parent_idx;
+            reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
+            reader_update_instance(rid);
+        }
+        return true;
+    } else if (key == '\r' || key == '\n' || key == ' ') {
+        uint16_t ei = r->vault.vis_map[cur_vi];
+        if (r->vault.entries[ei].is_dir) {
+            writer_vault_toggle_dir(&r->vault, (int)ei);
+            reader_sidebar_reveal(r, reader_sidebar_vis_index(r));
+            reader_update_instance(rid);
+        } else {
+            char full[512];
+            writer_vault_full_path(&r->vault, (int)ei, full, sizeof(full));
+            r->sidebar_focus = false;
+            if (!reader_sidebar_is_docked(r, w)) r->sidebar_open = false;
+            if (reader_open_internal(rid, full, true)) reader_update_instance(rid);
+        }
+        return true;
+    } else if (!(mods & (KMOD_CTRL | KMOD_ALT | KMOD_SUPER)) &&
+               ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9'))) {
+        char want = (key >= 'A' && key <= 'Z') ? (char)(key + 32) : (char)key;
+        for (int off = 1; off <= n; off++) {
+            int vi = (cur_vi + off) % n;
+            char ch = r->vault.entries[r->vault.vis_map[vi]].name[0];
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+            if (ch == want) {
+                next_vi = vi;
+                break;
+            }
+        }
+    } else {
+        return false;
+    }
+
+    if (next_vi != cur_vi || r->sidebar_sel != (int)r->vault.vis_map[next_vi]) {
+        r->sidebar_sel = (int)r->vault.vis_map[next_vi];
+        reader_sidebar_reveal(r, next_vi);
+        reader_update_instance(rid);
+    }
+    return true;
+}
+#endif
+
 /* A key for the active reader (kernel/keyseq.h's codes). Vi- and
  * Emacs-style: j / k / Ctrl-N / Ctrl-P / arrows a line, Space / Ctrl-V /
  * PgDn / Right a page down, Alt-V / PgUp a page up, d / u half a page, g /
@@ -1523,16 +1709,66 @@ static void reader_key(uint8_t rid, uint32_t key, uint8_t mods) {
     int page_dy = win_h - 40;
     if (page_dy < 40) page_dy = 40;
 
-    if (mods & KMOD_ALT) {
-        if (key == 'v' || key == 'V') reader_scroll_instance(rid, -page_dy);   /* Emacs page up */
+#if READER_HAS_SIDEBAR
+    if ((mods & KMOD_CTRL) && (key == '\t' || key == 'b' || key == 'B' || key == 0x02)) {
+        if (key == '\t') reader_open_sidebar_focused(rid);
+        else reader_toggle_sidebar(rid, true);
         return;
     }
-    switch (key) {
-#if READER_HAS_SIDEBAR
-    case 0x02: /* Ctrl+B: toggle files sidebar */
-        reader_toggle_sidebar(rid);
+    if (key == 0x02) {
+        reader_toggle_sidebar(rid, true);
         return;
+    }
 #endif
+
+    if (mods & KMOD_ALT) {
+        switch (key) {
+#if READER_HAS_SIDEBAR
+        case 'f': case 'F':
+            reader_toggle_sidebar(rid, true);
+            return;
+#endif
+        case 'b': case 'B':
+            reader_back_instance(rid);
+            return;
+        case 'c': case 'C':
+            r->toc_mode = !r->toc_mode;
+            reader_update_instance(rid);
+            return;
+        case 'u': case 'U':
+            reader_set_fullscreen(rid, !r->fullscreen);
+            return;
+        case 't': case 'T':
+            r->scroll_y = 0;
+            r->toc_mode = false;
+            reader_update_instance(rid);
+            return;
+        case 'w': case 'W': {
+            bool is_sepia = settings_get("display.warmth") >= 5;
+            if (is_sepia) (void)settings_set("display.warmth", 0);
+            else {
+                (void)settings_set("display.warm_ink", 1);
+                (void)settings_set("display.warmth", 8);
+            }
+            reader_redraw_bar(rid);
+            return;
+        }
+        case 'o': case 'O':
+            console_hotkey(CONSOLE_HOTKEY_ORIENT);
+            return;
+        case 'v': case 'V':
+            reader_scroll_instance(rid, -page_dy);   /* Emacs page up */
+            return;
+        default:
+            return;
+        }
+    }
+
+#if READER_HAS_SIDEBAR
+    if (reader_sidebar_key(rid, key, mods)) return;
+#endif
+
+    switch (key) {
     case 0x08: case '?': case 'h':
         reader_open_instance(rid, vfs_volume_mounted("nvme0") ? "/nvme0/help/reader.md" : "/sd0/help/reader.md");
         reader_update_instance(rid);
@@ -1786,7 +2022,7 @@ void reader_set_active_instance(uint8_t rid) {
 
 int reader_find_by_path(const char *path) {
     if (!path || !*path) return -1;
-    char resolved[128];
+    char resolved[256];
     if (!resolve_doc_path(path, resolved, sizeof(resolved))) {
         strncpy(resolved, path, sizeof(resolved) - 1);
         resolved[sizeof(resolved) - 1] = '\0';
@@ -1864,6 +2100,7 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
     /* The buttons' touch areas grow to a target, past the bar into the
      * page: a link drawn there still wins (reader_tap_act()). */
     ugui_set_min_target(&r->ui_ctx, ugui_target_px());
+    ugui_slop_bounds(&r->ui_ctx, bar_rect);
 
     /* Dimmed when they cannot act: Back with no history and no contents
      * view open, Top at the top. Contents is not a lit toggle (inverted is
@@ -1871,12 +2108,12 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
     int lx = pad_x;
 #if READER_HAS_SIDEBAR
     ugui_rect_t b_files = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(44 * sc), .h = (int16_t)btn_h };
-    ugui_toolbar_button(&surf, &r->ui_ctx, b_files, "Files", READER_UI_FILES, r->sidebar_open);
+    ugui_toolbar_button(&surf, &r->ui_ctx, b_files, "&Files", READER_UI_FILES, r->sidebar_open);
     lx = b_files.x + b_files.w + gap;
 #endif
     ugui_rect_t b_back = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(54 * sc), .h = (int16_t)btn_h };
     if (!r->toc_mode && r->history_depth <= 0) ugui_disable_next(&r->ui_ctx, 1);
-    ugui_toolbar_button(&surf, &r->ui_ctx, b_back, "< Back", READER_UI_BACK, false);
+    ugui_toolbar_button(&surf, &r->ui_ctx, b_back, "< &Back", READER_UI_BACK, false);
 
     ugui_rect_t b_toc = {
         .x = (int16_t)(b_back.x + b_back.w + gap),
@@ -1884,7 +2121,7 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
         .w = (int16_t)(68 * sc),
         .h = (int16_t)btn_h,
     };
-    ugui_toolbar_button(&surf, &r->ui_ctx, b_toc, r->toc_mode ? "Close" : "Contents", READER_UI_CONTENTS, false);
+    ugui_toolbar_button(&surf, &r->ui_ctx, b_toc, r->toc_mode ? "&Close" : "&Contents", READER_UI_CONTENTS, false);
 
     static const uint16_t k_icon_sepia[16] = {
         0x0180, 0x0180, 0x1008, 0x0810, 0x03C0, 0x0420, 0x0810, 0x781E,
@@ -1904,7 +2141,7 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
         .h = (int16_t)btn_h,
     };
     if (!r->toc_mode && r->scroll_y <= 0) ugui_disable_next(&r->ui_ctx, 1);
-    ugui_toolbar_button(&surf, &r->ui_ctx, b_top, "Top", READER_UI_TOP, false);
+    ugui_toolbar_button(&surf, &r->ui_ctx, b_top, "&Top", READER_UI_TOP, false);
 
     int right_x = b_top.x;
 #if defined(CONFIG_BOARD_TAB5)
@@ -1929,7 +2166,7 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
         .h = (int16_t)btn_h,
     };
     if (!r->toc_mode && (b_full.x + b_full.w + gap <= right_x)) {
-        ugui_toolbar_button(&surf, &r->ui_ctx, b_full, "Full", READER_UI_FULL, false);
+        ugui_toolbar_button(&surf, &r->ui_ctx, b_full, "F&ull", READER_UI_FULL, false);
         ugui_rect_t b_sepia = {
             .x = (int16_t)(b_full.x + b_full.w + gap),
             .y = (int16_t)btn_y,
@@ -1943,11 +2180,12 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
                         k_icon_sepia, 1, sepia_on);
         }
     }
+    ugui_slop_bounds_end(&r->ui_ctx);
     ugui_draw_hover(&surf, &r->ui_ctx);
 }
 
-/* The action bar alone, drawn again over the page and shown: its buttons
- * are the reader's only hit-boxes, so they are registered afresh. */
+/* The action bar alone, drawn again over the page and shown; when the
+ * sidebar is open, re-register its hit-boxes too so taps still hit rows. */
 static void reader_redraw_bar(uint8_t rid) {
     reader_state_t *r = &s_readers[rid];
     canvas1_t *c = get_reader_canvas(rid);
@@ -1956,6 +2194,9 @@ static void reader_redraw_bar(uint8_t rid) {
     int h = r->win_h > 0 ? r->win_h : (int)c->h;
     ugui_surface_t rd = { .c1 = c, .aa_fb = r->aa_buf, .aa_stride = r->aa_stride, .w = w, .h = h, .scale = (int)CHROME_SCALE };
     ugui_begin(&r->ui_ctx);
+#if READER_HAS_SIDEBAR
+    if (r->sidebar_open && !r->fullscreen) reader_draw_sidebar(r, &rd, w, h);
+#endif
     draw_reader_action_bar(r, &rd, w, h);
     reader_show(rid);
 }

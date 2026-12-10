@@ -1132,6 +1132,46 @@ void ugui_icon16(const ugui_surface_t *s, int x, int y, const uint16_t icon[16],
     }
 }
 
+static uint32_t strip_accel(const char *label, char *out, size_t cap,
+                            int *out_off, int *out_len) {
+    if (out_off) *out_off = -1;
+    if (out_len) *out_len = 0;
+    if (!label || !out || cap == 0) return 0;
+    uint32_t j = 0;
+    bool found = false;
+    for (uint32_t i = 0; label[i] && j + 1u < cap; i++) {
+        if (!found && label[i] == '&' && label[i + 1u] != '\0') {
+            found = true;
+            if (out_off) *out_off = (int)j;
+            if (out_len) *out_len = 1;
+            continue;
+        }
+        out[j++] = label[i];
+    }
+    out[j] = '\0';
+    return j;
+}
+
+static void draw_label_accel(const ugui_surface_t *s, int x, int y,
+                             const char *label, bool bold, bool inverted) {
+    char clean[64];
+    int aoff = -1, alen = 0;
+    uint32_t clen = strip_accel(label, clean, sizeof(clean), &aoff, &alen);
+    if (clen == 0) return;
+    ugui_text_serif(s, x, y, clean, clen, bold, false, inverted);
+    if (aoff >= 0 && alen > 0) {
+        int sc = (s && s->scale > 0) ? s->scale : 1;
+        int lh = ugui_serif_line_h(s);
+        int ax = x + (aoff > 0 ? ugui_text_serif_width(s, clean, (uint32_t)aoff) : 0);
+        int aw = ugui_text_serif_width(s, clean + aoff, (uint32_t)alen);
+        if (aw > 1) {
+            ugui_hline(s, ax, ax + aw - 1, y + lh - 1 * sc, sc,
+                       inverted ? UGUI_GRAY_CARD : UGUI_GRAY_INK,
+                       inverted ? CANVAS1_WHITE : CANVAS1_BLACK);
+        }
+    }
+}
+
 void ugui_button(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r,
                  const char *label, uint16_t id, bool active) {
     uint8_t dis = take_disabled(ctx);
@@ -1139,13 +1179,14 @@ void ugui_button(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r,
     if (!s || r.w <= 0 || r.h <= 0) return;
     ugui_box_shadow(s, r, active);
     if (label && *label) {
-        uint32_t len = (uint32_t)strlen(label);
-        int tw = ugui_text_serif_width(s, label, len);
+        char clean[64];
+        uint32_t len = strip_accel(label, clean, sizeof(clean), NULL, NULL);
+        int tw = ugui_text_serif_width(s, clean, len);
         int lh = ugui_serif_line_h(s);
         int tx = r.x + (r.w - tw) / 2;
         int ty = r.y + (r.h - lh) / 2;
         if (tx < r.x + 2) tx = r.x + 2;
-        ugui_text_serif(s, tx, ty, label, len, true, false, active);
+        draw_label_accel(s, tx, ty, label, true, active);
     }
     if (dis) ugui_dim(s, (ugui_rect_t){ r.x, r.y, (int16_t)(r.w + 3 * s->scale), (int16_t)(r.h + 3 * s->scale) });
     add_hit_s(s, ctx, r, id, 0, dis ? UGUI_HIT_DISABLED : 0);
@@ -1178,13 +1219,14 @@ void ugui_toolbar_button(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r
     }
 
     if (label && *label) {
-        uint32_t len = (uint32_t)strlen(label);
-        int tw = ugui_text_serif_width(s, label, len);
+        char clean[64];
+        uint32_t len = strip_accel(label, clean, sizeof(clean), NULL, NULL);
+        int tw = ugui_text_serif_width(s, clean, len);
         int lh = ugui_serif_line_h(s);
         int tx = r.x + (r.w - tw) / 2;
         int ty = r.y + (r.h - lh) / 2;
         if (tx < r.x + 2 * sc) tx = r.x + 2 * sc;
-        ugui_text_serif(s, tx, ty, label, len, true, false, active);
+        draw_label_accel(s, tx, ty, label, true, active);
     }
     if (dis) ugui_dim(s, r);
     add_hit_s(s, ctx, r, id, 0, dis ? UGUI_HIT_DISABLED : 0);

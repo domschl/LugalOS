@@ -113,6 +113,7 @@ typedef struct {
     int               layout_tsize;
 
     bool              sidebar_open;
+    bool              sidebar_focus;
     int               sidebar_scroll;
     int               sidebar_sel;
 
@@ -562,6 +563,11 @@ static void draw_sidebar(writer_state_t *ws, ugui_surface_t *rd, int w, int h) {
     ugui_rect_t box = { 0, (int16_t)bar_h, (int16_t)(sw - 1), (int16_t)(h - bar_h) };
     ugui_fill(rd, box, 246u, CANVAS1_WHITE);
     ugui_vline(rd, sw - 1, bar_h, h - 1, 1, 140u, CANVAS1_BLACK);
+    if (ws->sidebar_focus) {
+        ugui_fill(rd, (ugui_rect_t){ 0, (int16_t)bar_h, (int16_t)(sw - 1), (int16_t)(2 * sc) },
+                  UGUI_GRAY_INK, CANVAS1_BLACK);
+        ugui_vline(rd, sw - 2 * sc, bar_h, h - 1, 2 * sc, UGUI_GRAY_INK, CANVAS1_BLACK);
+    }
 
     /* Sidebar action strip */
     int hdr_h = 22 * sc;
@@ -573,11 +579,11 @@ static void draw_sidebar(writer_state_t *ws, ugui_surface_t *rd, int w, int h) {
     int bx = 4 * sc;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)bx, (int16_t)by, (int16_t)bw, (int16_t)bh },
-                        "+Note", WID_SIDEBAR_NEW_NOTE, false);
+                        "+&Note", WID_SIDEBAR_NEW_NOTE, false);
     bx += bw + 1 * sc;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)bx, (int16_t)by, (int16_t)bw, (int16_t)bh },
-                        "+Dir", WID_SIDEBAR_NEW_DIR, false);
+                        "+&Dir", WID_SIDEBAR_NEW_DIR, false);
     bx += bw + 1 * sc;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)bx, (int16_t)by, (int16_t)bw, (int16_t)bh },
@@ -695,12 +701,13 @@ static void draw_writer_action_bar(writer_state_t *ws, ugui_surface_t *rd, int w
     ugui_rect_t bar = { 0, 0, (int16_t)w, (int16_t)bar_h };
     ugui_fill(rd, bar, 240u, 0u);
     ugui_hline(rd, 0, w - 1, bar_h - 1, 1, 140u, 1u);
+    ugui_slop_bounds(&ws->ui_ctx, bar);
 
     int lx = 6 * sc;
     int fw = 44 * sc;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)lx, (int16_t)btn_y, (int16_t)fw, (int16_t)btn_h },
-                        "Files", WID_FILES, ws->sidebar_open);
+                        "&Files", WID_FILES, ws->sidebar_open);
     lx += fw + 3 * sc;
 
     int nw = 20 * sc;
@@ -714,8 +721,8 @@ static void draw_writer_action_bar(writer_state_t *ws, ugui_surface_t *rd, int w
     lx += nw + 6 * sc;
 
     int rx = w - 6 * sc;
-    const char *mode_lbl = (ws->mode == WRITER_MODE_LIVE) ? "Live" :
-                           (ws->mode == WRITER_MODE_RAW)  ? "Raw" : "View";
+    const char *mode_lbl = (ws->mode == WRITER_MODE_LIVE) ? "&Live" :
+                           (ws->mode == WRITER_MODE_RAW)  ? "&Raw" : "&View";
     int mode_w = 44 * sc;
     rx -= mode_w;
     ugui_toolbar_button(rd, &ws->ui_ctx,
@@ -727,7 +734,7 @@ static void draw_writer_action_bar(writer_state_t *ws, ugui_surface_t *rd, int w
     rx -= save_w;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)rx, (int16_t)btn_y, (int16_t)save_w, (int16_t)btn_h },
-                        writer_doc_is_dirty(&ws->doc) ? "Save*" : "Save",
+                        writer_doc_is_dirty(&ws->doc) ? "&Save*" : "&Save",
                         WID_SAVE, writer_doc_is_dirty(&ws->doc));
 
     rx -= 3 * sc;
@@ -735,7 +742,8 @@ static void draw_writer_action_bar(writer_state_t *ws, ugui_surface_t *rd, int w
     rx -= find_w;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)rx, (int16_t)btn_y, (int16_t)find_w, (int16_t)btn_h },
-                        "Find", WID_FIND, ws->modal == WMODAL_QUICK_SWITCH);
+                        "F&ind", WID_FIND, ws->modal == WMODAL_QUICK_SWITCH);
+    ugui_slop_bounds_end(&ws->ui_ctx);
 
     char hdr[96];
     ksnprintf(hdr, sizeof(hdr), "%s%s%s%s",
@@ -839,6 +847,9 @@ static void writer_draw_band(uint8_t wid, const canvas1_t *c, int w, int full_h,
     if (full && ws->modal != WMODAL_NONE) {
         draw_modal_overlay(ws, &rd, w, full_h);
     }
+    if (full) {
+        ugui_end(&rd, &ws->ui_ctx);
+    }
 
     s_writer_seq[wid]++;
 }
@@ -859,7 +870,7 @@ static void writer_redraw(uint8_t wid, int clip_y0, int clip_y1) {
     uint8_t req[2] = { 'W', ws->slot }, reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 2, reply);
     bool want = ws->active &&
-                ((ws->mode != WRITER_MODE_PREVIEW && ws->active_block >= 0) ||
+                ((!ws->sidebar_focus && ws->mode != WRITER_MODE_PREVIEW && ws->active_block >= 0) ||
                  ws->modal == WMODAL_NEW_NOTE || ws->modal == WMODAL_NEW_FOLDER ||
                  ws->modal == WMODAL_RENAME || ws->modal == WMODAL_QUICK_SWITCH);
     if (want != ws->osk_want) {
@@ -919,7 +930,7 @@ static void save_doc(uint8_t wid) {
     writer_state_t *ws = &s_writers[wid];
     if (!ws->path[0]) {
         ksnprintf(ws->status, sizeof(ws->status), "No path");
-        writer_redraw(wid, 0, writer_bar_h());
+        writer_redraw(wid, 0, ws->win_h > 0 ? ws->win_h : 480);
         return;
     }
     if (writer_doc_save_file(&ws->doc, ws->path)) {
@@ -927,7 +938,7 @@ static void save_doc(uint8_t wid) {
     } else {
         ksnprintf(ws->status, sizeof(ws->status), "Save failed");
     }
-    writer_redraw(wid, 0, writer_bar_h());
+    writer_redraw(wid, 0, ws->win_h > 0 ? ws->win_h : 480);
 }
 
 static void request_open_note(uint8_t wid, const char *path, uint8_t pend_act) {
@@ -1037,23 +1048,61 @@ static void commit_modal(uint8_t wid) {
     writer_redraw(wid, 0, ws->win_h);
 }
 
-static void toggle_sidebar(uint8_t wid) {
+static int writer_sidebar_vis_index(const writer_state_t *ws) {
+    for (uint16_t vi = 0; vi < ws->vault.vis_count; vi++) {
+        uint16_t ei = ws->vault.vis_map[vi];
+        if ((int)ei == ws->sidebar_sel) return (int)vi;
+        if (ws->sidebar_sel < 0 && ws->path[0]) {
+            char full[512];
+            writer_vault_full_path(&ws->vault, (int)ei, full, sizeof(full));
+            if (strcmp(full, ws->path) == 0) return (int)vi;
+        }
+    }
+    return 0;
+}
+
+static void writer_sidebar_reveal(writer_state_t *ws, int vis_idx) {
+    int sc = (int)CHROME_SCALE;
+    int row_h = 24 * sc;
+    int box_h = (ws->win_h > 0 ? ws->win_h : 480) - writer_bar_h() - 22 * sc;
+    if (box_h < row_h) box_h = row_h;
+    ws->sidebar_scroll = ugui_vlist_reveal(ws->sidebar_scroll, box_h, row_h, vis_idx);
+}
+
+static void writer_ensure_vault_loaded(writer_state_t *ws) {
+    if (ws->vault.active) return;
+    char dir[256];
+    if (ws->path[0]) {
+        ksnprintf(dir, sizeof(dir), "%s", ws->path);
+        char *sl = find_last_slash_mut(dir);
+        if (sl && sl != dir) *sl = '\0';
+        else ksnprintf(dir, sizeof(dir), ".");
+    } else {
+        ksnprintf(dir, sizeof(dir), ".");
+    }
+    writer_vault_scan(&ws->vault, dir);
+}
+
+static void toggle_sidebar_ex(uint8_t wid, bool focus_on_open) {
     writer_state_t *ws = &s_writers[wid];
     ws->sidebar_open = !ws->sidebar_open;
-    if (ws->sidebar_open && !ws->vault.active) {
-        char dir[256];
-        if (ws->path[0]) {
-            ksnprintf(dir, sizeof(dir), "%s", ws->path);
-            char *sl = find_last_slash_mut(dir);
-            if (sl && sl != dir) *sl = '\0';
-            else ksnprintf(dir, sizeof(dir), ".");
-        } else {
-            ksnprintf(dir, sizeof(dir), ".");
+    if (ws->sidebar_open) {
+        writer_ensure_vault_loaded(ws);
+        ws->sidebar_focus = focus_on_open;
+        if (focus_on_open && ws->vault.vis_count > 0) {
+            int vi = writer_sidebar_vis_index(ws);
+            ws->sidebar_sel = (int)ws->vault.vis_map[vi];
+            writer_sidebar_reveal(ws, vi);
         }
-        writer_vault_scan(&ws->vault, dir);
+    } else {
+        ws->sidebar_focus = false;
     }
     ws->layout_valid = false;
     writer_redraw(wid, 0, ws->win_h);
+}
+
+static void toggle_sidebar(uint8_t wid) {
+    toggle_sidebar_ex(wid, false);
 }
 
 static void writer_apply_edit(uint8_t wid, uint32_t pos, uint32_t del_len,
@@ -1318,6 +1367,139 @@ static void handle_modal_key(uint8_t wid, uint32_t key, uint8_t mods) {
     }
 }
 
+static void writer_sidebar_select_vis(writer_state_t *ws, int vis_idx) {
+    if (ws->vault.vis_count == 0) return;
+    if (vis_idx < 0) vis_idx = 0;
+    if (vis_idx >= (int)ws->vault.vis_count) vis_idx = (int)ws->vault.vis_count - 1;
+    ws->sidebar_sel = (int)ws->vault.vis_map[vis_idx];
+    writer_sidebar_reveal(ws, vis_idx);
+}
+
+static bool writer_sidebar_key(uint8_t wid, uint32_t key, uint8_t mods) {
+    writer_state_t *ws = &s_writers[wid];
+    if (!ws->sidebar_open || !ws->sidebar_focus) return false;
+    int w = ws->win_w > 0 ? ws->win_w : 800;
+
+    if (key == 0x1bu) {
+        ws->sidebar_focus = false;
+        if (!sidebar_is_docked(ws, w)) {
+            ws->sidebar_open = false;
+            ws->layout_valid = false;
+        }
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+
+    if (ws->vault.vis_count == 0) return false;
+    int cur = writer_sidebar_vis_index(ws);
+    int sc = (int)CHROME_SCALE;
+    int row_h = 24 * sc;
+    int page_rows = ((ws->win_h > 0 ? ws->win_h : 480) - writer_bar_h() - 22 * sc) / row_h;
+    if (page_rows < 1) page_rows = 1;
+
+    if (key == KEY_UP || key == 'k') {
+        writer_sidebar_select_vis(ws, cur - 1);
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+    if (key == KEY_DOWN || key == 'j') {
+        writer_sidebar_select_vis(ws, cur + 1);
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+    if (key == KEY_PGUP) {
+        writer_sidebar_select_vis(ws, cur - page_rows);
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+    if (key == KEY_PGDN) {
+        writer_sidebar_select_vis(ws, cur + page_rows);
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+    if (key == KEY_HOME) {
+        writer_sidebar_select_vis(ws, 0);
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+    if (key == KEY_END) {
+        writer_sidebar_select_vis(ws, (int)ws->vault.vis_count - 1);
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+
+    uint16_t ei = ws->vault.vis_map[cur];
+    if (key == KEY_RIGHT) {
+        if (ws->vault.entries[ei].is_dir) {
+            if (!ws->vault.entries[ei].expanded) {
+                writer_vault_toggle_dir(&ws->vault, (int)ei);
+                writer_sidebar_reveal(ws, cur);
+            } else if (cur + 1 < (int)ws->vault.vis_count) {
+                writer_sidebar_select_vis(ws, cur + 1);
+            }
+            writer_redraw(wid, 0, ws->win_h);
+        }
+        return true;
+    }
+    if (key == KEY_LEFT) {
+        if (ws->vault.entries[ei].is_dir && ws->vault.entries[ei].expanded) {
+            writer_vault_toggle_dir(&ws->vault, (int)ei);
+            writer_sidebar_reveal(ws, cur);
+            writer_redraw(wid, 0, ws->win_h);
+        } else if (ws->vault.entries[ei].parent_idx >= 0) {
+            int p_ei = ws->vault.entries[ei].parent_idx;
+            for (uint16_t vi = 0; vi < ws->vault.vis_count; vi++) {
+                if ((int)ws->vault.vis_map[vi] == p_ei) {
+                    writer_sidebar_select_vis(ws, (int)vi);
+                    writer_redraw(wid, 0, ws->win_h);
+                    break;
+                }
+            }
+        }
+        return true;
+    }
+    if (key == '\r' || key == '\n' || key == ' ') {
+        if (ws->vault.entries[ei].is_dir) {
+            writer_vault_toggle_dir(&ws->vault, (int)ei);
+            writer_sidebar_reveal(ws, cur);
+            writer_redraw(wid, 0, ws->win_h);
+        } else {
+            char full[512];
+            writer_vault_full_path(&ws->vault, (int)ei, full, sizeof(full));
+            ws->sidebar_focus = false;
+            if (!sidebar_is_docked(ws, w)) {
+                ws->sidebar_open = false;
+                ws->layout_valid = false;
+            }
+            request_open_note(wid, full, WPEND_OPEN_PATH);
+        }
+        return true;
+    }
+    if (key == KEY_DELETE && ws->sidebar_sel >= 0) {
+        ws->modal = WMODAL_DELETE_CONFIRM;
+        writer_redraw(wid, 0, ws->win_h);
+        return true;
+    }
+
+    if (!(mods & (KMOD_CTRL | KMOD_ALT | KMOD_SUPER)) &&
+        ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z') ||
+         (key >= '0' && key <= '9'))) {
+        uint32_t target = (key >= 'A' && key <= 'Z') ? (key + 32u) : key;
+        for (uint16_t off = 1; off <= ws->vault.vis_count; off++) {
+            int vi = (cur + (int)off) % (int)ws->vault.vis_count;
+            uint16_t vei = ws->vault.vis_map[vi];
+            char ch = ws->vault.entries[vei].name[0];
+            uint32_t lc = (ch >= 'A' && ch <= 'Z') ? (uint32_t)(ch + 32) : (uint32_t)(unsigned char)ch;
+            if (lc == target) {
+                writer_sidebar_select_vis(ws, vi);
+                writer_redraw(wid, 0, ws->win_h);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void writer_key(uint8_t wid, uint32_t key, uint8_t mods) {
     if (wid >= WRITER_MAX_INSTANCES || !s_writers[wid].active) return;
     writer_state_t *ws = &s_writers[wid];
@@ -1332,22 +1514,69 @@ static void writer_key(uint8_t wid, uint32_t key, uint8_t mods) {
     bool alt = (mods & KMOD_ALT) != 0;
     bool shift = (mods & KMOD_SHIFT) != 0;
 
-    if (alt && key == KEY_LEFT) {
-        if (ws->hist_pos > 0) request_open_note(wid, NULL, WPEND_HIST_BACK);
+    if (ctrl && key == '\t') {
+        if (!ws->sidebar_open) {
+            toggle_sidebar_ex(wid, true);
+        } else {
+            ws->sidebar_focus = !ws->sidebar_focus;
+            if (ws->sidebar_focus && ws->vault.vis_count > 0) {
+                int vi = writer_sidebar_vis_index(ws);
+                ws->sidebar_sel = (int)ws->vault.vis_map[vi];
+                writer_sidebar_reveal(ws, vi);
+            }
+            writer_redraw(wid, 0, ws->win_h);
+        }
         return;
     }
-    if (alt && key == KEY_RIGHT) {
-        if (ws->hist_pos + 1 < ws->hist_len) request_open_note(wid, NULL, WPEND_HIST_FWD);
+
+    if (alt) {
+        if (key == KEY_LEFT) {
+            if (ws->hist_pos > 0) request_open_note(wid, NULL, WPEND_HIST_BACK);
+            return;
+        }
+        if (key == KEY_RIGHT) {
+            if (ws->hist_pos + 1 < ws->hist_len) request_open_note(wid, NULL, WPEND_HIST_FWD);
+            return;
+        }
+        uint32_t lc = (key >= 'A' && key <= 'Z') ? (key + 32u) : key;
+        if (lc == 'f') { toggle_sidebar_ex(wid, true); return; }
+        if (lc == 'i') { open_modal_text(wid, WMODAL_QUICK_SWITCH, NULL); return; }
+        if (lc == 's') { save_doc(wid); return; }
+        if (lc == 'm') {
+            writer_mode_t next = (ws->mode == WRITER_MODE_LIVE) ? WRITER_MODE_RAW :
+                                 (ws->mode == WRITER_MODE_RAW)  ? WRITER_MODE_PREVIEW :
+                                                                  WRITER_MODE_LIVE;
+            writer_set_mode(wid, next);
+            return;
+        }
+        if (lc == 'l') { writer_set_mode(wid, WRITER_MODE_LIVE); return; }
+        if (lc == 'r') { writer_set_mode(wid, WRITER_MODE_RAW); return; }
+        if (lc == 'v') { writer_set_mode(wid, WRITER_MODE_PREVIEW); return; }
+        if (lc == 'n') {
+            writer_ensure_vault_loaded(ws);
+            open_modal_text(wid, WMODAL_NEW_NOTE, NULL);
+            return;
+        }
+        if (lc == 'd') {
+            writer_ensure_vault_loaded(ws);
+            open_modal_text(wid, WMODAL_NEW_FOLDER, NULL);
+            return;
+        }
+    }
+
+    if (key == 0x02u || (ctrl && (key == 'b' || key == 'B'))) {
+        toggle_sidebar_ex(wid, true);
         return;
     }
+
+    if (writer_sidebar_key(wid, key, mods)) return;
 
     if (ctrl) {
         uint32_t lc = (key >= 'A' && key <= 'Z') ? (key + 32u) : key;
         if (lc == 's') { save_doc(wid); return; }
-        if (lc == 'b') { toggle_sidebar(wid); return; }
         if (lc == 'p') { open_modal_text(wid, WMODAL_QUICK_SWITCH, NULL); return; }
         if (lc == 'n') {
-            if (!ws->vault.active) toggle_sidebar(wid);
+            writer_ensure_vault_loaded(ws);
             open_modal_text(wid, WMODAL_NEW_NOTE, NULL);
             return;
         }
@@ -1654,12 +1883,15 @@ static void writer_tap(uint8_t wid, int x, int y) {
     if (ws->sidebar_open) {
         int sw = sidebar_width(ws, w);
         if (x < sw) return;
+        ws->sidebar_focus = false;
         if (!sidebar_is_docked(ws, w)) {
             ws->sidebar_open = false;
             ws->layout_valid = false;
             writer_redraw(wid, 0, ws->win_h);
             return;
         }
+    } else {
+        ws->sidebar_focus = false;
     }
 
     /* Check rendered intra-vault links before entering edit mode */
@@ -1746,8 +1978,11 @@ static void writer_view_event(uint8_t wid, const win_event_t *ev) {
         return;
     case WIN_EV_POINTER_UP:
         if (ev->button == 2) return;
-        if (ev->flags & WIN_EVF_TAP) writer_tap(wid, ev->x, ev->y);
-        else if (ev->flags & WIN_EVF_PRESS) {
+        if (ev->flags & WIN_EVF_TAP) {
+            bool need_redraw = ugui_disarm(&s_writers[wid].ui_ctx);
+            writer_tap(wid, ev->x, ev->y);
+            if (need_redraw) writer_redraw(wid, 0, s_writers[wid].win_h);
+        } else if (ev->flags & WIN_EVF_PRESS) {
             if (ugui_disarm(&s_writers[wid].ui_ctx)) {
                 writer_redraw(wid, 0, s_writers[wid].win_h);
             }

@@ -50,7 +50,7 @@
     "drivers/radio/radio_netif.c": 4,
     "drivers/ramdisk.c": 36,
     "drivers/ramscreen.c": 28,
-    "drivers/reader_view.c": 3997,
+    "drivers/reader_view.c": 4381,
     "drivers/rm3100.c": 68,
     "drivers/scd4x.c": 84,
     "drivers/sdio_slave_esp32c6.c": 55,
@@ -139,7 +139,7 @@
     "agent": 987,
     "clock-app": 136,
     "crypto": 33,
-    "display": 4029,
+    "display": 4413,
     "drivers": 380,
     "fs": 232,
     "httpd": 70,
@@ -160,5 +160,5 @@
     "vfs": 3215
   },
   "ram_code": 16634,
-  "total": 163904
+  "total": 164288
 }

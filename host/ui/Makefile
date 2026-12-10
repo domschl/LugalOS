@@ -96,9 +96,9 @@ test: all
 		./bin/lugal-writer --profile tab5 --mode live --test-frames 1 \
 		--screenshot $(OBJ_DIR)/wshell_tab5.ppm $(ROOT)/doc/user/shell.md || exit 1
 	@python3 -c 'd=open("$(OBJ_DIR)/wshell_tab5.ppm","rb").read().split(b"\n",3); w,h=map(int,d[1].split()); px=d[3]; ink=sum(1 for y in range(80,400) for x in range(0,w*3,3) if px[y*w*3+x]<230); assert ink>10000, f"shell.md live ink too low: {ink}"' || exit 1
-	@echo "=== Testing lugal-reader directory file-pane (tab5) ==="
+	@echo "=== Testing lugal-reader directory file-pane --smoke-sidebar (tab5) ==="
 	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
-		./bin/lugal-reader --profile tab5 --test-frames 2 \
+		./bin/lugal-reader --profile tab5 --test-frames 2 --smoke-sidebar \
 		--screenshot $(OBJ_DIR)/rdir_tab5.ppm $(ROOT)/doc/user || exit 1
 	@test -s $(OBJ_DIR)/rdir_tab5.ppm || exit 1
 	@echo "=== Testing lugal-writer --smoke-vault (tab5) ==="

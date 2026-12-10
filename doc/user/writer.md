@@ -54,11 +54,17 @@ Opening a directory (`writer /sd0/notes`) or pressing `Ctrl+B` (or tapping **Fil
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` | Copy, Cut, Paste (system clipboard), Select All |
 | `Ctrl+Left` / `Ctrl+Right` | Jump by word |
 | `Ctrl+Home` / `Ctrl+End` | Jump to start / end of document |
-| `Ctrl+B` / **Files** | Toggle vault directory-tree sidebar |
-| `Ctrl+P` / **Find** | Open Quick Switcher |
-| `Ctrl+N` | Create a new note in the selected vault folder |
+| `Ctrl+B` / `Alt+F` / **Files** | Toggle vault directory-tree sidebar (keyboard focuses pane) |
+| `Ctrl+Tab` | Toggle focus between file-pane and document (opens pane if closed) |
+| `Ctrl+P` / `Alt+I` / **Find** | Open Quick Switcher |
+| `Ctrl+N` / `Alt+N` | Create a new note in the selected vault folder |
+| `Alt+D` | Create a new folder (`+Dir`) |
+| `Alt+S` / `Alt+M` | Save (`&Save`) / cycle mode (`&Live` / `&Raw` / `&View`; or `Alt+L`/`R`/`V`) |
 | `Alt+Left` / `Alt+Right` | Navigate Back / Forward in note history |
-| `Esc` | Collapse active block to rendered preview (`Live` mode) |
+| `Up`/`Down`/`j`/`k`, `PgUp`/`PgDn`, `Home`/`End` | Move selection when file-pane is focused |
+| `Right` / `Left` | Expand/collapse folder or jump to parent in file-pane |
+| `Enter` / `Space` / `Del` / `a`..`z` | Open note or toggle folder / delete / type-ahead in file-pane |
+| `Esc` | Unfocus file-pane (closing overlay drawer), or collapse active block to preview (`Live` mode) |
 | Tap / Click block | Open block in raw edit mode at tapped character |
 | Touch OSK | Automatically appears when editing on touch panels (`esp32p4-lcd7b`, `esp32p4-tab5`) |
 

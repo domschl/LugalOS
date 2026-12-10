@@ -355,6 +355,8 @@ int host_ui_run(const view_ops_t *view, const char *window_title,
                     win_event_t ev = {
                         .type = WIN_EV_SCROLL,
                         .flags = WIN_EVF_WHEEL | WIN_EVF_MOUSE,
+                        .x = (int16_t)se.wheel.mouse_x,
+                        .y = (int16_t)se.wheel.mouse_y,
                         .dy = (int16_t)(se.wheel.y > 0 ? 1 : -1),
                     };
                     view->event(0, &ev);

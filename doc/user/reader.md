@@ -76,7 +76,9 @@ When the Reader window has focus, standard keyboard navigation shortcuts are act
   * `1` .. `9`: Follow the corresponding numbered link visible on the page.
   * `b` / `Left Arrow`: Navigate back in document history.
 * **Help & Controls**:
-  * `Ctrl+B` / **Files**: Toggle the left directory-tree file-pane.
+  * `Ctrl+B` / `Alt+F` / **Files**: Toggle the left directory-tree file-pane (keyboard toggle focuses the pane).
+  * `Ctrl+Tab`: Switch keyboard focus between the file-pane and the document (opens the file-pane if closed).
+  * `Alt+B` / `Alt+C` / `Alt+T` / `Alt+U`: Top action-bar accelerators matching the underlined letters (**Back**, **Close** / **Contents**, **Top**, **Full**).
   * `Ctrl-H` / `?` / `h`: Open this Reader Help manual.
   * `r`: Reload and redraw the current document.
   * `Super+O` / `Cmd+O` / `o`: Toggle display orientation between Portrait and Landscape (Tab5).
@@ -84,6 +86,12 @@ When the Reader window has focus, standard keyboard navigation shortcuts are act
   * `n` / `p`: Next / previous chapter when reading an `.epub` book.
   * `Cmd+F`: Toggle Maximize / Restore window width.
   * `q` / `Cmd-W`: Close the reader window and return focus to the terminal.
+* **File-Pane Keyboard Navigation** (when the file-pane has focus):
+  * `Up` / `k`, `Down` / `j`, `PgUp` / `PgDn`, `Home` / `End`: Move selection through visible entries.
+  * `Right` / `Left`: Expand folder (or enter first child) / collapse folder (or jump to parent folder).
+  * `Enter` / `Space`: Toggle folder or open the selected document (returns focus to document).
+  * `a`..`z`, `0`..`9`: Type-ahead jump to the next matching entry.
+  * `Esc`: Return focus to the document (and close the drawer in portrait/overlay mode).
 
 ## Touch & Gestures
 
