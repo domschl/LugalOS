@@ -2,8 +2,8 @@
   "bulk_per_file": {},
   "bulk_per_subsystem": {},
   "bulk_total": 0,
-  "heap_bytes": 123674624,
-  "heap_pages": 30194,
+  "heap_bytes": 123662336,
+  "heap_pages": 30191,
   "per_file": {
     "(no line info: .rodata)": 15437,
     "(no line info: .sdata)": 5,
@@ -27,6 +27,7 @@
     "drivers/dcf77_decode.c": 216,
     "drivers/edgecap.c": 36,
     "drivers/eeprom_script.c": 36,
+    "drivers/file_dialog.c": 64,
     "drivers/flashdisk.c": 48,
     "drivers/font8x16.c": 3680,
     "drivers/font_math.c": 1920,
@@ -51,7 +52,7 @@
     "drivers/radio/osi_impl.c": 3464,
     "drivers/ramdisk.c": 60,
     "drivers/ramscreen.c": 96,
-    "drivers/reader_view.c": 46529,
+    "drivers/reader_view.c": 50785,
     "drivers/ribbon.c": 4,
     "drivers/rm3100.c": 256,
     "drivers/scd4x.c": 168,
@@ -78,7 +79,7 @@
     "drivers/virtio_net.c": 24172,
     "drivers/virtio_rng.c": 8282,
     "drivers/vtterm.c": 16,
-    "drivers/writer_view.c": 23560,
+    "drivers/writer_view.c": 25688,
     "fs/9p.c": 11453,
     "fs/fat32.c": 41,
     "fs/latex_math.c": 1872,
@@ -205,8 +206,8 @@
     "chess": 46906,
     "clock-app": 616,
     "crypto": 4890,
-    "display": 259170,
-    "drivers": 152719,
+    "display": 263426,
+    "drivers": 154911,
     "fs": 2217,
     "httpd": 184,
     "identity": 669,
@@ -224,6 +225,6 @@
     "usb": 902,
     "vfs": 4382
   },
-  "ram_code": 1611324,
-  "total": 8355708
+  "ram_code": 1630938,
+  "total": 8381770
 }

@@ -2,14 +2,14 @@
   "bulk_per_file": {
     "drivers/launcher_view.c": 80948,
     "drivers/lispui_view.c": 15856,
-    "drivers/reader_view.c": 48288,
+    "drivers/reader_view.c": 52480,
     "drivers/settings_view.c": 4768,
     "drivers/shortcuts.c": 12076,
     "drivers/uxbench.c": 576,
     "drivers/view.c": 704,
     "drivers/viewtest.c": 1892,
     "drivers/winclose.c": 288,
-    "drivers/writer_view.c": 11692,
+    "drivers/writer_view.c": 12740,
     "kernel/palloc.c": 8192,
     "kernel/winevent.c": 2592,
     "kernel/zonetest.c": 64,
@@ -18,13 +18,13 @@
   },
   "bulk_per_subsystem": {
     "chess": 1852,
-    "display": 129236,
-    "drivers": 47852,
+    "display": 133428,
+    "drivers": 48900,
     "kernel": 10784,
     "lisp": 47104,
     "selftest": 64
   },
-  "bulk_total": 236892,
+  "bulk_total": 242132,
   "heap_bytes": 299008,
   "heap_pages": 73,
   "per_file": {

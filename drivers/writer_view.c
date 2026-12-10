@@ -8,6 +8,7 @@
 
 #include "drivers/writer_view.h"
 #include "drivers/writer_vault.h"
+#include "drivers/file_dialog.h"
 #include "drivers/lcdterm.h"
 #include "drivers/md_render.h"
 #include "drivers/ramscreen.h"
@@ -48,6 +49,7 @@ enum {
     WID_FIND,
     WID_SAVE,
     WID_MODE,
+    WID_OPEN,
 
     WID_SIDEBAR_NEW_NOTE = 10,
     WID_SIDEBAR_NEW_DIR,
@@ -60,6 +62,7 @@ enum {
     WID_MODAL_DISCARD,
     WID_MODAL_TEXT,
     WID_QS_ROW = 40,
+    WID_FDIALOG_BASE = 100,
 };
 
 typedef enum {
@@ -130,6 +133,7 @@ typedef struct {
     int               qs_scroll;
     char              pending_path[256];
     uint8_t           pending_act;
+    file_dialog_t     fdialog;
 
     writer_link_box_t links[WRITER_LINKS_MAX];
     int               link_count;
@@ -712,6 +716,12 @@ static void draw_writer_action_bar(writer_state_t *ws, ugui_surface_t *rd, int w
                         "&Files", WID_FILES, ws->sidebar_open);
     lx += fw + 3 * sc;
 
+    int ow = 44 * sc;
+    ugui_toolbar_button(rd, &ws->ui_ctx,
+                        (ugui_rect_t){ (int16_t)lx, (int16_t)btn_y, (int16_t)ow, (int16_t)btn_h },
+                        "&Open", WID_OPEN, file_dialog_is_open(&ws->fdialog));
+    lx += ow + 3 * sc;
+
     int nw = 20 * sc;
     ugui_toolbar_button(rd, &ws->ui_ctx,
                         (ugui_rect_t){ (int16_t)lx, (int16_t)btn_y, (int16_t)nw, (int16_t)btn_h },
@@ -849,6 +859,9 @@ static void writer_draw_band(uint8_t wid, const canvas1_t *c, int w, int full_h,
     if (full && ws->modal != WMODAL_NONE) {
         draw_modal_overlay(ws, &rd, w, full_h);
     }
+    if (full && file_dialog_is_open(&ws->fdialog)) {
+        file_dialog_draw(&ws->fdialog, &rd, &ws->ui_ctx, WID_FDIALOG_BASE);
+    }
     if (full) {
         ugui_end(&rd, &ws->ui_ctx);
     }
@@ -872,7 +885,9 @@ static void writer_redraw(uint8_t wid, int clip_y0, int clip_y1) {
     uint8_t req[2] = { 'W', ws->slot }, reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 2, reply);
     bool want = ws->active &&
-                ((!ws->sidebar_focus && ws->mode != WRITER_MODE_PREVIEW && ws->active_block >= 0) ||
+                ((!ws->sidebar_focus && !file_dialog_is_open(&ws->fdialog) &&
+                  ws->mode != WRITER_MODE_PREVIEW && ws->active_block >= 0) ||
+                 file_dialog_wants_osk(&ws->fdialog) ||
                  ws->modal == WMODAL_NEW_NOTE || ws->modal == WMODAL_NEW_FOLDER ||
                  ws->modal == WMODAL_RENAME || ws->modal == WMODAL_QUICK_SWITCH);
     if (want != ws->osk_want) {
@@ -958,11 +973,88 @@ static void load_note_into_state(writer_state_t *ws, const char *path, bool reco
     ws->status[0] = '\0';
 }
 
+static void writer_open_file_dialog(uint8_t wid) {
+    writer_state_t *ws = &s_writers[wid];
+    char start_dir[256];
+    start_dir[0] = '\0';
+    if (ws->vault.active && ws->vault.root[0]) {
+        ksnprintf(start_dir, sizeof(start_dir), "%s", ws->vault.root);
+    } else if (ws->path[0]) {
+        ksnprintf(start_dir, sizeof(start_dir), "%s", ws->path);
+        char *sl = find_last_slash_mut(start_dir);
+        if (sl && sl != start_dir) *sl = '\0';
+        else start_dir[0] = '\0';
+    }
+    file_dialog_open(&ws->fdialog, FDIALOG_OPEN_ANY,
+                     "Open Note or Folder",
+                     start_dir[0] ? start_dir : NULL,
+                     NULL, ".md;.markdown;.txt");
+    writer_redraw(wid, 0, ws->win_h);
+}
+
+static void writer_open_save_as_dialog(uint8_t wid) {
+    writer_state_t *ws = &s_writers[wid];
+    char start_dir[256];
+    const char *init_name = "untitled.md";
+    start_dir[0] = '\0';
+    if (ws->path[0]) {
+        ksnprintf(start_dir, sizeof(start_dir), "%s", ws->path);
+        char *sl = find_last_slash_mut(start_dir);
+        if (sl && sl != start_dir) *sl = '\0';
+        else start_dir[0] = '\0';
+        const char *bn = find_last_slash(ws->path);
+        init_name = bn ? bn + 1 : ws->path;
+    } else if (ws->vault.active && ws->vault.root[0]) {
+        ksnprintf(start_dir, sizeof(start_dir), "%s", ws->vault.root);
+    }
+    file_dialog_open(&ws->fdialog, FDIALOG_SAVE_AS,
+                     "Save Note As",
+                     start_dir[0] ? start_dir : NULL,
+                     init_name, ".md;.markdown;.txt");
+    writer_redraw(wid, 0, ws->win_h);
+}
+
+static void request_open_note(uint8_t wid, const char *path, uint8_t pend_act);
+
+static void writer_handle_fdialog_res(uint8_t wid, file_dialog_res_t res) {
+    writer_state_t *ws = &s_writers[wid];
+    if (res == FDIALOG_CONFIRMED) {
+        if (ws->fdialog.mode == FDIALOG_SAVE_AS) {
+            if (writer_doc_save_file(&ws->doc, ws->fdialog.result_path)) {
+                ksnprintf(ws->path, sizeof(ws->path), "%s", ws->fdialog.result_path);
+                const char *sl = find_last_slash(ws->path);
+                ksnprintf(ws->title, sizeof(ws->title), "%s", sl ? sl + 1 : ws->path);
+                push_history(ws, ws->path);
+                if (ws->vault.active && ws->vault.root[0]) {
+                    writer_vault_scan(&ws->vault, ws->vault.root);
+                    ws->sidebar_sel = writer_vault_find_path(&ws->vault, ws->path);
+                }
+                ksnprintf(ws->status, sizeof(ws->status), "Saved");
+            } else {
+                ksnprintf(ws->status, sizeof(ws->status), "Save failed");
+            }
+            writer_redraw(wid, 0, ws->win_h);
+        } else if (ws->fdialog.result_is_dir) {
+            writer_vault_scan(&ws->vault, ws->fdialog.result_path);
+            ws->sidebar_open = true;
+            ws->sidebar_focus = true;
+            ws->sidebar_sel = (ws->vault.vis_count > 0) ? (int)ws->vault.vis_map[0] : -1;
+            ws->sidebar_scroll = 0;
+            ws->layout_valid = false;
+            writer_redraw(wid, 0, ws->win_h);
+        } else {
+            ws->sidebar_focus = false;
+            request_open_note(wid, ws->fdialog.result_path, WPEND_OPEN_PATH);
+        }
+    } else if (res == FDIALOG_REDRAW || res == FDIALOG_CANCELLED) {
+        writer_redraw(wid, 0, ws->win_h);
+    }
+}
+
 static void save_doc(uint8_t wid) {
     writer_state_t *ws = &s_writers[wid];
     if (!ws->path[0]) {
-        ksnprintf(ws->status, sizeof(ws->status), "No path");
-        writer_redraw(wid, 0, ws->win_h > 0 ? ws->win_h : 480);
+        writer_open_save_as_dialog(wid);
         return;
     }
     if (writer_doc_save_file(&ws->doc, ws->path)) {
@@ -1536,6 +1628,11 @@ static void writer_key(uint8_t wid, uint32_t key, uint8_t mods) {
         handle_modal_key(wid, key, mods);
         return;
     }
+    if (file_dialog_is_open(&ws->fdialog)) {
+        file_dialog_res_t res = file_dialog_key(&ws->fdialog, key, mods);
+        writer_handle_fdialog_res(wid, res);
+        return;
+    }
 
     int old_active = ws->active_block;
     bool ctrl = (mods & (KMOD_CTRL | KMOD_SUPER)) != 0;
@@ -1568,6 +1665,8 @@ static void writer_key(uint8_t wid, uint32_t key, uint8_t mods) {
         }
         uint32_t lc = (key >= 'A' && key <= 'Z') ? (key + 32u) : key;
         if (lc == 'f') { toggle_sidebar_ex(wid, true); return; }
+        if (lc == 'o') { writer_open_file_dialog(wid); return; }
+        if (lc == 'a') { writer_open_save_as_dialog(wid); return; }
         if (lc == 'i') { open_modal_text(wid, WMODAL_QUICK_SWITCH, NULL); return; }
         if (lc == 's') { save_doc(wid); return; }
         if (lc == 'm') {
@@ -1601,7 +1700,9 @@ static void writer_key(uint8_t wid, uint32_t key, uint8_t mods) {
 
     if (ctrl) {
         uint32_t lc = (key >= 'A' && key <= 'Z') ? (key + 32u) : key;
+        if (lc == 's' && shift) { writer_open_save_as_dialog(wid); return; }
         if (lc == 's') { save_doc(wid); return; }
+        if (lc == 'o') { writer_open_file_dialog(wid); return; }
         if (lc == 'p') { open_modal_text(wid, WMODAL_QUICK_SWITCH, NULL); return; }
         if (lc == 'n') {
             writer_ensure_vault_loaded(ws);
@@ -1836,6 +1937,12 @@ static void writer_tap(uint8_t wid, int x, int y) {
     writer_state_t *ws = &s_writers[wid];
     int w = ws->win_w > 0 ? ws->win_w : 800;
 
+    if (file_dialog_is_open(&ws->fdialog)) {
+        file_dialog_res_t res = file_dialog_tap(&ws->fdialog, &ws->ui_ctx, x, y, WID_FDIALOG_BASE);
+        writer_handle_fdialog_res(wid, res);
+        return;
+    }
+
     int16_t idx = -1;
     uint16_t hit = ugui_hit_test(&ws->ui_ctx, x, y, &idx);
 
@@ -1866,6 +1973,7 @@ static void writer_tap(uint8_t wid, int x, int y) {
     }
 
     if (hit == WID_FILES) { toggle_sidebar_ex(wid, true); return; }
+    if (hit == WID_OPEN) { writer_open_file_dialog(wid); return; }
     if (hit == WID_BACK) { if (ws->hist_pos > 0) request_open_note(wid, NULL, WPEND_HIST_BACK); return; }
     if (hit == WID_FWD) { if (ws->hist_pos + 1 < ws->hist_len) request_open_note(wid, NULL, WPEND_HIST_FWD); return; }
     if (hit == WID_FIND) { open_modal_text(wid, WMODAL_QUICK_SWITCH, NULL); return; }
@@ -1976,6 +2084,13 @@ static void writer_scroll_by(uint8_t wid, int delta_y, int x) {
     writer_state_t *ws = &s_writers[wid];
     int w = ws->win_w > 0 ? ws->win_w : 800;
     int h = ws->win_h > 0 ? ws->win_h : 480;
+
+    if (file_dialog_is_open(&ws->fdialog)) {
+        if (file_dialog_scroll(&ws->fdialog, delta_y) == FDIALOG_REDRAW) {
+            writer_redraw(wid, 0, h);
+        }
+        return;
+    }
 
     if (ws->sidebar_open && x >= 0 && x < sidebar_width(ws, w)) {
         ws->sidebar_scroll += delta_y;
@@ -2164,6 +2279,7 @@ void writer_close_instance(uint8_t wid) {
         ws->osk_want = false;
     }
 #endif
+    file_dialog_close(&ws->fdialog);
     writer_doc_free(&ws->doc);
     writer_vault_free(&ws->vault);
     if (ws->aa_buf) {

@@ -30,6 +30,7 @@
 #include "kernel/palloc.h"
 #include "kernel/time.h"
 #include "drivers/writer_vault.h"
+#include "drivers/file_dialog.h"
 #include <string.h>
 
 #if WRITER_VAULT_MAX_ENTRIES > 0
@@ -227,6 +228,7 @@ typedef struct {
     int                 sidebar_scroll;
     int                 sidebar_sel;
     char                vault_dir[256];
+    file_dialog_t       fdialog;
 #endif
 } reader_state_t;
 
@@ -755,6 +757,7 @@ void reader_close_instance(uint8_t rid) {
         reader_free_epub(&s_readers[rid]);
 #endif
 #if READER_HAS_SIDEBAR
+        file_dialog_close(&s_readers[rid].fdialog);
         writer_vault_free(&s_readers[rid].vault);
         s_readers[rid].sidebar_open = false;
         s_readers[rid].sidebar_focus = false;
@@ -1158,6 +1161,8 @@ enum {
     READER_UI_FULL     = 5,
     READER_UI_SEPIA    = 6,
     READER_UI_FILES    = 10,
+    READER_UI_OPEN     = 11,
+    READER_UI_FDIALOG_BASE = 100,
     READER_UI_VAULT_ROW = 200,
 };
 
@@ -1511,8 +1516,67 @@ static bool reader_follow_target(uint8_t rid, const char *target) {
     return ok;
 }
 
+#if READER_HAS_SIDEBAR
+static void reader_open_file_dialog(uint8_t rid) {
+    reader_state_t *r = &s_readers[rid];
+    char start_dir[256];
+    start_dir[0] = '\0';
+    if (r->vault_dir[0]) {
+        strncpy(start_dir, r->vault_dir, sizeof(start_dir) - 1);
+        start_dir[sizeof(start_dir) - 1] = '\0';
+    } else if (r->path[0]) {
+        strncpy(start_dir, r->path, sizeof(start_dir) - 1);
+        start_dir[sizeof(start_dir) - 1] = '\0';
+        char *sl = NULL;
+        for (char *p = start_dir; *p; p++) {
+            if (*p == '/') sl = p;
+        }
+        if (sl && sl != start_dir) *sl = '\0';
+        else start_dir[0] = '\0';
+    }
+    file_dialog_open(&r->fdialog, FDIALOG_OPEN_ANY,
+                     "Open Book, Document, or Folder",
+                     start_dir[0] ? start_dir : NULL,
+                     NULL, ".md;.markdown;.txt;.gmi;.epub");
+    reader_update_instance(rid);
+}
+
+static void reader_handle_fdialog_res(uint8_t rid, file_dialog_res_t res) {
+    reader_state_t *r = &s_readers[rid];
+    if (res == FDIALOG_CONFIRMED) {
+        if (r->fdialog.result_is_dir) {
+            strncpy(r->vault_dir, r->fdialog.result_path, sizeof(r->vault_dir) - 1);
+            r->vault_dir[sizeof(r->vault_dir) - 1] = '\0';
+            writer_vault_set_filter(&r->vault, VAULT_FILTER_READER);
+            if (r->vault.entries || writer_vault_init(&r->vault)) {
+                (void)writer_vault_scan(&r->vault, r->vault_dir);
+            }
+            r->sidebar_open = true;
+            r->sidebar_focus = true;
+            r->sidebar_sel = (r->vault.vis_count > 0) ? (int)r->vault.vis_map[0] : -1;
+            r->sidebar_scroll = 0;
+        } else {
+            r->sidebar_focus = false;
+            (void)reader_open_internal(rid, r->fdialog.result_path, true);
+        }
+        reader_update_instance(rid);
+    } else if (res == FDIALOG_REDRAW || res == FDIALOG_CANCELLED) {
+        reader_update_instance(rid);
+    }
+}
+#endif
+
 static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
     reader_state_t *r = &s_readers[rid];
+
+#if READER_HAS_SIDEBAR
+    if (file_dialog_is_open(&r->fdialog)) {
+        file_dialog_res_t res = file_dialog_tap(&r->fdialog, &r->ui_ctx,
+                                                client_x, client_y, READER_UI_FDIALOG_BASE);
+        reader_handle_fdialog_res(rid, res);
+        return true;
+    }
+#endif
 
     int link = -1;
     int16_t hit_idx = -1;
@@ -1520,6 +1584,10 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
 #if READER_HAS_SIDEBAR
     if (hit == READER_UI_FILES) {
         reader_toggle_sidebar(rid, true);
+        return true;
+    }
+    if (hit == READER_UI_OPEN) {
+        reader_open_file_dialog(rid);
         return true;
     }
     if (hit == READER_UI_VAULT_ROW && hit_idx >= 0 && (uint32_t)hit_idx < r->vault.vis_count) {
@@ -1761,6 +1829,15 @@ static void reader_key(uint8_t rid, uint32_t key, uint8_t mods) {
     if (page_dy < 40) page_dy = 40;
 
 #if READER_HAS_SIDEBAR
+    if (file_dialog_is_open(&r->fdialog)) {
+        file_dialog_res_t res = file_dialog_key(&r->fdialog, key, mods);
+        reader_handle_fdialog_res(rid, res);
+        return;
+    }
+    if ((mods & KMOD_CTRL) && (key == 'o' || key == 'O' || key == 0x0F)) {
+        reader_open_file_dialog(rid);
+        return;
+    }
     if ((mods & KMOD_CTRL) && (key == '\t' || key == 'b' || key == 'B' || key == 0x02)) {
         if (key == '\t') reader_open_sidebar_focused(rid);
         else reader_toggle_sidebar(rid, true);
@@ -1805,7 +1882,11 @@ static void reader_key(uint8_t rid, uint32_t key, uint8_t mods) {
             return;
         }
         case 'o': case 'O':
+#if READER_HAS_SIDEBAR
+            reader_open_file_dialog(rid);
+#else
             console_hotkey(CONSOLE_HOTKEY_ORIENT);
+#endif
             return;
         case 'v': case 'V':
             reader_scroll_instance(rid, -page_dy);   /* Emacs page up */
@@ -1942,6 +2023,13 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
         return;
     case WIN_EV_DRAG:
 #if READER_HAS_SIDEBAR
+        if (rid < READER_MAX_INSTANCES && s_readers[rid].active &&
+            file_dialog_is_open(&s_readers[rid].fdialog)) {
+            if (file_dialog_scroll(&s_readers[rid].fdialog, -ev->dy) == FDIALOG_REDRAW) {
+                reader_update_instance(rid);
+            }
+            return;
+        }
         if (rid < READER_MAX_INSTANCES && s_readers[rid].active && s_readers[rid].sidebar_open &&
             !s_readers[rid].fullscreen) {
             int w = s_readers[rid].win_w > 0 ? s_readers[rid].win_w : 800;
@@ -1965,6 +2053,15 @@ static void reader_view_event(uint8_t rid, const win_event_t *ev) {
         return;
     case WIN_EV_SCROLL:
 #if READER_HAS_SIDEBAR
+        if (rid < READER_MAX_INSTANCES && s_readers[rid].active &&
+            file_dialog_is_open(&s_readers[rid].fdialog)) {
+            int step = (ev->flags & WIN_EVF_WHEEL) ? -(int)ev->dy * 3 * 22 * (int)CHROME_SCALE
+                                                   : (ev->dy > 0 ? -120 : 120);
+            if (file_dialog_scroll(&s_readers[rid].fdialog, step) == FDIALOG_REDRAW) {
+                reader_update_instance(rid);
+            }
+            return;
+        }
         if (rid < READER_MAX_INSTANCES && s_readers[rid].active && s_readers[rid].sidebar_open &&
             !s_readers[rid].fullscreen) {
             int w = s_readers[rid].win_w > 0 ? s_readers[rid].win_w : 800;
@@ -2161,6 +2258,10 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
     ugui_rect_t b_files = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(44 * sc), .h = (int16_t)btn_h };
     ugui_toolbar_button(&surf, &r->ui_ctx, b_files, "&Files", READER_UI_FILES, r->sidebar_open);
     lx = b_files.x + b_files.w + gap;
+
+    ugui_rect_t b_open = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(44 * sc), .h = (int16_t)btn_h };
+    ugui_toolbar_button(&surf, &r->ui_ctx, b_open, "&Open", READER_UI_OPEN, file_dialog_is_open(&r->fdialog));
+    lx = b_open.x + b_open.w + gap;
 #endif
     ugui_rect_t b_back = { .x = (int16_t)lx, .y = (int16_t)btn_y, .w = (int16_t)(54 * sc), .h = (int16_t)btn_h };
     if (!r->toc_mode && r->history_depth <= 0) ugui_disable_next(&r->ui_ctx, 1);
@@ -2239,6 +2340,12 @@ static void draw_reader_action_bar(reader_state_t *r, ugui_surface_t *rd, int w,
  * sidebar is open, re-register its hit-boxes too so taps still hit rows. */
 static void reader_redraw_bar(uint8_t rid) {
     reader_state_t *r = &s_readers[rid];
+#if READER_HAS_SIDEBAR
+    if (file_dialog_is_open(&r->fdialog)) {
+        reader_update_instance(rid);
+        return;
+    }
+#endif
     canvas1_t *c = get_reader_canvas(rid);
     if (!c) return;
     int w = r->win_w > 0 ? r->win_w : (int)c->w;
@@ -2329,6 +2436,10 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
             rdraw_serif_text(&rd, msg_x, bar_h + 16 * sc, "Select a book or document from the Files pane.", 46, false, false);
             if (!r->fullscreen) reader_draw_sidebar(r, &rd, w, h);
             draw_reader_action_bar(r, &rd, w, h);
+            if (file_dialog_is_open(&r->fdialog)) {
+                file_dialog_draw(&r->fdialog, &rd, &r->ui_ctx, READER_UI_FDIALOG_BASE);
+                ugui_end(&rd, &r->ui_ctx);
+            }
             s_reader_seq[rid]++;
             return;
         }
@@ -2672,6 +2783,12 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
 #endif
         draw_reader_action_bar(r, &rd, w, h);
     }
+#if READER_HAS_SIDEBAR
+    if (file_dialog_is_open(&r->fdialog)) {
+        file_dialog_draw(&r->fdialog, &rd, &r->ui_ctx, READER_UI_FDIALOG_BASE);
+        ugui_end(&rd, &r->ui_ctx);
+    }
+#endif
     r->drawn_scroll_y = r->scroll_y;
     s_reader_seq[rid]++;
 }

@@ -2,8 +2,8 @@
   "bulk_per_file": {},
   "bulk_per_subsystem": {},
   "bulk_total": 0,
-  "heap_bytes": 259153920,
-  "heap_pages": 63270,
+  "heap_bytes": 259141632,
+  "heap_pages": 63267,
   "per_file": {
     "(no line info: .data)": 15,
     "(no line info: .rodata)": 17159,
@@ -29,6 +29,7 @@
     "drivers/edgecap.c": 36,
     "drivers/eeprom_script.c": 36,
     "drivers/emac_jh7110.c": 25788,
+    "drivers/file_dialog.c": 64,
     "drivers/flashdisk.c": 48,
     "drivers/font8x16.c": 3680,
     "drivers/font_math.c": 1920,
@@ -59,7 +60,7 @@
     "drivers/radio/osi_impl.c": 3464,
     "drivers/ramdisk.c": 60,
     "drivers/ramscreen.c": 96,
-    "drivers/reader_view.c": 239485,
+    "drivers/reader_view.c": 247997,
     "drivers/ribbon.c": 4,
     "drivers/rm3100.c": 256,
     "drivers/scd4x.c": 168,
@@ -86,7 +87,7 @@
     "drivers/viewtest.c": 1956,
     "drivers/vtterm.c": 16,
     "drivers/winclose.c": 308,
-    "drivers/writer_view.c": 47040,
+    "drivers/writer_view.c": 51296,
     "drivers/xhci_jh7110.c": 230295,
     "fs/9p.c": 11501,
     "fs/fat32.c": 41,
@@ -242,8 +243,8 @@
     "chess": 46930,
     "clock-app": 608,
     "crypto": 4938,
-    "display": 478150,
-    "drivers": 493517,
+    "display": 486662,
+    "drivers": 497837,
     "fs": 2217,
     "httpd": 184,
     "identity": 4367,
@@ -260,6 +261,6 @@
     "usb": 902,
     "vfs": 5255
   },
-  "ram_code": 996804,
-  "total": 8872580
+  "ram_code": 1005680,
+  "total": 8894288
 }

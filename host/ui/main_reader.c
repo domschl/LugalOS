@@ -42,6 +42,13 @@ static void run_smoke_sidebar(void) {
     g_reader_view.event(0, &altt);
     win_event_t altf = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'f' };
     g_reader_view.event(0, &altf);
+
+    /* Open File Dialog via Alt+O, navigate one row, and cancel with Esc */
+    win_event_t alto = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'o' };
+    g_reader_view.event(0, &alto);
+    g_reader_view.event(0, &down);
+    win_event_t esc = { .type = WIN_EV_KEY_DOWN, .key = 0x1Bu };
+    g_reader_view.event(0, &esc);
 }
 
 int main(int argc, char **argv) {
@@ -51,6 +58,7 @@ int main(int argc, char **argv) {
     const char *file = NULL;
     int test_frames = 0;
     bool smoke_sidebar = false;
+    bool smoke_dialog = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
@@ -63,6 +71,8 @@ int main(int argc, char **argv) {
             test_frames = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--smoke-sidebar") == 0) {
             smoke_sidebar = true;
+        } else if (strcmp(argv[i], "--smoke-dialog") == 0) {
+            smoke_dialog = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
             return 0;
@@ -93,6 +103,12 @@ int main(int argc, char **argv) {
 
     if (smoke_sidebar) {
         run_smoke_sidebar();
+    }
+    if (smoke_dialog) {
+        const host_profile_info_t *prof = host_profile();
+        g_reader_view.resize(0, prof->width, prof->height);
+        win_event_t alto = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'o' };
+        g_reader_view.event(0, &alto);
     }
 
     char title[256];

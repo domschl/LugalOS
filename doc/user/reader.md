@@ -77,6 +77,7 @@ When the Reader window has focus, standard keyboard navigation shortcuts are act
   * `b` / `Left Arrow`: Navigate back in document history.
 * **Help & Controls**:
   * `Ctrl+B` / `Alt+F` / **Files**: Toggle the left directory-tree file-pane (keyboard toggle focuses the pane).
+  * `Ctrl+O` / `Alt+O` / **Open**: Open the File Dialog to browse volumes (`/nvme0`, `/sd0`, `/flash0`, `/ram0`) and open a book, document, or folder.
   * `Ctrl+Tab`: Switch keyboard focus between the file-pane and the document (opens the file-pane if closed).
   * `Alt+B` / `Alt+C` / `Alt+T` / `Alt+U`: Top action-bar accelerators matching the underlined letters (**Back**, **Close** / **Contents**, **Top**, **Full**).
   * `Ctrl-H` / `?` / `h`: Open this Reader Help manual.

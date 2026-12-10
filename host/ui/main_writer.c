@@ -96,6 +96,16 @@ static void run_smoke_vault(void) {
     win_event_t tb = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_CTRL, .key = 'b' };
     g_writer_view.event(0, &tb);
     g_writer_view.event(0, &tb);
+
+    /* Save As dialog (Alt+A): type filename, submit, then open File Dialog (Alt+O) and Esc */
+    win_event_t alta = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'a' };
+    g_writer_view.event(0, &alta);
+    send_text_keys("_copy.md\r");
+    win_event_t alto = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'o' };
+    g_writer_view.event(0, &alto);
+    g_writer_view.event(0, &down);
+    win_event_t esc = { .type = WIN_EV_KEY_DOWN, .key = 0x1Bu };
+    g_writer_view.event(0, &esc);
 }
 
 int main(int argc, char **argv) {

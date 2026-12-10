@@ -28,6 +28,7 @@ COMMON_SRCS := \
 	$(ROOT)/drivers/ttf_cache.c \
 	$(ROOT)/drivers/ttf_ot.c \
 	$(ROOT)/drivers/ugui.c \
+	$(ROOT)/drivers/file_dialog.c \
 	$(ROOT)/fs/epub.c \
 	$(ROOT)/fs/gemtext.c \
 	$(ROOT)/fs/latex_math.c \

@@ -49,7 +49,9 @@ Opening a directory (`writer /sd0/notes`) or pressing `Ctrl+B` (or tapping **Fil
 
 | Shortcut / Control | Action |
 | :--- | :--- |
-| `Ctrl+S` / **Save** | Save current note to VFS |
+| `Ctrl+S` / **Save** | Save current note to VFS (opens **Save As** if untitled) |
+| `Ctrl+Shift+S` / `Alt+A` | Open **Save As** File Dialog (choose folder and filename) |
+| `Ctrl+O` / `Alt+O` / **Open** | Open File Dialog (browse volumes and open a note or vault folder) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo (with word-boundary coalescing) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` | Copy, Cut, Paste (system clipboard), Select All |
 | `Ctrl+Left` / `Ctrl+Right` | Jump by word |
