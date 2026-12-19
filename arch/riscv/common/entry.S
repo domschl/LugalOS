@@ -492,8 +492,33 @@ trap_vector_entry:
      * frame's tp slot just receives it back unchanged. */
     csrrw sp, CSR_SCRATCH, sp
     addi sp, sp, -TRAP_FRAME_SIZE
+
+    /* Zero-memory-write stack bounds guard: catch nested-trap underflow before
+     * any store can wrap below RAM into MMIO/flash. Park t0 in CSR_SCRATCH
+     * (known 0 on kernel entry). */
+    csrw CSR_SCRATCH, t0
+    la t0, _ram_start
+    bltu sp, t0, .Ltrap_sp_underflow
+    la t0, _ram_end
+    addi t0, t0, -TRAP_FRAME_SIZE
+    bgtu sp, t0, .Ltrap_sp_underflow
+    csrr t0, CSR_SCRATCH
+    csrw CSR_SCRATCH, zero
+
     REG_S tp,  3*REGBYTES(sp)
     j .Ltrap_save
+
+.Ltrap_sp_underflow:
+    csrw CSR_SCRATCH, zero
+    mv a0, sp
+    csrr a1, CSR_EPC
+    csrr a2, CSR_CAUSE
+    csrr a3, CSR_TVAL
+    la sp, _stack_top
+    call trap_stack_panic
+.Ltrap_sp_halt:
+    wfi
+    j .Ltrap_sp_halt
 
 .Ltrap_from_user:
     /* sp holds this hart's record, CSR_SCRATCH holds the user's sp, and tp is

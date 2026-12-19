@@ -40,6 +40,17 @@ static bool comp_is(const char *c, unsigned n, const char *want) {
     return i == n && want[i] == '\0';
 }
 
+static bool comp_prefix_ci(const char *c, unsigned n, const char *prefix) {
+    unsigned i = 0;
+    for (; prefix[i]; i++) {
+        if (i >= n) return false;
+        char a = c[i];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (a != prefix[i]) return false;
+    }
+    return true;
+}
+
 /* Walks `path` component by component -- empty and "." skipped, ".." popping
  * -- so neither "/sd0/x/../SYSTEM/./etc" nor a doubled slash slips past. */
 bool privileged_path_refused(const char *path) {
@@ -61,5 +72,17 @@ bool privileged_path_refused(const char *path) {
     for (unsigned i = 0; i + 1 < depth; i++)
         if (comp_is(comp[i], len[i], "system") && comp_is(comp[i + 1], len[i + 1], "etc"))
             return privileged_refused(path);
+    for (unsigned i = 0; i < depth; i++)
+        if (comp_is(comp[i], len[i], ".ssh"))
+            return privileged_refused(path);
+    if (depth >= 2 && comp_is(comp[0], len[0], "dev")) {
+        if (comp_is(comp[1], len[1], "ota") ||
+            comp_is(comp[1], len[1], "setup") ||
+            comp_is(comp[1], len[1], "owner") ||
+            comp_is(comp[1], len[1], "idstore") ||
+            comp_prefix_ci(comp[1], len[1], "tls")) {
+            return privileged_refused(path);
+        }
+    }
     return false;
 }

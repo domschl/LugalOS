@@ -1,6 +1,6 @@
 # Phase 88 — Security Hardening, Fuzzing & Static Analysis
 
-**Status: PLANNED**  
+**Status: IN PROGRESS**  
 **Milestone scheme**: `88.0`, `88.1`, `88.2`, `88.3`, `88.4`, `88.5`  
 **Supersedes**: [`plan/phase69_security_review.md`](phase69_security_review.md) (v0.19.0 placeholder absorbed by Phase 86.4 and expanded here).  
 **Input Report**: [`doc/dev/security_assessment.md`](../doc/dev/security_assessment.md) (commit `87ae236c`, findings `S1`–`S7`).  
@@ -10,7 +10,7 @@
 
 ## 1. Milestones
 
-### 88.0 — P0 / P1 Surgical Hardening Fixes & Negative Regression Tests
+### 88.0 — P0 / P1 Surgical Hardening Fixes & Negative Regression Tests `[DONE]`
 1. **`S1` [P0] Git Path Traversal & Packfile Bounds (`net/git.c`, `net/git_pack.c`)**:
    * Reject tree entry names containing `..`, leading `/`, embedded `/`, or case-insensitive `.git` in `checkout_tree_rec()`.
    * Reject `..` and invalid ref characters in `git_checkout_ref()`.
@@ -33,6 +33,7 @@
    * Add an assembly `sp` floor guard in `trap_vector_entry` so nested traps halt cleanly instead of wrapping into flash MMIO and overwriting `.text`.
    * Reproduce and fix the intermittent `tests/quick.py ... launcher python` crash observed on `rv32` in Milestone `86.1` (run 50× loop check after fix).
 * **Acceptance**: All new negative unit tests pass under ASan/UBSan; `privselftest` passes on QEMU and hardware; `rv32` `launcher`→`python` passes 50/50 iterations.
+* **Result**: `[DONE]` — `make -C tests/host asan` (31/31 PASS), `privselftest` (`PRIV_SELFTEST_OK` on `rv32`/`rv64`), `rv32` `launcher python` 50/50 + 3/3 8-group stress PASS (after fixing `klogd` interleaving in `tests/qemu_groups.py`), `python3 tools/precommit.py` PASS (16 presets warning-free; flash boards `+0` static RAM, RAM-resident baselines updated for S1–S5 code/OID/command-table growth). Note: run `privselftest` on bench hardware during Milestone `88.5` (or earlier when flashing).
 
 ### 88.1 — Transport, Crypto & Remaining Parser Audits (`S6`, `S7`)
 * **`S6` Hardware-Seeded TCP ISNs (`net/tcp.c`)**: Mix `random_bytes()` (RFC 6528 style) into initial sequence numbers when hardware entropy is available.

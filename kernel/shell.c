@@ -6996,14 +6996,18 @@ static void shell_run_editor(const char *filename) {
  * they change keys, identity or network configuration, write arbitrary memory
  * or install firmware. See kernel/include/kernel/privilege.h. */
 static const char *const g_privileged[] = {
-    "httpd", "identity", "mqttcfg", "netcfg", "otakey", "p9key", "peers", "poke", "script", "sdio", "setup", "tls", "wlan",
+    "cpufreq", "format", "git", "httpd", "identity", "mqttcfg", "netcfg", "otakey",
+    "p9auth", "p9key", "p9share", "peek", "peers", "poke", "provision", "reboot",
+    "script", "sdio", "setup", "ssh", "ssh-keygen", "tls", "wlan",
 };
 
 static bool privileged_cmd_refused(const char *cmd_line) {
-    if (!untrusted_active()) return false;
+    if (!untrusted_active() || !cmd_line) return false;
+    while (*cmd_line == ' ' || *cmd_line == '\t') cmd_line++;
     for (unsigned i = 0; i < sizeof g_privileged / sizeof g_privileged[0]; i++) {
         size_t n = strlen(g_privileged[i]);
-        if (strncmp(cmd_line, g_privileged[i], n) == 0 && (cmd_line[n] == '\0' || cmd_line[n] == ' '))
+        if (strncmp(cmd_line, g_privileged[i], n) == 0 &&
+            (cmd_line[n] == '\0' || cmd_line[n] == ' ' || cmd_line[n] == '\t'))
             return privileged_refused(g_privileged[i]);
     }
     return false;
@@ -7025,13 +7029,37 @@ static void privilege_selftest(void) {
     PCHECK(g_shell_last_status == 1, "untrusted: `p9key` is refused");
     parse_and_eval_cmd("version; otakey clear");
     PCHECK(g_shell_last_status == 1, "untrusted: `otakey` after `;` is refused");
+
+    static const char *const blocked_cmds[] = {
+        "peek 0x80000000", "provision", "p9auth", "p9share",
+        "ssh host", "ssh-keygen", "git status", "format /ram0",
+        "reboot", "cpufreq",
+        "  \tpeek\t0x80000000", "\tgit\tstatus", "version;\tssh host",
+    };
+    for (unsigned i = 0; i < sizeof blocked_cmds / sizeof blocked_cmds[0]; i++) {
+        g_shell_last_status = 0;
+        parse_and_eval_cmd(blocked_cmds[i]);
+        PCHECK(g_shell_last_status == 1, blocked_cmds[i]);
+    }
+
     lisp_lock();
     lisp_eval_string("(net-identity \"privtest-renamed\")");
     lisp_unlock();
     PCHECK(strcmp(node_name(), before) == 0, "untrusted: (net-identity ...) does not rename the node");
     PCHECK(privileged_path_refused("/sd0/system/etc/auth/keys"), "untrusted: /sd0/system/etc/auth/keys is protected");
     PCHECK(privileged_path_refused("/FLASH0//x/../SYSTEM/./Etc/p9key"), "untrusted: /FLASH0//x/../SYSTEM/./Etc/p9key is protected");
+    PCHECK(privileged_path_refused("/.ssh/id_ed25519"), "untrusted: /.ssh/id_ed25519 is protected");
+    PCHECK(privileged_path_refused("/sd0/.SSH/id_ed25519"), "untrusted: /sd0/.SSH/id_ed25519 is protected");
+    PCHECK(privileged_path_refused("/sd0/a/../.ssh/config"), "untrusted: /sd0/a/../.ssh/config is protected");
+    PCHECK(privileged_path_refused("/dev/ota"), "untrusted: /dev/ota is protected");
+    PCHECK(privileged_path_refused("/dev/setup"), "untrusted: /dev/setup is protected");
+    PCHECK(privileged_path_refused("/dev/owner"), "untrusted: /dev/owner is protected");
+    PCHECK(privileged_path_refused("/dev/tls"), "untrusted: /dev/tls is protected");
+    PCHECK(privileged_path_refused("/dev/tlscert"), "untrusted: /dev/tlscert is protected");
+    PCHECK(privileged_path_refused("/dev/tlsca"), "untrusted: /dev/tlsca is protected");
+    PCHECK(privileged_path_refused("/dev/idstore"), "untrusted: /dev/idstore is protected");
     PCHECK(!privileged_path_refused("/ram0/notes.txt"), "untrusted: /ram0/notes.txt is not");
+    PCHECK(!privileged_path_refused("/dev/rtc"), "untrusted: /dev/rtc is not");
     PCHECK(vfs_open("/ram0/system/etc/x", VFS_O_WRITE | VFS_O_CREATE) < 0, "untrusted: creating /ram0/system/etc/x fails");
     untrusted_leave();
 

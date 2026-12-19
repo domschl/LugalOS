@@ -1001,6 +1001,15 @@ static uintptr_t g_last_ecall_cause = 0;
 
 uintptr_t arch_last_ecall_cause(void) { return g_last_ecall_cause; }
 
+void trap_stack_panic(uintptr_t bad_sp, uintptr_t epc, uintptr_t cause, uintptr_t tval) {
+    printk_critical("[FATAL] Kernel trap stack out of bounds: sp=0x%lx epc=0x%lx cause=0x%lx tval=0x%lx\n",
+                    (unsigned long)bad_sp, (unsigned long)epc,
+                    (unsigned long)cause, (unsigned long)tval);
+    for (;;) {
+        __asm__ __volatile__("wfi");
+    }
+}
+
 void trap_handler(trap_frame_t *frame) {
     uintptr_t cause = frame->cause;
     /* The frame sits on the interrupted task's stack: how deep it is now. */

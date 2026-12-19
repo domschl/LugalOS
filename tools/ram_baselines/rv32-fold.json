@@ -129,7 +129,7 @@
     "kernel/settings.c": 309,
     "kernel/sha256.c": 273,
     "kernel/sha512.c": 640,
-    "kernel/shell.c": 4601,
+    "kernel/shell.c": 4693,
     "kernel/smp.c": 8,
     "kernel/status_led.c": 8,
     "kernel/stress.c": 842,
@@ -141,7 +141,7 @@
     "kernel/umode_probe.c": 720,
     "kernel/vterm.c": 3665,
     "kernel/wmkeys.c": 192,
-    "kernel/x509.c": 110,
+    "kernel/x509.c": 116,
     "kernel/zlib.c": 260,
     "kernel/zonetest.c": 69,
     "net/arp.c": 208,
@@ -204,7 +204,7 @@
     "build": 1059908,
     "chess": 46354,
     "clock-app": 484,
-    "crypto": 4878,
+    "crypto": 4884,
     "display": 262626,
     "drivers": 153463,
     "fs": 1237,
@@ -219,11 +219,11 @@
     "radio": 3104,
     "selftest": 2487,
     "sensors": 20206,
-    "shell": 15449,
+    "shell": 15541,
     "storage": 20688,
     "usb": 902,
     "vfs": 3894
   },
-  "ram_code": 1649882,
-  "total": 7016388
+  "ram_code": 1654286,
+  "total": 7020890
 }

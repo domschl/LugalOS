@@ -30,7 +30,13 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+
+static bool g_fake_time_set;
+static int64_t g_fake_epoch_s;
+bool time_is_set(void) { return g_fake_time_set; }
+int64_t time_epoch_us(void) { return g_fake_epoch_s * 1000000LL; }
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -393,6 +399,25 @@ static void test_client(void) {
             fails++;
         }
     }
+    /* S2: expired certificate refused when system clock is set past notAfter. */
+    {
+        uint8_t srv_der[4096];
+        char pem[4096];
+        snprintf(path, sizeof path, "%s/srv.pem", dir);
+        FILE *sf = fopen(path, "rb");
+        size_t sn = sf ? fread(pem, 1, sizeof pem, sf) : 0;
+        if (sf) fclose(sf);
+        int srv_len = pem_decode(pem, (uint32_t)sn, "CERTIFICATE", srv_der, sizeof srv_der, NULL);
+        tls_cert_info_t ci;
+        g_fake_time_set = true;
+        g_fake_epoch_s = (int64_t)time(NULL) + 60LL * 86400LL;
+        if (srv_len <= 0 || tls_cert_check(srv_der, (uint32_t)srv_len, ca, "broker.local", &ci) != TLS_ERR_CERT) {
+            printf("FAIL: tls_host client accepted expired certificate\n");
+            fails++;
+        }
+        g_fake_time_set = false;
+    }
+
     kill(pid, SIGTERM);
     waitpid(pid, NULL, 0);
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);

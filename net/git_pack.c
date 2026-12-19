@@ -104,9 +104,17 @@ int git_unpack_packfile(const char *repo_dir, const uint8_t *pack, size_t pack_l
         return GIT_ERR_CORRUPT;
     }
 
+#define GIT_PACK_MAX_OBJS      65536u
+#define GIT_PACK_MAX_OBJ_BYTES (16u * 1024u * 1024u)
+
     uint32_t num_objs = rd_be32(pack + 8u);
     size_t body_end = pack_len - GIT_SHA1_LEN;
     size_t pos = 12u;
+
+    /* Reject forged headers before multiplying num_objs * sizeof(pack_idx_t). */
+    if (num_objs > GIT_PACK_MAX_OBJS || (size_t)num_objs > (body_end - pos) / 2u) {
+        return GIT_ERR_CORRUPT;
+    }
 
     pack_idx_t *idx = (pack_idx_t *)git_alloc((num_objs ? num_objs : 1u) * sizeof(pack_idx_t));
     if (!idx) return GIT_ERR_NOMEM;
@@ -127,6 +135,7 @@ int git_unpack_packfile(const char *repo_dir, const uint8_t *pack, size_t pack_l
             shift += 7u;
         }
         if (rc != GIT_OK) break;
+        if (uncomp_sz > GIT_PACK_MAX_OBJ_BYTES) { rc = GIT_ERR_CORRUPT; break; }
 
         uint8_t base_sha1[GIT_SHA1_LEN];
         bool is_delta = false;

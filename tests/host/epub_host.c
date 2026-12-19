@@ -112,11 +112,91 @@ static void test_fuzz(int iters, uint32_t seed) {
     free(scratch);
 }
 
+static void put_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)(v >> 8);
+}
+
+static void put_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static uint32_t build_single_zip(uint8_t *buf, const char *name, uint16_t method,
+                                 uint32_t comp_size, uint32_t uncomp_size,
+                                 const uint8_t *payload, uint32_t payload_len) {
+    uint32_t nlen = (uint32_t)strlen(name);
+    uint32_t pos = 0;
+    /* Local file header */
+    put_le32(buf + pos, 0x04034B50u);
+    put_le16(buf + pos + 4, 20u);
+    put_le16(buf + pos + 8, method);
+    put_le32(buf + pos + 18, comp_size);
+    put_le32(buf + pos + 22, uncomp_size);
+    put_le16(buf + pos + 26, (uint16_t)nlen);
+    memcpy(buf + pos + 30, name, nlen);
+    pos += 30u + nlen;
+    memcpy(buf + pos, payload, payload_len);
+    pos += payload_len;
+
+    uint32_t cd_off = pos;
+    /* Central directory header */
+    put_le32(buf + pos, 0x02014B50u);
+    put_le16(buf + pos + 4, 20u);
+    put_le16(buf + pos + 6, 20u);
+    put_le16(buf + pos + 10, method);
+    put_le32(buf + pos + 20, comp_size);
+    put_le32(buf + pos + 24, uncomp_size);
+    put_le16(buf + pos + 28, (uint16_t)nlen);
+    put_le32(buf + pos + 42, 0u);
+    memcpy(buf + pos + 46, name, nlen);
+    pos += 46u + nlen;
+    uint32_t cd_size = pos - cd_off;
+
+    /* End of central directory */
+    put_le32(buf + pos, 0x06054B50u);
+    put_le16(buf + pos + 8, 1u);
+    put_le16(buf + pos + 10, 1u);
+    put_le32(buf + pos + 12, cd_size);
+    put_le32(buf + pos + 16, cd_off);
+    pos += 22u;
+    return pos;
+}
+
+static void test_s3_zip_bounds(void) {
+    uint8_t zip[512];
+    uint8_t payload[64];
+    memset(payload, 'A', sizeof(payload));
+    const uint32_t cap = 32768u;
+    uint8_t *scratch = malloc(cap);
+    epub_book_t *book = calloc(1, sizeof(epub_book_t));
+    assert(scratch && book);
+
+    /* Case 1: 32-bit wrap on uncomp_size + comp_size for deflate (method 8).
+     * 0xFFFFFFF0 + 0x20 wraps to 0x10 <= cap (32768). */
+    memset(zip, 0, sizeof(zip));
+    uint32_t zlen = build_single_zip(zip, "META-INF/container.xml", 8u,
+                                     0x20u, 0xFFFFFFF0u, payload, 0x20u);
+    assert(epub_open(book, mem_read_cb, zip, zlen, scratch, cap) == EPUB_ERR_NOMEM);
+
+    /* Case 2: mismatched stored entry size (method 0: comp_size=8, uncomp_size=64). */
+    memset(zip, 0, sizeof(zip));
+    zlen = build_single_zip(zip, "META-INF/container.xml", 0u,
+                            8u, 64u, payload, 64u);
+    assert(epub_open(book, mem_read_cb, zip, zlen, scratch, cap) == EPUB_ERR_FORMAT);
+
+    free(book);
+    free(scratch);
+}
+
 int main(int argc, char **argv) {
     int iters = (argc > 1) ? atoi(argv[1]) : 1000;
     uint32_t seed = (argc > 2) ? (uint32_t)strtoul(argv[2], NULL, 0) : 0x40c0ffeeu;
     test_xhtml_to_md();
     test_find_spine_href();
+    test_s3_zip_bounds();
     test_gutenberg_file("/home/dsc/.gemini/antigravity-cli/brain/ea7d6a4f-a7c1-4653-bb90-6dec76dca55b/scratch/books/alice.epub", "Alice");
     test_gutenberg_file("/home/dsc/.gemini/antigravity-cli/brain/ea7d6a4f-a7c1-4653-bb90-6dec76dca55b/scratch/books/verwandlung.epub", "Gregor");
     test_gutenberg_file("/home/dsc/Source/git/Tibetan/Translation/Ebooks/Nyengyü Trekchö translation.epub", NULL);

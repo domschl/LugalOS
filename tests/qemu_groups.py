@@ -438,7 +438,7 @@ def python_lugal_and_asyncio(session):
     cmd1 = (
         'mpy -c exec("import\\x20uasyncio,json,urequests,mip\\n'
         'async\\x20def\\x20c():\\n\\tawait\\x20uasyncio.sleep_ms(5)\\n\\treturn\\x2077\\n'
-        'print(\'PY1\',uasyncio.run(c()),json.dumps([1,2]))")'
+        'print(\'PY1\\x20%d\\x20%s\'%(uasyncio.run(c()),json.dumps([1,2])))")'
     )
     ok, log = session.send_and_expect(cmd1, r"PY1 77 \[1, 2\]", timeout=12.0)
     if not ok:
@@ -446,7 +446,7 @@ def python_lugal_and_asyncio(session):
     cmd2 = (
         'mpy -c exec("import\\x20lugal\\ns=lugal.sensor.list()\\n'
         'lugal.canvas.open()\\nlugal.canvas.fill(0)\\n'
-        'lugal.canvas.swap()\\nlugal.canvas.close()\\nprint(\'PY2\',len(s))")'
+        'lugal.canvas.swap()\\nlugal.canvas.close()\\nprint(\'PY2\\x20%d\'%len(s))")'
     )
     ok, log = session.send_and_expect(cmd2, r"PY2 \d+", timeout=12.0)
     if not ok:

@@ -166,12 +166,17 @@ static epub_err_t zip_extract_entry(const epub_book_t *b, const zip_entry_t *e,
 
     uint16_t nlen = le16(lhdr + 26);
     uint16_t elen = le16(lhdr + 28);
-    uint32_t payload_off = e->local_off + 30u + nlen + elen;
-    if (payload_off > b->file_size || e->comp_size > b->file_size - payload_off) {
+    uint32_t hdr_len = 30u + (uint32_t)nlen + (uint32_t)elen;
+    if (e->local_off > b->file_size || hdr_len > b->file_size - e->local_off) {
+        return EPUB_ERR_FORMAT;
+    }
+    uint32_t payload_off = e->local_off + hdr_len;
+    if (e->comp_size > b->file_size - payload_off) {
         return EPUB_ERR_FORMAT;
     }
 
     if (e->method == 0) {
+        if (e->uncomp_size != e->comp_size) return EPUB_ERR_FORMAT;
         if (e->uncomp_size > scratch_cap) return EPUB_ERR_NOMEM;
         if (!epub_read(b, payload_off, scratch, e->uncomp_size)) return EPUB_ERR_IO;
         if (zlib_crc32(0u, scratch, e->uncomp_size) != e->crc32) return EPUB_ERR_FORMAT;
@@ -182,7 +187,9 @@ static epub_err_t zip_extract_entry(const epub_book_t *b, const zip_entry_t *e,
 
     if (e->method == 8) {
         /* Place compressed bytes at the tail of scratch, inflate into the front. */
-        if (e->uncomp_size + e->comp_size > scratch_cap) return EPUB_ERR_NOMEM;
+        if (e->uncomp_size > scratch_cap || e->comp_size > scratch_cap - e->uncomp_size) {
+            return EPUB_ERR_NOMEM;
+        }
         uint32_t comp_off = scratch_cap - e->comp_size;
         if (!epub_read(b, payload_off, scratch + comp_off, e->comp_size)) return EPUB_ERR_IO;
 

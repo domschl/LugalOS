@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "net/git.h"
+#include "kernel/crypto.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -125,6 +126,64 @@ int main(void) {
     snprintf(p, sizeof(p), "%s/src/main.c", tmp2);
     read_file_str(p, fbuf, sizeof(fbuf));
     assert(strcmp(fbuf, "int main(void) { return 0; }\n") == 0);
+
+    /* 4. Adversarial S1 tests: tree path traversal, .git, bad refs, deep recursion, packfile num_objs wrap */
+    uint8_t dummy_blob[GIT_SHA1_LEN];
+    assert(git_write_loose_obj(tmp2, GIT_OBJ_BLOB, "pwned", 5u, dummy_blob) == GIT_OK);
+
+    static const char *bad_names[] = {
+        "../escape", "/abs", "a/b", ".git", ".GIT", ".", "..", "a\\b"
+    };
+    for (size_t i = 0; i < sizeof(bad_names) / sizeof(bad_names[0]); i++) {
+        uint8_t tentry[128];
+        size_t n = (size_t)snprintf((char *)tentry, sizeof(tentry) - GIT_SHA1_LEN, "100644 %s", bad_names[i]);
+        tentry[n++] = '\0';
+        memcpy(tentry + n, dummy_blob, GIT_SHA1_LEN);
+        n += GIT_SHA1_LEN;
+        uint8_t bad_tree[GIT_SHA1_LEN];
+        assert(git_write_loose_obj(tmp2, GIT_OBJ_TREE, tentry, n, bad_tree) == GIT_OK);
+        assert(git_checkout_tree(tmp2, bad_tree) == GIT_ERR_CORRUPT);
+    }
+
+    assert(git_checkout_ref(tmp2, "../../etc/passwd") == GIT_ERR_INVAL);
+    assert(git_checkout_ref(tmp2, "/abs") == GIT_ERR_INVAL);
+    assert(git_checkout_ref(tmp2, "foo..bar") == GIT_ERR_INVAL);
+    assert(git_checkout_ref(tmp2, ".git/HEAD") == GIT_ERR_INVAL);
+    assert(git_checkout_ref(tmp2, ".GIT/config") == GIT_ERR_INVAL);
+
+    /* Deep tree recursion (>32 levels) must fail cleanly instead of overflowing stack. */
+    uint8_t cur_tree[GIT_SHA1_LEN];
+    {
+        uint8_t tentry[64];
+        size_t n = (size_t)snprintf((char *)tentry, sizeof(tentry) - GIT_SHA1_LEN, "100644 leaf.txt");
+        tentry[n++] = '\0';
+        memcpy(tentry + n, dummy_blob, GIT_SHA1_LEN);
+        n += GIT_SHA1_LEN;
+        assert(git_write_loose_obj(tmp2, GIT_OBJ_TREE, tentry, n, cur_tree) == GIT_OK);
+        for (int d = 0; d < 34; d++) {
+            n = (size_t)snprintf((char *)tentry, sizeof(tentry) - GIT_SHA1_LEN, "40000 d");
+            tentry[n++] = '\0';
+            memcpy(tentry + n, cur_tree, GIT_SHA1_LEN);
+            n += GIT_SHA1_LEN;
+            assert(git_write_loose_obj(tmp2, GIT_OBJ_TREE, tentry, n, cur_tree) == GIT_OK);
+        }
+        assert(git_checkout_tree(tmp2, cur_tree) == GIT_ERR_CORRUPT);
+    }
+
+    /* Forged packfile headers with overflowing / huge num_objs and valid trailing SHA-1. */
+    static const uint32_t bad_counts[] = { 0xFFFFFFFFu, 0x10000001u, 65537u, 100u };
+    for (size_t i = 0; i < sizeof(bad_counts) / sizeof(bad_counts[0]); i++) {
+        uint8_t fpack[32];
+        memset(fpack, 0, sizeof(fpack));
+        memcpy(fpack, "PACK", 4u);
+        fpack[7] = 2u;
+        fpack[8]  = (uint8_t)(bad_counts[i] >> 24);
+        fpack[9]  = (uint8_t)(bad_counts[i] >> 16);
+        fpack[10] = (uint8_t)(bad_counts[i] >> 8);
+        fpack[11] = (uint8_t)(bad_counts[i]);
+        sha1(fpack, 12u, fpack + 12u);
+        assert(git_unpack_packfile(tmp2, fpack, 32u) == GIT_ERR_CORRUPT);
+    }
 
     printf("git_host: all tests passed\n");
     return 0;

@@ -11,7 +11,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+static bool g_fake_time_set;
+static int64_t g_fake_epoch_s;
+bool time_is_set(void) { return g_fake_time_set; }
+int64_t time_epoch_us(void) { return g_fake_epoch_s * 1000000LL; }
 
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -271,6 +277,61 @@ static void test_rsa_chain_and_roots(void) {
     leaf_der[leaf_len - 1] ^= 1;
     CHECK(tls_cert_check_chain(ders, lens, 2, NULL, &store, "api.lugal.test", &ci) == TLS_ERR_CERT,
           "tampered leaf signature rejected");
+
+    /* Restore valid leaf for S2 negative/positive tests. */
+    leaf_der[leaf_len - 1] ^= 1;
+
+    /* S2 validity window checks using the freshly minted 30-day chain. */
+    int64_t now_s = (int64_t)time(NULL);
+    g_fake_time_set = true;
+    g_fake_epoch_s = now_s;
+    CHECK(tls_cert_check_chain(ders, lens, 2, NULL, &store, "api.lugal.test", &ci) == TLS_OK,
+          "valid chain accepted when clock is inside validity window");
+    g_fake_epoch_s = now_s - 60LL * 86400LL;
+    CHECK(tls_cert_check_chain(ders, lens, 2, NULL, &store, "api.lugal.test", &ci) == TLS_ERR_CERT,
+          "not-yet-valid chain rejected");
+    g_fake_epoch_s = now_s + 60LL * 86400LL;
+    CHECK(tls_cert_check_chain(ders, lens, 2, NULL, &store, "api.lugal.test", &ci) == TLS_ERR_CERT,
+          "expired chain rejected");
+    g_fake_time_set = false;
+    CHECK(tls_cert_check_chain(ders, lens, 2, NULL, &store, "api.lugal.test", &ci) == TLS_OK,
+          "chain accepted when clock is unset");
+
+    /* S2 intermediate CA constraint tests:
+     *   a) no basicConstraints -> rejected
+     *   b) basicConstraints=CA:FALSE -> rejected
+     *   c) basicConstraints=CA:TRUE + keyUsage=digitalSignature -> rejected
+     *   d) basicConstraints=CA:TRUE + keyUsage=keyCertSign -> accepted */
+    static const struct { const char *ext; int want; const char *what; } bc_cases[] = {
+        { "",                                                            TLS_ERR_CERT, "missing basicConstraints" },
+        { "basicConstraints=CA:FALSE\n",                                 TLS_ERR_CERT, "basicConstraints CA:FALSE" },
+        { "basicConstraints=CA:TRUE\nkeyUsage=digitalSignature\n",       TLS_ERR_CERT, "keyUsage without keyCertSign" },
+        { "basicConstraints=CA:TRUE\nkeyUsage=keyCertSign\n",            TLS_OK,       "basicConstraints CA:TRUE + keyCertSign" },
+    };
+    for (unsigned i = 0; i < sizeof(bc_cases) / sizeof(bc_cases[0]); i++) {
+        snprintf(cmd, sizeof cmd,
+                 "printf '%s' > %s/int2.ext && "
+                 "openssl x509 -req -in %s/int.csr -CA %s/root.crt -CAkey %s/root.key "
+                 "-CAcreateserial -sha256 -days 30 -extfile %s/int2.ext -out %s/int2.crt 2>/dev/null && "
+                 "openssl x509 -req -in %s/leaf.csr -CA %s/int2.crt -CAkey %s/int.key "
+                 "-CAcreateserial -sha256 -days 30 -extfile %s/leaf.ext -out %s/leaf2.crt 2>/dev/null",
+                 bc_cases[i].ext, dir,
+                 dir, dir, dir, dir, dir,
+                 dir, dir, dir, dir, dir);
+        CHECK(system(cmd) == 0, "mint bc test case %s", bc_cases[i].what);
+        uint8_t l2[4096], i2[4096];
+        snprintf(path, sizeof path, "%s/leaf2.crt", dir);
+        f = fopen(path, "rb"); n = f ? fread(pem, 1, sizeof pem, f) : 0; if (f) fclose(f);
+        int l2_len = pem_decode(pem, (uint32_t)n, "CERTIFICATE", l2, sizeof l2, NULL);
+        snprintf(path, sizeof path, "%s/int2.crt", dir);
+        f = fopen(path, "rb"); n = f ? fread(pem, 1, sizeof pem, f) : 0; if (f) fclose(f);
+        int i2_len = pem_decode(pem, (uint32_t)n, "CERTIFICATE", i2, sizeof i2, NULL);
+        CHECK(l2_len > 0 && i2_len > 0, "decode bc test case %s", bc_cases[i].what);
+        const uint8_t *d2[2] = { l2, i2 };
+        uint32_t n2[2] = { (uint32_t)l2_len, (uint32_t)i2_len };
+        CHECK(tls_cert_check_chain(d2, n2, 2, NULL, &store, "api.lugal.test", &ci) == bc_cases[i].want,
+              "S2 %s", bc_cases[i].what);
+    }
 
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     (void)system(cmd);

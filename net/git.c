@@ -699,9 +699,54 @@ int git_commit(const char *repo_dir, const char *author, const char *message,
     return git_write_file(rpath, (const uint8_t *)chex, GIT_HEX_LEN + 1u);
 }
 
+#define GIT_MAX_TREE_DEPTH 32
+
+static bool git_valid_tree_entry_name(const char *name, size_t len) {
+    if (len == 0 || len >= 255u) return false;
+    if (len == 1u && name[0] == '.') return false;
+    if (len == 2u && name[0] == '.' && name[1] == '.') return false;
+    if (len == 4u && name[0] == '.' &&
+        (name[1] | 0x20) == 'g' && (name[2] | 0x20) == 'i' && (name[3] | 0x20) == 't') {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)name[i];
+        if (c < 0x20u || c == '/' || c == '\\') return false;
+    }
+    return true;
+}
+
+static bool git_valid_ref_name(const char *ref) {
+    if (!ref) return false;
+    size_t len = strlen(ref);
+    if (len == 0 || len >= 128u) return false;
+    if (ref[0] == '/' || ref[len - 1u] == '/' || ref[0] == '.' || ref[len - 1u] == '.') return false;
+    size_t seg_start = 0;
+    for (size_t i = 0; i <= len; i++) {
+        unsigned char c = (unsigned char)ref[i];
+        if (i < len) {
+            if (c < 0x20u || c >= 0x7fu || c == ' ' || c == '\\' ||
+                c == '~' || c == '^' || c == ':' || c == '?' ||
+                c == '*' || c == '[') {
+                return false;
+            }
+            if (c == '.' && i + 1u < len && ref[i + 1u] == '.') return false;
+            if (c == '/' && i + 1u < len && ref[i + 1u] == '/') return false;
+        }
+        if (c == '/' || i == len) {
+            size_t slen = i - seg_start;
+            if (slen == 0) return false;
+            if (!git_valid_tree_entry_name(ref + seg_start, slen)) return false;
+            seg_start = i + 1u;
+        }
+    }
+    return true;
+}
+
 static int checkout_tree_rec(const char *repo_dir, const uint8_t tree_sha1[GIT_SHA1_LEN],
                              const char *sub_dir, git_index_entry_t **ents,
-                             size_t *count, size_t *cap) {
+                             size_t *count, size_t *cap, int depth) {
+    if (depth >= GIT_MAX_TREE_DEPTH) return GIT_ERR_CORRUPT;
     int type = -1;
     uint8_t *tbuf = NULL;
     size_t tlen = 0;
@@ -720,21 +765,40 @@ static int checkout_tree_rec(const char *repo_dir, const uint8_t tree_sha1[GIT_S
             git_free(tbuf, tlen + 1u);
             return GIT_ERR_CORRUPT;
         }
+        size_t nl = (size_t)(nul - (const uint8_t *)name);
+        if (!git_valid_tree_entry_name(name, nl)) {
+            git_free(tbuf, tlen + 1u);
+            return GIT_ERR_CORRUPT;
+        }
         const uint8_t *esha1 = nul + 1u;
         char rel[256];
-        if (sub_dir[0]) git_fmt_path(rel, sizeof(rel), sub_dir, name);
-        else {
-            size_t nl = strlen(name);
-            if (nl >= sizeof(rel)) nl = sizeof(rel) - 1u;
+        size_t sub_len = strlen(sub_dir);
+        if (sub_len > 0) {
+            if (sub_len + 1u + nl >= sizeof(rel)) {
+                git_free(tbuf, tlen + 1u);
+                return GIT_ERR_CORRUPT;
+            }
+            git_fmt_path(rel, sizeof(rel), sub_dir, name);
+        } else {
+            if (nl >= sizeof(rel)) {
+                git_free(tbuf, tlen + 1u);
+                return GIT_ERR_CORRUPT;
+            }
             memcpy(rel, name, nl);
             rel[nl] = '\0';
         }
         char full[320];
+        size_t repo_len = strlen(repo_dir);
+        size_t rel_len = strlen(rel);
+        if (repo_len + 1u + rel_len >= sizeof(full)) {
+            git_free(tbuf, tlen + 1u);
+            return GIT_ERR_CORRUPT;
+        }
         git_fmt_path(full, sizeof(full), repo_dir, rel);
 
         if (is_dir) {
             if (git_mkdir_p(full) != GIT_OK) { git_free(tbuf, tlen + 1u); return GIT_ERR_IO; }
-            rc = checkout_tree_rec(repo_dir, esha1, rel, ents, count, cap);
+            rc = checkout_tree_rec(repo_dir, esha1, rel, ents, count, cap, depth + 1);
             if (rc != GIT_OK) { git_free(tbuf, tlen + 1u); return rc; }
         } else {
             int btype = -1;
@@ -775,7 +839,7 @@ static int checkout_tree_rec(const char *repo_dir, const uint8_t tree_sha1[GIT_S
 int git_checkout_tree(const char *repo_dir, const uint8_t tree_sha1[GIT_SHA1_LEN]) {
     git_index_entry_t *ents = NULL;
     size_t count = 0, cap = 0;
-    int rc = checkout_tree_rec(repo_dir, tree_sha1, "", &ents, &count, &cap);
+    int rc = checkout_tree_rec(repo_dir, tree_sha1, "", &ents, &count, &cap, 0);
     if (rc == GIT_OK) rc = git_index_write(repo_dir, ents, count);
     if (ents) git_free(ents, cap * sizeof(git_index_entry_t));
     return rc;
@@ -784,6 +848,7 @@ int git_checkout_tree(const char *repo_dir, const uint8_t tree_sha1[GIT_SHA1_LEN
 int git_checkout_ref(const char *repo_dir, const char *ref_or_hex) {
     uint8_t csha1[GIT_SHA1_LEN];
     if (!git_hex_to_sha1(ref_or_hex, csha1)) {
+        if (!git_valid_ref_name(ref_or_hex)) return GIT_ERR_INVAL;
         char rp[320], sub[256];
         git_fmt_path(sub, sizeof(sub), ".git/refs/heads", ref_or_hex);
         git_fmt_path(rp, sizeof(rp), repo_dir, sub);

@@ -67,14 +67,16 @@ bool tls_trust_store_init(tls_trust_store_t *store, const uint8_t *data, uint32_
 /* A peer's certificate, as a TLS client checks it (net/tls.c): signed (ECDSA P-256, SHA-256) by the
  * holder of `ca_pub`, and naming `host` -- an IPv4 address in dotted form against its iPAddress
  * subjectAltNames, anything else against its dNSNames (ASCII case ignored), and against the subject CN
- * when it has no subjectAltName. Dates are not checked: a node's clock is not trusted to be set.
+ * when it has no subjectAltName. Validity dates (notBefore/notAfter) are checked against
+ * time_epoch_us() whenever time_is_set() is true.
  * `out` gets the fields (the peer's public key for its CertificateVerify). TLS_OK, TLS_ERR_CERT for
  * one this code cannot read or one with a bad signature, TLS_ERR_WRONG_KEY for one naming another host. */
 int tls_cert_check(const uint8_t *der, uint32_t len, const uint8_t ca_pub[64], const char *host,
                    tls_cert_info_t *out);
 
 /* Verify a certificate chain (ders[0] = leaf, ders[1..] = intermediates) against either a pinned
- * P-256 `ca_pub` or a `store` of trusted roots. */
+ * P-256 `ca_pub` or a `store` of trusted roots. Intermediate CAs must carry basicConstraints
+ * cA=TRUE (honoring pathLenConstraint) and, when keyUsage is present, keyCertSign. */
 int tls_cert_check_chain(const uint8_t *const *ders, const uint32_t *lens, uint32_t count,
                          const uint8_t ca_pub[64], const tls_trust_store_t *store,
                          const char *host, tls_cert_info_t *out);

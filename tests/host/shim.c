@@ -184,6 +184,8 @@ __attribute__((weak)) int vfs_pwrite(int fd, const void *buf, uint32_t count, ui
 /* Weak: a harness whose module runs timers supplies a clock it can move. */
 __attribute__((weak)) uint64_t time_get_ms(void) { return 0; }
 __attribute__((weak)) uint64_t time_get_us(void) { return 0; }
+__attribute__((weak)) bool time_is_set(void) { return false; }
+__attribute__((weak)) int64_t time_epoch_us(void) { return 0; }
 __attribute__((weak)) void sched_yield(void) {}
 __attribute__((weak)) bool console_interrupt_requested(void) { return false; }
 __attribute__((weak)) int tcp_listen(uint16_t port) { (void)port; return 0; }

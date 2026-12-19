@@ -92,6 +92,11 @@ void trap_handler(void *tf) {
     while (1);
 }
 
+void trap_stack_panic(uintptr_t bad_sp, uintptr_t epc, uintptr_t cause, uintptr_t tval) {
+    (void)bad_sp; (void)epc; (void)cause; (void)tval;
+    while (1);
+}
+
 void minimal_main(void) {
     /* Initialize UART0 (115200 baud on GP0) */
     uart_init(115200);

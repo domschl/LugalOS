@@ -7,6 +7,7 @@
 #include "kernel/sha256.h"
 #include "kernel/sha512.h"
 #include "kernel/rsa.h"
+#include "kernel/time.h"
 #include <string.h>
 
 static const uint8_t OID_EC_PUBKEY[]     = { 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01 };             /* 1.2.840.10045.2.1 */
@@ -22,7 +23,9 @@ static const uint8_t OID_SHA384[]        = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
 static const uint8_t OID_SHA512[]        = { 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03 }; /* 2.16.840.1.101.3.4.2.3 */
 static const uint8_t OID_CN[]            = { 0x55, 0x04, 0x03 };                                     /* 2.5.4.3 */
 static const uint8_t OID_EXT_REQ[]       = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x0e }; /* 1.2.840.113549.1.9.14 */
-static const uint8_t OID_SAN[]           = { 0x55, 0x1d, 0x11 };                                     /* 2.5.29.17 */
+static const uint8_t OID_SAN[]               = { 0x55, 0x1d, 0x11 };                                     /* 2.5.29.17 */
+static const uint8_t OID_BASIC_CONSTRAINTS[] = { 0x55, 0x1d, 0x13 };                                     /* 2.5.29.19 */
+static const uint8_t OID_KEY_USAGE[]         = { 0x55, 0x1d, 0x0f };                                     /* 2.5.29.15 */
 
 static bool oid_is(der_span_t oid, const uint8_t *want, uint32_t n) {
     return oid.len == n && memcmp(oid.p, want, n) == 0;
@@ -232,6 +235,107 @@ static bool name_eq(const uint8_t *a, uint32_t n, const char *host) {
 }
 
 /* 1: the subjectAltName names `host`; 0: it names others; -1: the certificate has none. */
+static int x509_digits(const char *s, int n, int *out) {
+    int v = 0;
+    for (int i = 0; i < n; i++) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        v = v * 10 + (s[i] - '0');
+    }
+    *out = v;
+    return 1;
+}
+
+/* Parse RFC 5280 UTCTime (YYMMDDHHMMSSZ) or GeneralizedTime (YYYYMMDDHHMMSSZ) into UTC Unix seconds. */
+static bool x509_parse_epoch(const char *s, int64_t *out_sec) {
+    if (!s || !out_sec) return false;
+    size_t len = strlen(s);
+    int y, mo, d, h, mi, sec;
+    const char *p = s;
+    if (len == 13u && s[12] == 'Z') {
+        if (!x509_digits(p, 2, &y)) return false;
+        y = (y >= 50) ? (1900 + y) : (2000 + y);
+        p += 2;
+    } else if (len == 15u && s[14] == 'Z') {
+        if (!x509_digits(p, 4, &y)) return false;
+        p += 4;
+    } else {
+        return false;
+    }
+    if (!x509_digits(p, 2, &mo) || !x509_digits(p + 2, 2, &d) ||
+        !x509_digits(p + 4, 2, &h) || !x509_digits(p + 6, 2, &mi) ||
+        !x509_digits(p + 8, 2, &sec)) {
+        return false;
+    }
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || sec > 59) return false;
+    /* Howard Hinnant civil-from-days inverted (exact integer arithmetic, zero FPU). */
+    int64_t yy = (int64_t)y - (mo <= 2 ? 1 : 0);
+    int64_t era = (yy >= 0 ? yy : yy - 399) / 400;
+    int64_t yoe = yy - era * 400;
+    int64_t doy = (153 * (int64_t)(mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t days = era * 146097 + doe - 719468;
+    *out_sec = days * 86400 + (int64_t)h * 3600 + (int64_t)mi * 60 + (int64_t)sec;
+    return true;
+}
+
+static bool x509_check_validity(const tls_cert_info_t *ci) {
+    if (!time_is_set()) return true;
+    int64_t nb = 0, na = 0;
+    if (!x509_parse_epoch(ci->not_before, &nb) || !x509_parse_epoch(ci->not_after, &na)) {
+        return false;
+    }
+    int64_t now = time_epoch_us() / 1000000;
+    return now >= nb && now <= na;
+}
+
+/* RFC 5280 intermediate CA check: requires basicConstraints cA=TRUE (plus
+ * pathLenConstraint >= sub_ca_depth if present) and, when keyUsage is present,
+ * the keyCertSign bit (bit 5, MSB-first). */
+static bool x509_check_ca_extensions(der_span_t tbs, uint32_t sub_ca_depth) {
+    bool saw_bc = false, bc_ca = false, path_ok = true;
+    bool saw_ku = false, ku_cert_sign = false;
+    der_span_t x;
+    uint8_t tag;
+    while (der_next(&tbs, &tag, &x)) {
+        if (tag != DER_CTX(3)) continue;
+        der_span_t exts, ext;
+        if (!der_expect(&x, DER_SEQUENCE, &exts)) return false;
+        while (der_expect(&exts, DER_SEQUENCE, &ext)) {
+            der_span_t oid, val;
+            if (!der_expect(&ext, DER_OID, &oid)) return false;
+            if (!der_next(&ext, &tag, &val)) return false;
+            if (tag == 0x01u) { /* optional critical BOOLEAN */
+                if (!der_next(&ext, &tag, &val)) return false;
+            }
+            if (tag != DER_OCTET_STRING) return false;
+            if (oid_is(oid, OID_BASIC_CONSTRAINTS, sizeof OID_BASIC_CONSTRAINTS)) {
+                saw_bc = true;
+                der_span_t bc, ca_bool, plen;
+                if (!der_expect(&val, DER_SEQUENCE, &bc)) return false;
+                if (!der_expect(&bc, 0x01u, &ca_bool) || ca_bool.len != 1u || ca_bool.p[0] == 0) {
+                    bc_ca = false;
+                    return false;
+                }
+                bc_ca = true;
+                if (der_expect(&bc, DER_INTEGER, &plen)) {
+                    uint32_t pl = 0;
+                    if (plen.len == 0 || plen.len > 4u || (plen.p[0] & 0x80u) != 0) return false;
+                    for (uint32_t k = 0; k < plen.len; k++) pl = (pl << 8) | plen.p[k];
+                    if (sub_ca_depth > pl) path_ok = false;
+                }
+            } else if (oid_is(oid, OID_KEY_USAGE, sizeof OID_KEY_USAGE)) {
+                saw_ku = true;
+                der_span_t ku;
+                if (!der_expect(&val, DER_BIT_STRING, &ku)) return false;
+                if (ku.len < 2u || ku.p[0] > 7u) return false;
+                if (ku.len == 2u && ku.p[0] > 2u) return false;
+                ku_cert_sign = (ku.p[1] & 0x04u) != 0; /* bit 5 (keyCertSign) */
+            }
+        }
+    }
+    return saw_bc && bc_ca && path_ok && (!saw_ku || ku_cert_sign);
+}
+
 static int san_names(der_span_t tbs, const char *host) {
     uint8_t ip[4];
     bool is_ip = dotted_ipv4(host, ip);
@@ -419,6 +523,7 @@ int tls_cert_check_chain(const uint8_t *const *ders, const uint32_t *lens, uint3
                          const char *host, tls_cert_info_t *out) {
     if (!ders || !lens || count == 0 || !out) return TLS_ERR_CERT;
     if (tls_cert_parse(ders[0], lens[0], out) != TLS_OK) return TLS_ERR_CERT;
+    if (!x509_check_validity(out)) return TLS_ERR_CERT;
 
     x509_parts_t cur_parts;
     if (!extract_parts(ders[0], lens[0], &cur_parts)) return TLS_ERR_CERT;
@@ -457,6 +562,10 @@ int tls_cert_check_chain(const uint8_t *const *ders, const uint32_t *lens, uint3
             }
             tls_cert_info_t parent_info;
             if (tls_cert_parse(ders[j], lens[j], &parent_info) != TLS_OK) continue;
+            if (!x509_check_validity(&parent_info)) continue;
+            der_span_t p_whole = parent_parts.tbs_whole, p_tbs;
+            if (!der_expect(&p_whole, DER_SEQUENCE, &p_tbs)) continue;
+            if (!x509_check_ca_extensions(p_tbs, depth)) continue;
             if (!verify_tbs_sig(cur_parts.tbs_whole.p, cur_parts.tbs_whole.len,
                                 cur_parts.alg, cur_parts.bits, &parent_info)) {
                 continue;
