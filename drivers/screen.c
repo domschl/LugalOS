@@ -2202,6 +2202,9 @@ void screen_init(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsigned 
 }
 
 void screen_init_rot(screen_t *scr, void *fb, uint32_t stride, unsigned w, unsigned h, bool rotates) {
+    /* palloc_pages_bulk_aligned() returns unzeroed PSRAM: clear the whole
+     * screen_t header (readers[], canvases[], store_gen[], osk_*, menu_*). */
+    for (size_t z = 0; z < sizeof(*scr); z++) ((uint8_t *)scr)[z] = 0;
     canvas1_init(&scr->cv, fb, stride, w, h);
     canvas1_init(&scr->c_backing, 0, 0, 0, 0);
     scr->full_cols = (ribbon_size_t)SCREEN_TEXT_COLS(w);
@@ -2538,7 +2541,10 @@ LCDTERM_UTEXT bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vid,
 
         int l_idx = ribbon_find_launcher(&scr->ribbon);
         uint8_t act;
-        if (l_idx >= 0 && (scr->ribbon.active_idx == (uint8_t)l_idx || layout == SCREEN_LAYOUT_CANVAS || layout == SCREEN_LAYOUT_FULLSCREEN)) {
+        /* Full-width canvases pair beside Launcher so closing returns there;
+         * split layouts always pair beside their requesting terminal so both
+         * halves fit on screen even when Launcher currently has focus. */
+        if (l_idx >= 0 && (layout == SCREEN_LAYOUT_CANVAS || layout == SCREEN_LAYOUT_FULLSCREEN)) {
             act = (uint8_t)l_idx;
         } else {
             act = (t_win >= 0) ? (uint8_t)t_win : scr->ribbon.active_idx;

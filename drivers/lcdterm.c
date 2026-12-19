@@ -134,7 +134,7 @@ static bool      g_vt_ready;
 static uint8_t          g_batch[LCDTERM_BATCH];
 static uint32_t         g_batch_len;
 #if defined(LCDTERM_UMODE)
-static uint8_t          g_lcdterm_req[2u + LCDTERM_BATCH];   /* the U-mode task's request buffer */
+static uint8_t          g_lcdterm_req[4u + LCDTERM_BATCH];   /* the U-mode task's request buffer */
 #endif
 static uint8_t          g_lcdterm_resp[SCREEN_REPLY_LEN];
 static chan_endpoint_t *g_lcdterm_ep;
@@ -178,7 +178,7 @@ LCDTERM_UTEXT static void lcdterm_umode_body(uintptr_t arg) {
     name[0] = 'l'; name[1] = 'c'; name[2] = 'd'; name[3] = 't';
     name[4] = 'e'; name[5] = 'r'; name[6] = 'm'; name[7] = '\0';
     for (;;) {
-        uint8_t req[2u + LCDTERM_BATCH];
+        uint8_t req[4u + LCDTERM_BATCH];
         uint8_t reply[SCREEN_REPLY_LEN];
         long n = lcdterm_usys_serve_wait((const char *)name, req, (long)sizeof(req));
         if (n >= 4 && req[0] == LCDTERM_OP_CANVAS) {
@@ -360,7 +360,7 @@ static void lcdterm_op(uint8_t op, const char *p, uint32_t len) {
  * here if the task is not there. The text batch goes first, so a layout
  * change lands after the output written before it. */
 static bool lcdterm_canvas(const uint8_t *req, uint32_t n, uint8_t *reply) {
-    if (!g_vt_ready || n == 0 || n + 2u > LCDTERM_BATCH) return false;   /* + the pid, in the task's buffer */
+    if (!g_vt_ready || n == 0 || n + 4u > 4u + LCDTERM_BATCH) return false;   /* op + vid + pid(2) + req */
     console_lock();
     lcdterm_screen_flush();
     bool sent = false;
@@ -369,7 +369,7 @@ static bool lcdterm_canvas(const uint8_t *req, uint32_t n, uint8_t *reply) {
     if (my_vid < 0) my_vid = 0;
 
     if (lcdterm_alive()) {
-        uint8_t buf[2u + LCDTERM_BATCH];
+        uint8_t buf[4u + LCDTERM_BATCH];
         buf[0] = LCDTERM_OP_CANVAS;
         buf[1] = (uint8_t)my_vid;
         buf[2] = (uint8_t)(pid & 0xff);        /* the canvas a request means is its program's */

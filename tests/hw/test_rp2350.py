@@ -1940,24 +1940,20 @@ def test_node_pool_exhaustion(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str
         # tests for reasons that have nothing to do with them. `reboot` is a
         # shell builtin handled before the Lisp fallthrough precisely so that
         # it still works from this state.
+        rebooted = False
         try:
             with serial.Serial(ports.console, 115200, timeout=2) as ser:
                 ser.dtr = True
                 time.sleep(0.2)
-                ser.write(b"reboot\n")
+                ser.write(b"reboot\r")
                 ser.flush()
                 time.sleep(1.0)
-            # Wait for the board back before returning. Without this the suite
-            # exits while USB is still re-enumerating, and a run started
-            # straight afterwards finds no board and skips everything -- which
-            # reads as "nothing to test" rather than "wait a moment".
-            deadline = time.time() + 25.0
-            while time.time() < deadline:
-                if rp2350.discover_ports() is not None:
-                    break
-                time.sleep(0.5)
+            # Wait for USB to detach and re-enumerate before polling the prompt.
+            time.sleep(2.0)
+            rebooted = rp2350.wake_shell(ports.console, deadline=25.0)
         except Exception:
-            pass  # the reboot is cleanup, not the assertion
+            pass
+        checks.append(("rebooted cleanly", rebooted))
         failed = [label for label, ok in checks if not ok]
         if failed:
             return (name, False, f"failed: {', '.join(failed)}\n{out[-500:]}")

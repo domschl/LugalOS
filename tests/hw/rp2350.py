@@ -22,6 +22,13 @@ from pathlib import Path
 
 import serial
 
+try:
+    import termios
+except ImportError:
+    termios = None
+
+_SERIAL_ERRORS = (OSError, serial.SerialException) + ((termios.error,) if termios else ())
+
 # host/p9lib is the promoted, product-grade home of the 9P client this file
 # used to duplicate a copy of (tests/p9lib.py, now retired) -- both this file
 # and tests/runner.py import it from there, so protocol bugs only ever need
@@ -347,7 +354,7 @@ def wake_shell(console_port: str, deadline: float = 30.0) -> bool:
                 data = drain(ser, quiet=0.5, deadline=2.0)
                 if b"lsh>" in data or b"\x1b[?25l" in data:
                     return True
-        except (OSError, serial.SerialException):
+        except _SERIAL_ERRORS:
             pass                        # re-enumerating after the reboot
         time.sleep(1.0)
     return False

@@ -50,7 +50,7 @@
     "drivers/launcher_view.c": 4,
     "drivers/lcd2004.c": 285,
     "drivers/lcd7_rp2350.c": 254,
-    "drivers/lcdterm.c": 6234,
+    "drivers/lcdterm.c": 6236,
     "drivers/loopback_net.c": 2060,
     "drivers/mcp9808.c": 76,
     "drivers/mhz19b.c": 80,
@@ -171,7 +171,7 @@
     "chess": 32335,
     "clock-app": 136,
     "crypto": 67,
-    "display": 6773,
+    "display": 6775,
     "drivers": 8292,
     "fs": 260,
     "httpd": 70,
@@ -191,5 +191,5 @@
     "vfs": 3727
   },
   "ram_code": 24484,
-  "total": 206420
+  "total": 206422
 }
