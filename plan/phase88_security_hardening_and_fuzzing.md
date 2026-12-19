@@ -58,11 +58,12 @@
 * **Acceptance**: All targets run cleanly under ASan/UBSan with committed seed corpora and zero unhandled crashes/UB.
 * **Result**: `[DONE]` — Added all 8 targets to `tests/fuzz/` (`Makefile`, `README.md`, tracked seed corpora) with `$(OUT)/gen/tcp.c` and `$(OUT)/gen/elf.c` host fence transforms. 60 s runs per target under ASan/UBSan/LSan (zero crashes, leaks, OOMs, or UB): `fuzz_epub` (1,856,279 runs, cov 449), `fuzz_ttf` (9,969,492 runs, cov 374 after adding valid 7-table TTF seed), `fuzz_9p` (14,536,432 runs, cov 429), `fuzz_http_ws` (11,928,604 runs, cov 142), `fuzz_net_ip_tcp_dns` (42,912,143 runs, cov 80), `fuzz_fat32` (2,974,435 runs, cov 309), `fuzz_elf` (2,856,976 runs, cov 172), `fuzz_markdown_latex` (237,353 runs, cov 1741).
 
-### 88.4 — Static Analysis & Compiler Hardening Gate
+### 88.4 — Static Analysis & Compiler Hardening Gate `[DONE]`
 * Enable `-Wformat-security` across all presets (fix any flagged call sites).
 * Run GCC `-fanalyzer` / `cppcheck` sweeps over `net/`, `fs/`, and `kernel/x509.c`; triage and fix real defects.
 * Integrate fast `tests/fuzz/` smoke pass (where Clang is present) and extended `privselftest` into `tests/runner.py`.
 * **Acceptance**: `python3 tools/precommit.py` passes with `-Wformat-security` enabled across all presets; clean static-analysis triage recorded.
+* **Result**: `[DONE]` — Added `-Wformat-security` to `COMMON_CFLAGS` in `CMakeLists.txt` (all 16 presets rebuilt warning-free). Ran GCC 16.2.1 `-fanalyzer` (`-c -o /dev/null`) over 18 files in `kernel/`, `net/`, and `fs/` (note: `cppcheck` is not installed): zero real defects, 2 benign CWE-457 false positives (`fs/epub.c:216` `base_dir` via `dir_of_path`, `fs/fat32.c:835,2363` `*e.name[0]` from `read_blocks` function pointer). Wired `tests/fuzz/` smoke pass (`TIME=3`, skipped if `clang` absent) into `tests/runner.py` alongside `privselftest`. `python3 tools/precommit.py`: PASS (276 s).
 
 ### 88.5 — Closing Security Re-Assessment & Tier-3 Verification Gate
 * Update `doc/dev/security_assessment.md` marking every finding `FIXED` / `VERIFIED` / `ACCEPTED` with commit references.

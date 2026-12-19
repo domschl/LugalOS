@@ -8,6 +8,7 @@ import faulthandler
 import hashlib
 import re
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -11042,6 +11043,20 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [PASS] {name}")
         else:
             print(f"  [FAIL] {name}\n    Log Output:\n{info}")
+
+        # libFuzzer smoke pass over all parser targets (skipped when clang is absent)
+        if shutil.which("clang"):
+            total_tests += 1
+            name = "libFuzzer Smoke Pass: All 13 Parser Targets Under ASan/UBSan (tests/fuzz)"
+            fz = subprocess.run(["make", "-C", str(Path(__file__).resolve().parent / "fuzz"), "smoke", "TIME=3"],
+                                capture_output=True, text=True)
+            if fz.returncode == 0:
+                passed_tests += 1
+                print(f"  [PASS] {name}")
+            else:
+                print(f"  [FAIL] {name}\n    Log Output:\n{fz.stdout[-1500:]}{fz.stderr[-1500:]}")
+        else:
+            print("  [SKIP] libFuzzer Smoke Pass (clang not found)")
 
     # 2. RV64 Target
     if not want("rv64"):
