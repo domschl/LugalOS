@@ -23,7 +23,7 @@ int z_load(struct z_machine *zm, const uint8_t *image, uint32_t image_len)
     if (zm == NULL || image == NULL || zm->mem == NULL) {
         return Z_ERR_NULL;
     }
-    if (image_len <= ZH_CHECKSUM) {
+    if (image_len < 0x40u) {
         return Z_ERR_TOO_SMALL;
     }
 
@@ -37,11 +37,21 @@ int z_load(struct z_machine *zm, const uint8_t *image, uint32_t image_len)
      * and padded images); trust the header but never overrun inputs. */
     file_len = (uint32_t)((uint32_t)image[ZH_FILE_LEN] << 8 |
                           image[ZH_FILE_LEN + 1]) * 2u;
-    if (file_len > image_len) {
+    if (file_len == 0u || file_len > image_len) {
         file_len = image_len;
+    }
+    if (file_len < 0x40u) {
+        return Z_ERR_TOO_SMALL;
     }
     if (file_len > zm->mem_size || file_len > Z_MAX_ADDRESS_SPACE) {
         return Z_ERR_TOO_BIG;
+    }
+    {
+        uint32_t sb = (uint32_t)((uint32_t)image[ZH_DYNAMIC_END] << 8 |
+                                 image[ZH_DYNAMIC_END + 1]);
+        if (sb < 0x40u || sb > file_len) {
+            return Z_ERR_TOO_SMALL;
+        }
     }
 
     for (i = 0; i < file_len; i++) {

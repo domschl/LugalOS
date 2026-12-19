@@ -469,6 +469,7 @@ int zmachine_run(const char *name)
         vfs_close(fd);
     }
 
+    memset(space, 0, Z_SPACE_BYTES);
     vm->m.mem = space;
     vm->m.mem_size = Z_SPACE_BYTES;
 
@@ -531,20 +532,24 @@ int zmachine_run(const char *name)
             }
         }
         if (resume) {
-            int fd = vfs_open(auto_sav, VFS_O_READ);
-            if (fd >= 0) {
-                int got = vfs_pread(fd, vm->savebuf, auto_st.size, 0);
-                vfs_close(fd);
-                if (got == (int)auto_st.size &&
-                    zvm_deserialize(vm, vm->savebuf, auto_st.size) == 0) {
-                    cprintf("[Resumed from %s]\n", auto_sav);
-                    if (ctx.map != NULL && ctx.map->active) {
-                        if (zmap_load(ctx.map, auto_map) == 0) {
-                            zmap_render(ctx.map);
+            if (auto_st.size > sizeof(vm->savebuf)) {
+                cprintf("zmachine: autosave file oversized/corrupted\n");
+            } else {
+                int fd = vfs_open(auto_sav, VFS_O_READ);
+                if (fd >= 0) {
+                    int got = vfs_pread(fd, vm->savebuf, auto_st.size, 0);
+                    vfs_close(fd);
+                    if (got == (int)auto_st.size &&
+                        zvm_deserialize(vm, vm->savebuf, auto_st.size) == 0) {
+                        cprintf("[Resumed from %s]\n", auto_sav);
+                        if (ctx.map != NULL && ctx.map->active) {
+                            if (zmap_load(ctx.map, auto_map) == 0) {
+                                zmap_render(ctx.map);
+                            }
                         }
+                    } else {
+                        cprintf("zmachine: autosave file corrupted\n");
                     }
-                } else {
-                    cprintf("zmachine: autosave file corrupted\n");
                 }
             }
         } else {

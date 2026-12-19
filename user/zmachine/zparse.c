@@ -40,14 +40,15 @@ static int z_find_alpha(char c, int *index_out)
  * the number of zchars produced (max 6).  Alphabet characters carry a
  * shift zchar (4 = A1, 5 = A2) when not in A0; characters absent from
  * the alphabets are encoded as the 10-bit extended form. */
-static int z_encode_word(const uint8_t *text, int length, uint16_t out[2])
+static int z_encode_word(const struct z_machine *m, uint32_t addr,
+                         int length, uint16_t out[2])
 {
     uint8_t zc[6];
     int n = 0;
     int i;
 
     for (i = 0; i < length && n < 6; i++) {
-        char c = (char)text[i];
+        char c = (char)z_read_byte(m, addr + (uint32_t)i);
         int index;
         int set = z_find_alpha(c, &index);
 
@@ -65,6 +66,9 @@ static int z_encode_word(const uint8_t *text, int length, uint16_t out[2])
             continue;
         }
         if (set != 0) {
+            if (n + 2 > 6) {
+                break;
+            }
             zc[n++] = (uint8_t)(3 + set);   /* v3: 4 = A1, 5 = A2 */
         }
         zc[n++] = (uint8_t)(index + 6);
@@ -190,7 +194,7 @@ static void z_tokenise(struct z_vm *vm, uint16_t text_buf, uint16_t parse_buf)
             /* Close any word in progress first (frotz order) */
             if (from != 0u) {
                 uint16_t word[2];
-                z_encode_word(&vm->m.mem[text_buf + from],
+                z_encode_word(&vm->m, text_buf + from,
                               (int)(i - from), word);
                 z_emit_token(vm, parse_buf, z_dict_lookup(vm, word),
                              (uint8_t)(i - from), (uint8_t)from);
@@ -199,7 +203,7 @@ static void z_tokenise(struct z_vm *vm, uint16_t text_buf, uint16_t parse_buf)
             /* The separator itself is one word */
             {
                 uint16_t word[2];
-                z_encode_word(&vm->m.mem[text_buf + i], 1, word);
+                z_encode_word(&vm->m, text_buf + i, 1, word);
                 z_emit_token(vm, parse_buf, z_dict_lookup(vm, word),
                              1, (uint8_t)i);
             }
@@ -209,7 +213,7 @@ static void z_tokenise(struct z_vm *vm, uint16_t text_buf, uint16_t parse_buf)
         if (c == ' ') {
             if (from != 0u) {
                 uint16_t word[2];
-                z_encode_word(&vm->m.mem[text_buf + from],
+                z_encode_word(&vm->m, text_buf + from,
                               (int)(i - from), word);
                 z_emit_token(vm, parse_buf, z_dict_lookup(vm, word),
                              (uint8_t)(i - from), (uint8_t)from);
@@ -226,7 +230,7 @@ static void z_tokenise(struct z_vm *vm, uint16_t text_buf, uint16_t parse_buf)
     }
     if (from != 0u) {
         uint16_t word[2];
-        z_encode_word(&vm->m.mem[text_buf + from],
+        z_encode_word(&vm->m, text_buf + from,
                       (int)(i - from), word);
         z_emit_token(vm, parse_buf, z_dict_lookup(vm, word),
                      (uint8_t)(i - from), (uint8_t)from);

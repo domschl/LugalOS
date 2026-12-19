@@ -57,19 +57,20 @@ uint32_t zvm_serialize(struct z_vm *vm, uint8_t *buf, uint32_t cap,
                        uint32_t saved_pc)
 {
     uint8_t *p = buf;
-    uint8_t *end = buf + cap;
     uint32_t dyn = vm->m.static_base;      /* v1-4: end of dynamic mem */
     uint32_t i;
+    uint32_t need;
     struct z_frame *f;
 
-    if (dyn > ZVM_DYN_MAX) {
+    if (dyn > ZVM_DYN_MAX || dyn > vm->m.mem_size
+        || vm->nframes > Z_MAX_FRAMES || vm->sp > Z_STACK_WORDS) {
         return 0u;
     }
-    if (cap < ZVM_SAVEBUF_MAX) {
+    need = ZVM_SAVE_HDR_LEN + vm->nframes * 40u + vm->sp * 2u + dyn;
+    if (cap < need || cap < ZVM_SAVEBUF_MAX) {
         /* buffer must hold our worst case; caller uses sizeof */
         return 0u;
     }
-    (void)end;
 
     /* header */
     *p++ = 'L'; *p++ = 'Z'; *p++ = 'S'; *p++ = '3';
@@ -116,11 +117,10 @@ uint32_t zvm_serialize(struct z_vm *vm, uint8_t *buf, uint32_t cap,
 int zvm_deserialize(struct z_vm *vm, const uint8_t *buf, uint32_t len)
 {
     const uint8_t *p = buf;
-    const uint8_t *min = buf + 24u;
     uint32_t sp, nframes, dyn;
     uint32_t i;
 
-    if (len < 24u) {
+    if (len < ZVM_SAVE_HDR_LEN) {
         return -1;
     }
     if (!(p[0] == 'L' && p[1] == 'Z' && p[2] == 'S' && p[3] == '3')) {
@@ -145,17 +145,34 @@ int zvm_deserialize(struct z_vm *vm, const uint8_t *buf, uint32_t len)
     {
         uint32_t pc = g32(&p);
         uint32_t rng = g32(&p);
+        const uint8_t *frames_p;
+        uint32_t prev_base = 0u;
         sp = g32(&p);
         nframes = g32(&p);
         dyn = g32(&p);
         if (sp > Z_STACK_WORDS || nframes == 0u || nframes > Z_MAX_FRAMES
-            || dyn > vm->m.mem_size) {
+            || dyn > ZVM_DYN_MAX || dyn > vm->m.static_base
+            || dyn > vm->m.mem_size || pc >= vm->m.mem_size) {
             return -1;
         }
         /* conservative frame-size bound: full fixed slots, no trust */
-        if (len < (uint32_t)(p - min) + 24u
-            + nframes * 40u + sp * 2u + dyn) {
+        if (len - ZVM_SAVE_HDR_LEN < nframes * 40u + sp * 2u + dyn) {
             return -1;
+        }
+        /* Read-only validation pass so a malformed save never leaves VM
+         * frames partially overwritten. */
+        frames_p = p;
+        for (i = 0; i < nframes; i++) {
+            const uint8_t *fp = frames_p + i * 40u;
+            uint32_t resume_pc = g32(&fp);
+            uint32_t base_sp = g32(&fp);
+            uint8_t nlocals = *fp++;
+            if (nlocals > Z_MAX_LOCALS || base_sp > sp
+                || resume_pc >= vm->m.mem_size
+                || (i > 0u && base_sp < prev_base)) {
+                return -1;
+            }
+            prev_base = base_sp;
         }
         for (i = 0; i < nframes; i++) {
             struct z_frame *f = &vm->frames[i];
@@ -164,13 +181,6 @@ int zvm_deserialize(struct z_vm *vm, const uint8_t *buf, uint32_t len)
             f->base_sp = g32(&p);
             f->nlocals = *p++;
             f->pending_dest = *p++;
-            /* Each frame's stack base within the restored stack, and no
-             * lower than its caller's: a return sets sp to it, and the
-             * pop that follows indexes stack[] with no other check. */
-            if (f->nlocals > Z_MAX_LOCALS || f->base_sp > sp
-                || (i > 0u && f->base_sp < vm->frames[i - 1u].base_sp)) {
-                return -1;
-            }
             for (l = 0; l < Z_MAX_LOCALS; l++) {
                 f->locals[l] = g16(&p);
             }
@@ -182,7 +192,7 @@ int zvm_deserialize(struct z_vm *vm, const uint8_t *buf, uint32_t len)
             vm->m.mem[i] = *p++;
         }
         vm->pc = pc;
-        vm->rng_state = rng;
+        vm->rng_state = rng ? rng : 0x12345678u;
         vm->sp = sp;
         vm->nframes = nframes;
         vm->stop_reason = ZVM_OK;

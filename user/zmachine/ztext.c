@@ -5,7 +5,7 @@
  */
 #include "ztext.h"
 
-#define ZTEXT_ABBREV_MAX_DEPTH 8u
+#define ZTEXT_ABBREV_MAX_DEPTH 1u
 
 /* Default A2 (punctuation) alphabet, Versions 2-3 (frotz parity). */
 static const char z_alph_a2[] =
@@ -56,6 +56,9 @@ static void z_decode_text(struct z_vm *vm, uint32_t addr, unsigned depth)
     int pending_shift = 0;
 
     for (;;) {
+        if (addr + 1u >= vm->m.mem_size) {
+            break;
+        }
         uint16_t code = z_read_word(&vm->m, addr);
         int sh;
 

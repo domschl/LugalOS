@@ -51,8 +51,14 @@ static inline unsigned math_ttf_cov(const uint8_t *row, int col) {
 }
 #endif
 
-int latex_layout(math_box_t *b, int base_scale) {
-    if (!b) return 0;
+static int16_t math_clamp_i16(int32_t v) {
+    if (v > 16384) return 16384;
+    if (v < -16384) return -16384;
+    return (int16_t)v;
+}
+
+static int latex_layout_depth(math_box_t *b, int base_scale, int depth) {
+    if (!b || depth > MATH_MAX_DEPTH + 8) return 0;
     if (base_scale <= 0) base_scale = 1;
     b->scale = (uint8_t)base_scale;
 
@@ -179,7 +185,7 @@ int latex_layout(math_box_t *b, int base_scale) {
 
         math_box_t *child = b->u.list.head;
         while (child) {
-            latex_layout(child, base_scale);
+            latex_layout_depth(child, base_scale, depth + 1);
             child->x = cur_x;
             child->y = 0;
             cur_x = (int16_t)(cur_x + child->w);
@@ -196,8 +202,8 @@ int latex_layout(math_box_t *b, int base_scale) {
     case MATH_BOX_FRAC: {
         math_box_t *num = b->u.frac.num;
         math_box_t *den = b->u.frac.den;
-        latex_layout(num, base_scale);
-        latex_layout(den, base_scale);
+        latex_layout_depth(num, base_scale, depth + 1);
+        latex_layout_depth(den, base_scale, depth + 1);
 
         int16_t pad = (int16_t)(2 * base_scale);
         int16_t content_w = (num && den) ? ((num->w > den->w) ? num->w : den->w) :
@@ -223,7 +229,7 @@ int latex_layout(math_box_t *b, int base_scale) {
 
     case MATH_BOX_RADICAL: {
         math_box_t *body = b->u.radical.body;
-        latex_layout(body, base_scale);
+        latex_layout_depth(body, base_scale, depth + 1);
 
         int16_t surd_w = (int16_t)(9 * base_scale);
         int16_t pad = (int16_t)(2 * base_scale);
@@ -246,7 +252,7 @@ int latex_layout(math_box_t *b, int base_scale) {
         math_box_t *sup = b->u.script.sup;
         math_box_t *sub = b->u.script.sub;
 
-        latex_layout(nuc, base_scale);
+        latex_layout_depth(nuc, base_scale, depth + 1);
         if (nuc) {
             nuc->x = 0;
             nuc->y = 0;
@@ -258,7 +264,7 @@ int latex_layout(math_box_t *b, int base_scale) {
         int16_t sub_w = 0;
 
         if (sup) {
-            latex_layout(sup, base_scale);
+            latex_layout_depth(sup, base_scale, depth + 1);
             sup->x = nuc ? nuc->w : 0;
             int16_t shift = (int16_t)(nuc ? ((nuc->h * 45) / 100) : (4 * base_scale));
             if (shift < 3 * base_scale) shift = (int16_t)(3 * base_scale);
@@ -267,7 +273,7 @@ int latex_layout(math_box_t *b, int base_scale) {
             if (sup->y + sup->h > b->h) b->h = (int16_t)(sup->y + sup->h);
         }
         if (sub) {
-            latex_layout(sub, base_scale);
+            latex_layout_depth(sub, base_scale, depth + 1);
             sub->x = nuc ? nuc->w : 0;
             int16_t shift = (int16_t)(nuc ? ((nuc->d * 50) / 100 + 2 * base_scale) : (2 * base_scale));
             sub->y = (int16_t)(-shift);
@@ -292,8 +298,8 @@ int latex_layout(math_box_t *b, int base_scale) {
         math_box_t *sub = b->u.bigop.sub;
 
         if (b->style == STYLE_DISPLAY && b->u.bigop.op != BIGOP_INT) {
-            latex_layout(sup, base_scale);
-            latex_layout(sub, base_scale);
+            latex_layout_depth(sup, base_scale, depth + 1);
+            latex_layout_depth(sub, base_scale, depth + 1);
 
             int16_t max_w = op_w;
             if (sup && sup->w > max_w) max_w = sup->w;
@@ -312,8 +318,8 @@ int latex_layout(math_box_t *b, int base_scale) {
             b->d = (sub) ? (int16_t)(-sub->y + sub->d) : op_d;
         } else {
             /* Integrals and text-style bigops: limits to the right of the operator */
-            latex_layout(sup, base_scale);
-            latex_layout(sub, base_scale);
+            latex_layout_depth(sup, base_scale, depth + 1);
+            latex_layout_depth(sub, base_scale, depth + 1);
             if (sup) {
                 sup->x = (int16_t)(op_w + base_scale);
                 sup->y = (int16_t)((op_h * 55) / 100);
@@ -347,40 +353,42 @@ int latex_layout(math_box_t *b, int base_scale) {
     }
 
     case MATH_BOX_MATRIX: {
-        int16_t total_w = 0;
-        int16_t total_h = 0;
+        uint8_t rows = b->u.matrix.rows > MATH_MATRIX_MAX_ROWS ? MATH_MATRIX_MAX_ROWS : b->u.matrix.rows;
+        uint8_t cols = b->u.matrix.cols > MATH_MATRIX_MAX_COLS ? MATH_MATRIX_MAX_COLS : b->u.matrix.cols;
+        int32_t total_w = 0;
+        int32_t total_h = 0;
         int16_t gap = (int16_t)(8 * base_scale);
         int16_t row_gap = (int16_t)(4 * base_scale);
         int16_t lpad = (b->u.matrix.left_delim != DELIM_NONE) ? (int16_t)(8 * base_scale) : (int16_t)(2 * base_scale);
         int16_t rpad = (b->u.matrix.right_delim != DELIM_NONE) ? (int16_t)(8 * base_scale) : (int16_t)(2 * base_scale);
 
-        for (uint8_t r = 0; r < b->u.matrix.rows; r++) {
+        for (uint8_t r = 0; r < rows; r++) {
             b->u.matrix.row_h[r] = (int16_t)(12 * base_scale);
             b->u.matrix.row_d[r] = (int16_t)(4 * base_scale);
         }
 
-        for (uint8_t c = 0; c < b->u.matrix.cols; c++) {
+        for (uint8_t c = 0; c < cols; c++) {
             b->u.matrix.col_w[c] = (int16_t)(8 * base_scale);
-            for (uint8_t r = 0; r < b->u.matrix.rows; r++) {
+            for (uint8_t r = 0; r < rows; r++) {
                 math_box_t *cell = b->u.matrix.cells ? b->u.matrix.cells[r * MATH_MATRIX_MAX_COLS + c] : NULL;
                 if (cell) {
-                    latex_layout(cell, base_scale);
+                    latex_layout_depth(cell, base_scale, depth + 1);
                     if (cell->w > b->u.matrix.col_w[c]) b->u.matrix.col_w[c] = cell->w;
                     if (cell->h > b->u.matrix.row_h[r]) b->u.matrix.row_h[r] = cell->h;
                     if (cell->d > b->u.matrix.row_d[r]) b->u.matrix.row_d[r] = cell->d;
                 }
             }
-            total_w = (int16_t)(total_w + b->u.matrix.col_w[c]);
-            if (c > 0) total_w = (int16_t)(total_w + gap);
+            total_w += b->u.matrix.col_w[c];
+            if (c > 0) total_w += gap;
         }
 
-        for (uint8_t r = 0; r < b->u.matrix.rows; r++) {
-            total_h = (int16_t)(total_h + b->u.matrix.row_h[r] + b->u.matrix.row_d[r] + row_gap);
+        for (uint8_t r = 0; r < rows; r++) {
+            total_h += b->u.matrix.row_h[r] + b->u.matrix.row_d[r] + row_gap;
         }
 
-        b->w = (int16_t)(total_w + lpad + rpad);
-        b->h = (int16_t)(total_h / 2 + 2 * base_scale);
-        b->d = (int16_t)(total_h / 2 - 2 * base_scale);
+        b->w = math_clamp_i16(total_w + lpad + rpad);
+        b->h = math_clamp_i16(total_h / 2 + 2 * base_scale);
+        b->d = math_clamp_i16(total_h / 2 - 2 * base_scale);
         if (b->d < 0) b->d = 0;
         break;
     }
@@ -392,7 +400,14 @@ int latex_layout(math_box_t *b, int base_scale) {
         break;
     }
 
+    b->w = math_clamp_i16(b->w);
+    b->h = math_clamp_i16(b->h);
+    b->d = math_clamp_i16(b->d);
     return (int)b->w;
+}
+
+int latex_layout(math_box_t *b, int base_scale) {
+    return latex_layout_depth(b, base_scale, 0);
 }
 
 /* --- Canvas 1-bpp Bilevel Renderer --- */
@@ -458,11 +473,14 @@ static void draw_line_gray8(uint8_t *fb, uint32_t stride, int clip_w, int clip_h
             int32_t dot = rx * dx + ry * dy;
             int32_t dist_q4;
             if (dot <= 0) {
-                dist_q4 = (int32_t)math_isqrt32((uint32_t)(rx * rx + ry * ry) * 256u);
+                uint64_t d2 = ((uint64_t)(int64_t)rx * (uint64_t)(int64_t)rx +
+                               (uint64_t)(int64_t)ry * (uint64_t)(int64_t)ry) * 256ull;
+                dist_q4 = (int32_t)math_isqrt32(d2 > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)d2);
             } else if ((uint32_t)dot >= len2) {
-                int32_t ex = px - x1;
-                int32_t ey = py - y1;
-                dist_q4 = (int32_t)math_isqrt32((uint32_t)(ex * ex + ey * ey) * 256u);
+                int64_t ex = (int64_t)px - x1;
+                int64_t ey = (int64_t)py - y1;
+                uint64_t d2 = ((uint64_t)(ex * ex) + (uint64_t)(ey * ey)) * 256ull;
+                dist_q4 = (int32_t)math_isqrt32(d2 > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)d2);
             } else {
                 int32_t cross = rx * dy - ry * dx;
                 if (cross < 0) cross = -cross;
@@ -513,6 +531,7 @@ static void draw_line_rgb565(uint16_t *fb, uint32_t stride_pixels, int clip_w, i
 
 static void render_serif_scaled_canvas1(const canvas1_t *c, int abs_x, int abs_y, char ch,
                                         int dst_w, int dst_h, int base_offset, bool italic) {
+    if (dst_w <= 0 || dst_h <= 0) return;
     uint8_t src_w = font_serif_char_width(ch);
     const uint16_t *g = font_serif_get_glyph(ch);
     int top_y = abs_y - base_offset;
@@ -603,6 +622,7 @@ static void render_noto_serif_scaled_gray8(uint8_t *fb, uint32_t stride, int cli
 static void render_serif_scaled_gray8(uint8_t *fb, uint32_t stride, int clip_w, int clip_h,
                                       int abs_x, int abs_y, char ch, uint8_t fg, uint8_t bg,
                                       int dst_w, int dst_h, int base_offset, bool italic) {
+    if (dst_w <= 0 || dst_h <= 0) return;
     uint8_t src_w = font_serif_char_width(ch);
     const uint8_t *g_aa = font_serif_get_aa_glyph(ch);
     int delta = (int)fg - (int)bg;
@@ -651,6 +671,7 @@ static void render_serif_scaled_gray8(uint8_t *fb, uint32_t stride, int clip_w, 
 static void render_serif_scaled_rgb565(uint16_t *fb, uint32_t stride_pixels, int clip_w, int clip_h,
                                        int abs_x, int abs_y, char ch, uint16_t fg, uint16_t bg,
                                        int dst_w, int dst_h, int base_offset, bool italic) {
+    if (dst_w <= 0 || dst_h <= 0) return;
     uint8_t src_w = font_serif_char_width(ch);
     const uint8_t *g_aa = font_serif_get_aa_glyph(ch);
     int top_y = abs_y - base_offset;
@@ -713,6 +734,7 @@ static void render_serif_scaled_rgb565(uint16_t *fb, uint32_t stride_pixels, int
 static void render_glyph_scaled_1bpp(const canvas1_t *c, int abs_x, int abs_y,
                                      const uint16_t *rows, int src_w, int src_h,
                                      int dst_w, int dst_h, int bearing_y_scaled) {
+    if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return;
     int top_y = abs_y - bearing_y_scaled;
     for (int dy = 0; dy < dst_h; dy++) {
         int py = top_y + dy;
@@ -754,6 +776,7 @@ static void render_1bpp_bilinear_gray8(uint8_t *fb, uint32_t stride, int clip_w,
                                        int src_w, int src_h, int scale, uint8_t fg) {
     int dst_w = src_w * scale;
     int dst_h = src_h * scale;
+    if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return;
     for (int dy = 0; dy < dst_h; dy++) {
         int py = gy + dy;
         if (py < 0 || py >= clip_h) continue;
@@ -795,6 +818,7 @@ static void render_glyph_scaled_gray8(uint8_t *fb, uint32_t stride, int clip_w, 
                                       int abs_x, int abs_y, const uint16_t *rows,
                                       int src_w, int src_h, int dst_w, int dst_h,
                                       int bearing_y_scaled, uint8_t fg) {
+    if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return;
     int top_y = abs_y - bearing_y_scaled;
     for (int dy = 0; dy < dst_h; dy++) {
         int py = top_y + dy;
@@ -835,6 +859,7 @@ static void render_glyph_scaled_rgb565(uint16_t *fb, uint32_t stride_pixels, int
                                        int abs_x, int abs_y, const uint16_t *rows,
                                        int src_w, int src_h, int dst_w, int dst_h,
                                        int bearing_y_scaled, uint16_t fg) {
+    if (dst_w <= 0 || dst_h <= 0 || src_w <= 0 || src_h <= 0) return;
     int top_y = abs_y - bearing_y_scaled;
     for (int dy = 0; dy < dst_h; dy++) {
         int py = top_y + dy;
@@ -888,10 +913,10 @@ static void render_glyph_1bpp(const canvas1_t *c, int px, int py,
     }
 }
 
-void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
-                          const canvas1_t *c, uint8_t fg) {
+static void latex_render_canvas1_depth(const math_box_t *b, int origin_x, int baseline_y,
+                                       const canvas1_t *c, uint8_t fg, int depth) {
     (void)fg;
-    if (!b || !c) return;
+    if (!b || !c || depth > MATH_MAX_DEPTH + 8) return;
 
     int abs_x = origin_x + b->x;
     int abs_y = baseline_y - b->y;
@@ -980,15 +1005,15 @@ void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
     case MATH_BOX_HLIST: {
         const math_box_t *child = b->u.list.head;
         while (child) {
-            latex_render_canvas1(child, abs_x, abs_y, c, fg);
+            latex_render_canvas1_depth(child, abs_x, abs_y, c, fg, depth + 1);
             child = child->next;
         }
         break;
     }
 
     case MATH_BOX_FRAC: {
-        if (b->u.frac.num) latex_render_canvas1(b->u.frac.num, abs_x, abs_y, c, fg);
-        if (b->u.frac.den) latex_render_canvas1(b->u.frac.den, abs_x, abs_y, c, fg);
+        if (b->u.frac.num) latex_render_canvas1_depth(b->u.frac.num, abs_x, abs_y, c, fg, depth + 1);
+        if (b->u.frac.den) latex_render_canvas1_depth(b->u.frac.den, abs_x, abs_y, c, fg, depth + 1);
 
         /* Draw fraction rule bar */
         if (b->u.frac.has_bar) {
@@ -1005,7 +1030,7 @@ void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
     case MATH_BOX_RADICAL: {
         int scale = (b->scale > 0) ? b->scale : 1;
         if (b->u.radical.body) {
-            latex_render_canvas1(b->u.radical.body, abs_x, abs_y, c, fg);
+            latex_render_canvas1_depth(b->u.radical.body, abs_x, abs_y, c, fg, depth + 1);
         }
         int top_y = abs_y - b->h;
         int bot_y = abs_y + b->d;
@@ -1027,9 +1052,9 @@ void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
     }
 
     case MATH_BOX_SCRIPT: {
-        if (b->u.script.nucleus) latex_render_canvas1(b->u.script.nucleus, abs_x, abs_y, c, fg);
-        if (b->u.script.sup) latex_render_canvas1(b->u.script.sup, abs_x, abs_y, c, fg);
-        if (b->u.script.sub) latex_render_canvas1(b->u.script.sub, abs_x, abs_y, c, fg);
+        if (b->u.script.nucleus) latex_render_canvas1_depth(b->u.script.nucleus, abs_x, abs_y, c, fg, depth + 1);
+        if (b->u.script.sup) latex_render_canvas1_depth(b->u.script.sup, abs_x, abs_y, c, fg, depth + 1);
+        if (b->u.script.sub) latex_render_canvas1_depth(b->u.script.sub, abs_x, abs_y, c, fg, depth + 1);
         break;
     }
 
@@ -1041,8 +1066,8 @@ void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
         if (g && g->rows) {
             render_glyph_1bpp(c, abs_x, abs_y - g->bearing_y * scale, g->rows, g->w, g->h, scale);
         }
-        if (b->u.bigop.sup) latex_render_canvas1(b->u.bigop.sup, abs_x, abs_y, c, fg);
-        if (b->u.bigop.sub) latex_render_canvas1(b->u.bigop.sub, abs_x, abs_y, c, fg);
+        if (b->u.bigop.sup) latex_render_canvas1_depth(b->u.bigop.sup, abs_x, abs_y, c, fg, depth + 1);
+        if (b->u.bigop.sub) latex_render_canvas1_depth(b->u.bigop.sub, abs_x, abs_y, c, fg, depth + 1);
         break;
     }
 
@@ -1064,16 +1089,18 @@ void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
         int row_gap = 4 * scale;
         int lpad = (b->u.matrix.left_delim != DELIM_NONE) ? 8 * scale : 2 * scale;
         int cur_x = abs_x + lpad;
-        for (uint8_t col = 0; col < b->u.matrix.cols; col++) {
+        uint8_t cols = b->u.matrix.cols > MATH_MATRIX_MAX_COLS ? MATH_MATRIX_MAX_COLS : b->u.matrix.cols;
+        uint8_t rows = b->u.matrix.rows > MATH_MATRIX_MAX_ROWS ? MATH_MATRIX_MAX_ROWS : b->u.matrix.rows;
+        for (uint8_t col = 0; col < cols; col++) {
             int cur_y = abs_y - b->h;
-            for (uint8_t row = 0; row < b->u.matrix.rows; row++) {
+            for (uint8_t row = 0; row < rows; row++) {
                 const math_box_t *cell = b->u.matrix.cells ? b->u.matrix.cells[row * MATH_MATRIX_MAX_COLS + col] : NULL;
                 if (cell) {
                     int cx = cur_x;
                     uint8_t align = b->u.matrix.col_align[col];
                     if (align == MATH_ALIGN_CENTER) cx += (b->u.matrix.col_w[col] - cell->w) / 2;
                     else if (align == MATH_ALIGN_RIGHT) cx += (b->u.matrix.col_w[col] - cell->w);
-                    latex_render_canvas1(cell, cx, cur_y + b->u.matrix.row_h[row], c, fg);
+                    latex_render_canvas1_depth(cell, cx, cur_y + b->u.matrix.row_h[row], c, fg, depth + 1);
                 }
                 cur_y += b->u.matrix.row_h[row] + b->u.matrix.row_d[row] + row_gap;
             }
@@ -1087,13 +1114,18 @@ void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
     }
 }
 
+void latex_render_canvas1(const math_box_t *b, int origin_x, int baseline_y,
+                          const canvas1_t *c, uint8_t fg) {
+    latex_render_canvas1_depth(b, origin_x, baseline_y, c, fg, 0);
+}
+
 /* --- Gray8 & RGB565 Framebuffer Renderers --- */
 
-void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
-                        uint8_t *fb, uint32_t stride, int clip_w, int clip_h,
-                        uint8_t fg, uint8_t bg) {
+static void latex_render_gray8_depth(const math_box_t *b, int origin_x, int baseline_y,
+                                     uint8_t *fb, uint32_t stride, int clip_w, int clip_h,
+                                     uint8_t fg, uint8_t bg, int depth) {
     (void)bg;
-    if (!b || !fb || clip_w <= 0 || clip_h <= 0) return;
+    if (!b || !fb || clip_w <= 0 || clip_h <= 0 || depth > MATH_MAX_DEPTH + 8) return;
 
     int abs_x = origin_x + b->x;
     int abs_y = baseline_y - b->y;
@@ -1249,15 +1281,15 @@ void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
     case MATH_BOX_HLIST: {
         const math_box_t *child = b->u.list.head;
         while (child) {
-            latex_render_gray8(child, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
+            latex_render_gray8_depth(child, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
             child = child->next;
         }
         return;
     }
 
     case MATH_BOX_FRAC: {
-        if (b->u.frac.num) latex_render_gray8(b->u.frac.num, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
-        if (b->u.frac.den) latex_render_gray8(b->u.frac.den, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
+        if (b->u.frac.num) latex_render_gray8_depth(b->u.frac.num, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.frac.den) latex_render_gray8_depth(b->u.frac.den, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
         if (b->u.frac.has_bar) {
             int scale = (b->scale > 0) ? b->scale : 1;
             int axis = font_math_axis_height((math_style_t)b->style) * scale;
@@ -1276,7 +1308,7 @@ void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
 
     case MATH_BOX_RADICAL: {
         int scale = (b->scale > 0) ? b->scale : 1;
-        if (b->u.radical.body) latex_render_gray8(b->u.radical.body, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
+        if (b->u.radical.body) latex_render_gray8_depth(b->u.radical.body, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
         int top_y = abs_y - b->h;
         int bot_y = abs_y + b->d;
         int mid_y = bot_y - (b->h + b->d) / 3;
@@ -1307,9 +1339,9 @@ void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
     }
 
     case MATH_BOX_SCRIPT: {
-        if (b->u.script.nucleus) latex_render_gray8(b->u.script.nucleus, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
-        if (b->u.script.sup) latex_render_gray8(b->u.script.sup, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
-        if (b->u.script.sub) latex_render_gray8(b->u.script.sub, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
+        if (b->u.script.nucleus) latex_render_gray8_depth(b->u.script.nucleus, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.script.sup) latex_render_gray8_depth(b->u.script.sup, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.script.sub) latex_render_gray8_depth(b->u.script.sub, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
         return;
     }
 
@@ -1344,8 +1376,8 @@ void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
                 }
             }
         }
-        if (b->u.bigop.sup) latex_render_gray8(b->u.bigop.sup, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
-        if (b->u.bigop.sub) latex_render_gray8(b->u.bigop.sub, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg);
+        if (b->u.bigop.sup) latex_render_gray8_depth(b->u.bigop.sup, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.bigop.sub) latex_render_gray8_depth(b->u.bigop.sub, abs_x, abs_y, fb, stride, clip_w, clip_h, fg, bg, depth + 1);
         return;
     }
 
@@ -1409,16 +1441,18 @@ void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
         }
 
         int cur_x = abs_x + lpad;
-        for (uint8_t col = 0; col < b->u.matrix.cols; col++) {
+        uint8_t cols = b->u.matrix.cols > MATH_MATRIX_MAX_COLS ? MATH_MATRIX_MAX_COLS : b->u.matrix.cols;
+        uint8_t rows = b->u.matrix.rows > MATH_MATRIX_MAX_ROWS ? MATH_MATRIX_MAX_ROWS : b->u.matrix.rows;
+        for (uint8_t col = 0; col < cols; col++) {
             int cur_y = top;
-            for (uint8_t row = 0; row < b->u.matrix.rows; row++) {
+            for (uint8_t row = 0; row < rows; row++) {
                 const math_box_t *cell = b->u.matrix.cells ? b->u.matrix.cells[row * MATH_MATRIX_MAX_COLS + col] : NULL;
                 if (cell) {
                     int cx = cur_x;
                     uint8_t align = b->u.matrix.col_align[col];
                     if (align == MATH_ALIGN_CENTER) cx += (b->u.matrix.col_w[col] - cell->w) / 2;
                     else if (align == MATH_ALIGN_RIGHT) cx += (b->u.matrix.col_w[col] - cell->w);
-                    latex_render_gray8(cell, cx, cur_y + b->u.matrix.row_h[row], fb, stride, clip_w, clip_h, fg, bg);
+                    latex_render_gray8_depth(cell, cx, cur_y + b->u.matrix.row_h[row], fb, stride, clip_w, clip_h, fg, bg, depth + 1);
                 }
                 cur_y += b->u.matrix.row_h[row] + b->u.matrix.row_d[row] + row_gap;
             }
@@ -1432,11 +1466,17 @@ void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
     }
 }
 
-void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
-                         uint16_t *fb, uint32_t stride_pixels, int clip_w, int clip_h,
-                         uint16_t fg, uint16_t bg) {
+void latex_render_gray8(const math_box_t *b, int origin_x, int baseline_y,
+                        uint8_t *fb, uint32_t stride, int clip_w, int clip_h,
+                        uint8_t fg, uint8_t bg) {
+    latex_render_gray8_depth(b, origin_x, baseline_y, fb, stride, clip_w, clip_h, fg, bg, 0);
+}
+
+static void latex_render_rgb565_depth(const math_box_t *b, int origin_x, int baseline_y,
+                                      uint16_t *fb, uint32_t stride_pixels, int clip_w, int clip_h,
+                                      uint16_t fg, uint16_t bg, int depth) {
     (void)bg;
-    if (!b || !fb || clip_w <= 0 || clip_h <= 0) return;
+    if (!b || !fb || clip_w <= 0 || clip_h <= 0 || depth > MATH_MAX_DEPTH + 8) return;
 
     int abs_x = origin_x + b->x;
     int abs_y = baseline_y - b->y;
@@ -1582,15 +1622,15 @@ void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
     case MATH_BOX_HLIST: {
         const math_box_t *child = b->u.list.head;
         while (child) {
-            latex_render_rgb565(child, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
+            latex_render_rgb565_depth(child, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
             child = child->next;
         }
         return;
     }
 
     case MATH_BOX_FRAC: {
-        if (b->u.frac.num) latex_render_rgb565(b->u.frac.num, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
-        if (b->u.frac.den) latex_render_rgb565(b->u.frac.den, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
+        if (b->u.frac.num) latex_render_rgb565_depth(b->u.frac.num, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.frac.den) latex_render_rgb565_depth(b->u.frac.den, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
         if (b->u.frac.has_bar) {
             int scale = (b->scale > 0) ? b->scale : 1;
             int axis = font_math_axis_height((math_style_t)b->style) * scale;
@@ -1609,7 +1649,7 @@ void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
 
     case MATH_BOX_RADICAL: {
         int scale = (b->scale > 0) ? b->scale : 1;
-        if (b->u.radical.body) latex_render_rgb565(b->u.radical.body, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
+        if (b->u.radical.body) latex_render_rgb565_depth(b->u.radical.body, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
         int top_y = abs_y - b->h;
         int bot_y = abs_y + b->d;
         int mid_y = bot_y - (b->h + b->d) / 3;
@@ -1640,9 +1680,9 @@ void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
     }
 
     case MATH_BOX_SCRIPT: {
-        if (b->u.script.nucleus) latex_render_rgb565(b->u.script.nucleus, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
-        if (b->u.script.sup) latex_render_rgb565(b->u.script.sup, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
-        if (b->u.script.sub) latex_render_rgb565(b->u.script.sub, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
+        if (b->u.script.nucleus) latex_render_rgb565_depth(b->u.script.nucleus, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.script.sup) latex_render_rgb565_depth(b->u.script.sup, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.script.sub) latex_render_rgb565_depth(b->u.script.sub, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
         return;
     }
 
@@ -1671,8 +1711,8 @@ void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
                 }
             }
         }
-        if (b->u.bigop.sup) latex_render_rgb565(b->u.bigop.sup, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
-        if (b->u.bigop.sub) latex_render_rgb565(b->u.bigop.sub, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg);
+        if (b->u.bigop.sup) latex_render_rgb565_depth(b->u.bigop.sup, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
+        if (b->u.bigop.sub) latex_render_rgb565_depth(b->u.bigop.sub, abs_x, abs_y, fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
         return;
     }
 
@@ -1736,16 +1776,18 @@ void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
         }
 
         int cur_x = abs_x + lpad;
-        for (uint8_t col = 0; col < b->u.matrix.cols; col++) {
+        uint8_t cols = b->u.matrix.cols > MATH_MATRIX_MAX_COLS ? MATH_MATRIX_MAX_COLS : b->u.matrix.cols;
+        uint8_t rows = b->u.matrix.rows > MATH_MATRIX_MAX_ROWS ? MATH_MATRIX_MAX_ROWS : b->u.matrix.rows;
+        for (uint8_t col = 0; col < cols; col++) {
             int cur_y = top;
-            for (uint8_t row = 0; row < b->u.matrix.rows; row++) {
+            for (uint8_t row = 0; row < rows; row++) {
                 const math_box_t *cell = b->u.matrix.cells ? b->u.matrix.cells[row * MATH_MATRIX_MAX_COLS + col] : NULL;
                 if (cell) {
                     int cx = cur_x;
                     uint8_t align = b->u.matrix.col_align[col];
                     if (align == MATH_ALIGN_CENTER) cx += (b->u.matrix.col_w[col] - cell->w) / 2;
                     else if (align == MATH_ALIGN_RIGHT) cx += (b->u.matrix.col_w[col] - cell->w);
-                    latex_render_rgb565(cell, cx, cur_y + b->u.matrix.row_h[row], fb, stride_pixels, clip_w, clip_h, fg, bg);
+                    latex_render_rgb565_depth(cell, cx, cur_y + b->u.matrix.row_h[row], fb, stride_pixels, clip_w, clip_h, fg, bg, depth + 1);
                 }
                 cur_y += b->u.matrix.row_h[row] + b->u.matrix.row_d[row] + row_gap;
             }
@@ -1757,4 +1799,10 @@ void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
     default:
         break;
     }
+}
+
+void latex_render_rgb565(const math_box_t *b, int origin_x, int baseline_y,
+                         uint16_t *fb, uint32_t stride_pixels, int clip_w, int clip_h,
+                         uint16_t fg, uint16_t bg) {
+    latex_render_rgb565_depth(b, origin_x, baseline_y, fb, stride_pixels, clip_w, clip_h, fg, bg, 0);
 }

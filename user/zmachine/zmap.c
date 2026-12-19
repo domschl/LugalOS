@@ -106,7 +106,7 @@ static void canvas_text(int x, int y, int color, const char *text)
 
 static void canvas_invert(int x, int y, int w, int h)
 {
-    uint8_t req[11], reply[SCREEN_REPLY_LEN];
+    uint8_t req[11] = {0}, reply[SCREEN_REPLY_LEN];
     req[0] = 'i';
     put16(req + 1, x);
     put16(req + 3, y);
@@ -639,8 +639,8 @@ int zmap_load(struct zmap_state *s, const char *path)
         return -1;
     }
     s->zoom_mode = (zoom != 0u);
-    s->room_count = rc;
-    s->edge_count = ec;
+    s->room_count = 0;
+    s->edge_count = 0;
     s->current_room = cur;
     s->last_room = last;
     s->last_dir = ldir;
@@ -670,6 +670,8 @@ int zmap_load(struct zmap_state *s, const char *path)
         s->edges[i].to_obj = g16(&p);
         s->edges[i].dir = *p++;
     }
+    s->room_count = rc;
+    s->edge_count = ec;
     fclose(f);
     return 0;
 #else
@@ -701,8 +703,8 @@ int zmap_load(struct zmap_state *s, const char *path)
         return -1;
     }
     s->zoom_mode = (zoom != 0u);
-    s->room_count = rc;
-    s->edge_count = ec;
+    s->room_count = 0;
+    s->edge_count = 0;
     s->current_room = cur;
     s->last_room = last;
     s->last_dir = ldir;
@@ -734,6 +736,8 @@ int zmap_load(struct zmap_state *s, const char *path)
         s->edges[i].to_obj = g16(&p);
         s->edges[i].dir = *p++;
     }
+    s->room_count = rc;
+    s->edge_count = ec;
     vfs_close(fd);
     return 0;
 #endif

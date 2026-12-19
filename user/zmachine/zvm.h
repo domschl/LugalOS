@@ -27,9 +27,10 @@
 #define Z_MAX_LOCALS    15      /* v3 limit */
 
 /* save image bounds (see zsave.c); zork1 needs dyn $2c12 */
-#define ZVM_DYN_MAX     0x8000u
-#define ZVM_SAVEBUF_MAX (24u + (Z_MAX_FRAMES * 40u) + (Z_STACK_WORDS * 2u) \
-                         + ZVM_DYN_MAX)
+#define ZVM_DYN_MAX      0x8000u
+#define ZVM_SAVE_HDR_LEN 34u
+#define ZVM_SAVEBUF_MAX  (ZVM_SAVE_HDR_LEN + (Z_MAX_FRAMES * 40u) \
+                          + (Z_STACK_WORDS * 2u) + ZVM_DYN_MAX)
 
 /* ------------------------------------------------------------------------
  * I/O callbacks.

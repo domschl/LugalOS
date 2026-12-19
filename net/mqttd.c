@@ -1,6 +1,7 @@
 #include "net/mqttd.h"
 #include "net/mqtt.h"
 #include "net/ip.h"
+#include "kernel/crypto.h"
 #include "kernel/identity.h"
 #include "kernel/printk.h"
 #include "kernel/console.h"
@@ -99,9 +100,18 @@ static const mqttd_rule_t g_default_rule = {
 
 static mqttd_source_state_t *find_source(const char *name);
 
+static bool topic_seg_valid(const char *s) {
+    if (!s || !*s) return false;
+    for (const char *p = s; *p; p++) {
+        uint8_t c = (uint8_t)*p;
+        if (c < 0x20u || c == '+' || c == '#') return false;
+    }
+    return true;
+}
+
 int mqttd_add_source(const char *name, mqttd_sample_fn fn, void *ctx,
                      uint8_t decimals, const mqttd_rule_t *rule) {
-    if (!name || !*name || !fn) return -1;
+    if (!topic_seg_valid(name) || !fn) return -1;
     if (g_src_count >= MQTTD_MAX_SOURCES) return -1;
     if (find_source(name)) return -1;   /* two sources, one topic: neither readable */
     mqttd_source_state_t *st = &g_src[g_src_count];
@@ -131,9 +141,10 @@ static mqttd_source_state_t *find_source(const char *name) {
 int mqttd_set_rule(const char *name, const mqttd_rule_t *rule) {
     mqttd_source_state_t *st = find_source(name);
     if (!st || !rule) return -1;
-    st->rule = *rule;
-    if (st->rule.alpha_shift > 12u) st->rule.alpha_shift = 12u;
-    if (st->rule.delta < 0) st->rule.delta = st->rule.delta == INT32_MIN ? INT32_MAX : -st->rule.delta;
+    mqttd_rule_t r = *rule;
+    if (r.alpha_shift > 12u) r.alpha_shift = 12u;
+    if (r.delta < 0) r.delta = r.delta == INT32_MIN ? INT32_MAX : -r.delta;
+    st->rule = r;
     /* The filter is re-primed rather than rescaled: acc is held scaled by the
      * *old* shift, and reinterpreting it under a new one would produce one
      * spectacularly wrong reading. */
@@ -257,16 +268,26 @@ static bool parse_i32_line(const char *p, int32_t *out) {
 static bool file_source_sample(int32_t *out, void *ctx) {
     const mqttd_file_src_t *fs = (const mqttd_file_src_t *)ctx;
     char buf[512];
-    int n = vfs_read(fs->path, buf, sizeof(buf));
+    int n = vfs_read(fs->path, buf, sizeof(buf) - 1u);
     if (n <= 0) return false;
-    buf[n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1] = '\0';
+    buf[n] = '\0';
+    if (n == (int)sizeof(buf) - 1) {
+        int end = n - 1;
+        while (end >= 0 && buf[end] != '\n') end--;
+        if (end < 0) return false;
+        buf[end] = '\0';
+    }
 
     const char *valid = kv_find(buf, "valid");
-    if (valid && strncmp(valid, "yes", 3) != 0) return false;
+    if (valid) {
+        if (strncmp(valid, "yes", 3) != 0) return false;
+        char term = valid[3];
+        if (term != '\0' && term != '\n' && term != '\r' && term != ' ') return false;
+    }
     if (fs->max_age_s) {
         int32_t age;
         const char *a = kv_find(buf, "age_s");
-        if (a && (!parse_i32_line(a, &age) || age > (int32_t)fs->max_age_s)) return false;
+        if (a && (!parse_i32_line(a, &age) || age < 0 || age > (int32_t)fs->max_age_s)) return false;
     }
     const char *v = kv_find(buf, fs->field);
     return v && parse_i32_line(v, out);
@@ -285,15 +306,15 @@ int mqttd_add_file_source(const char *name, const char *path, const char *field,
     for (uint32_t i = 0; i < MQTTD_MAX_FILE_SOURCES && !fs; i++)
         if (!g_file_src[i].in_use) fs = &g_file_src[i];
     if (!fs) return -1;
-    mqttd_file_src_t tmp;
-    memset(&tmp, 0, sizeof(tmp));
-    if (!copy_fits(tmp.name, sizeof(tmp.name), name) ||
-        !copy_fits(tmp.path, sizeof(tmp.path), path) ||
-        !copy_fits(tmp.field, sizeof(tmp.field), field))
+    if (!copy_fits(fs->name, sizeof(fs->name), name) ||
+        !copy_fits(fs->path, sizeof(fs->path), path) ||
+        !copy_fits(fs->field, sizeof(fs->field), field)) {
+        memset(fs, 0, sizeof(*fs));
         return -1;
-    tmp.max_age_s = max_age_s;
-    tmp.in_use = true;
-    *fs = tmp;
+    }
+    fs->max_age_s = max_age_s;
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    fs->in_use = true;
     if (mqttd_add_source(fs->name, file_source_sample, fs, decimals, rule) != 0) {
         fs->in_use = false;
         return -1;
@@ -302,6 +323,7 @@ int mqttd_add_file_source(const char *name, const char *path, const char *field,
 }
 
 void mqttd_clear_sources(void) {
+    if (g.running) return;
     g_src_count = 0;
     for (uint32_t i = 0; i < MQTTD_MAX_FILE_SOURCES; i++) g_file_src[i].in_use = false;
 }
@@ -367,13 +389,12 @@ static void sample_and_publish(void) {
         char value[MQTTD_VALUE_MAX];
         fmt_fixed(value, sizeof(value), st->filtered, st->decimals);
 
-        char topic[160];
+        char topic[MQTT_TOPIC_MAX + 1];
         topic_for(topic, sizeof(topic), st->name);
-        if (mqtt_publish(topic, value, (uint32_t)strlen(value), false) != 0) {
-            /* Left for the loop to notice: mqtt_publish() has already dropped
-             * the connection if the transport failed. Deliberately not marked
-             * as sent, so the value goes out on the next pass. */
-            return;
+        int prc = mqtt_publish(topic, value, (uint32_t)strlen(value), false);
+        if (prc != 0) {
+            if (mqtt_state() != MQTT_CONNECTED) return;
+            continue;
         }
         st->last_sent = st->filtered;
         st->last_sent_ms = now;
@@ -426,7 +447,9 @@ static void mqttd_body(void *arg) {
                            "every %u s, quietly from here.\n", BACKOFF_MAX_MS / 1000u);
                 }
                 attempts++;
-                task_sleep_ms(backoff_ms);
+                for (uint32_t slept = 0; slept < backoff_ms && !g.stop_requested; slept += TICK_MS) {
+                    task_sleep_ms(TICK_MS);
+                }
                 backoff_ms = (backoff_ms * 2u > BACKOFF_MAX_MS) ? BACKOFF_MAX_MS
                                                                 : backoff_ms * 2u;
                 continue;
@@ -457,12 +480,13 @@ static void mqttd_body(void *arg) {
         mqtt_disconnect();
     }
     printk("[mqttd] Stopped.\n");
+    crypto_wipe_bytes(g.password, sizeof(g.password));
     g.running = false;
     g.pid = -1;
 }
 
 static void copy_opt(char *dst, uint32_t cap, const char *src) {
-    dst[0] = '\0';
+    crypto_wipe_bytes(dst, cap);
     if (!src || !*src) return;
     strncpy(dst, src, cap - 1u);
     dst[cap - 1u] = '\0';
@@ -481,7 +505,8 @@ static void mqttd_configure(const mqttd_config_t *cfg) {
      * command line that is gone by the first reconnect. */
     copy_opt(g.username, sizeof(g.username), cfg->username);
     copy_opt(g.password, sizeof(g.password), cfg->password);
-    copy_opt(g.prefix, sizeof(g.prefix), cfg->prefix);
+    copy_opt(g.prefix, sizeof(g.prefix),
+             (cfg->prefix && topic_seg_valid(cfg->prefix)) ? cfg->prefix : NULL);
 
     g.stop_requested = false;
     g.published = g.skipped = g.connect_fails = 0;
@@ -490,7 +515,10 @@ static void mqttd_configure(const mqttd_config_t *cfg) {
 
 int mqttd_start(const mqttd_config_t *cfg) {
     if (!cfg) return -1;
-    if (g.running) mqttd_stop();
+    if (g.running) {
+        mqttd_stop();
+        if (g.running) return -1;
+    }
     mqttd_configure(cfg);
 
     g.pid = task_create_sized("mqttd", mqttd_body, NULL, MQTTD_STACK_PAGES);
@@ -556,11 +584,12 @@ static void mqttd_autostart_body(void *arg) {
     printk("[mqttd] A broker is on record (%u.%u.%u.%u) -- publishing to it.\n",
            m.broker[0], m.broker[1], m.broker[2], m.broker[3]);
     mqttd_configure(&cfg);
+    crypto_wipe_bytes(&m, sizeof(m));
     mqttd_body(NULL);
 }
 
 int mqttd_autostart(void) {
-    if (g.running) return g.pid;
+    if (g.running || g.pid >= 0) return g.pid;
     g.pid = task_create_sized("mqttd", mqttd_autostart_body, NULL, MQTTD_STACK_PAGES);
     if (g.pid < 0) printk("[mqttd] Could not start the autostart task.\n");
     return g.pid;
@@ -575,7 +604,7 @@ void mqttd_print_status(void) {
     uint64_t up = (time_get_ms() - g.started_ms) / 1000u;
     cprintf("mqttd: %u.%u.%u.%u:%u, sampling every %us, topics under %s/%s/\n",
             g.cfg.broker[0], g.cfg.broker[1], g.cfg.broker[2], g.cfg.broker[3],
-            g.cfg.port ? g.cfg.port : (unsigned)MQTT_DEFAULT_PORT,
+            g.cfg.port ? g.cfg.port : (unsigned)(g.cfg.tls ? MQTT_DEFAULT_TLS_PORT : MQTT_DEFAULT_PORT),
             g.cfg.sample_s ? g.cfg.sample_s : (unsigned)MQTTD_DEFAULT_SAMPLE_S,
             prefix(), node_name());
     cprintf("       up %lum%lus, %s, published %lu, skipped %lu, connect failures %lu\n",

@@ -18,10 +18,11 @@ void math_arena_init(math_arena_t *arena, void *buffer, size_t capacity) {
 }
 
 void *math_arena_alloc(math_arena_t *arena, size_t size) {
-    if (!arena || !arena->buf) return NULL;
-    /* 4-byte alignment */
-    size_t aligned = (size + 3) & ~3;
-    if (arena->used + aligned > arena->cap) return NULL;
+    if (!arena || !arena->buf || arena->used > arena->cap) return NULL;
+    const size_t align = sizeof(void *);
+    if (size > arena->cap - arena->used) return NULL;
+    size_t aligned = (size + align - 1u) & ~(align - 1u);
+    if (aligned < size || aligned > arena->cap - arena->used) return NULL;
     void *ptr = arena->buf + arena->used;
     arena->used += aligned;
     memset(ptr, 0, size);
@@ -284,6 +285,7 @@ typedef struct {
     math_token_t cur;
     math_arena_t *arena;
     math_style_t style;
+    uint8_t depth;
 } math_parser_t;
 
 static void parser_advance(math_parser_t *p) {
@@ -294,15 +296,21 @@ static math_box_t *parse_expr(math_parser_t *p, math_style_t style, bool stop_at
 static math_box_t *parse_atom(math_parser_t *p, math_style_t style);
 
 static math_box_t *parse_group_or_atom(math_parser_t *p, math_style_t style) {
+    if (p->depth >= MATH_MAX_DEPTH) return NULL;
     if (p->cur.type == TOK_LBRACE) {
+        p->depth++;
         parser_advance(p);
         math_box_t *sub = parse_expr(p, style, false);
         if (p->cur.type == TOK_RBRACE) {
             parser_advance(p);
         }
+        p->depth--;
         return sub;
     }
-    return parse_atom(p, style);
+    p->depth++;
+    math_box_t *atom = parse_atom(p, style);
+    p->depth--;
+    return atom;
 }
 
 static math_delim_t token_to_delim(const math_token_t *tok) {
@@ -330,17 +338,22 @@ static math_delim_t token_to_delim(const math_token_t *tok) {
     return DELIM_NONE;
 }
 
-static void apply_font_family(math_box_t *b, uint8_t fam) {
+static void apply_font_family_depth(math_box_t *b, uint8_t fam, int depth) {
+    if (depth > MATH_MAX_DEPTH) return;
     while (b) {
         if (b->type == MATH_BOX_CHAR) {
             b->u.ch.font_family = fam;
         } else if (b->type == MATH_BOX_HLIST) {
-            apply_font_family(b->u.list.head, fam);
+            apply_font_family_depth(b->u.list.head, fam, depth + 1);
         } else if (b->type == MATH_BOX_SCRIPT) {
-            apply_font_family(b->u.script.nucleus, fam);
+            apply_font_family_depth(b->u.script.nucleus, fam, depth + 1);
         }
         b = b->next;
     }
+}
+
+static void apply_font_family(math_box_t *b, uint8_t fam) {
+    apply_font_family_depth(b, fam, 0);
 }
 
 /* Parse raw {...} text preserving spaces (for \text, \textbf, \operatorname). */
@@ -405,6 +418,7 @@ static math_box_t *parse_raw_text_group(math_parser_t *p, math_style_t style,
 }
 
 static math_box_t *parse_atom(math_parser_t *p, math_style_t style) {
+    if (p->depth >= MATH_MAX_DEPTH) return NULL;
     if (p->cur.type == TOK_CHAR || p->cur.type == TOK_LPAREN || p->cur.type == TOK_RPAREN ||
         p->cur.type == TOK_LBRACKET || p->cur.type == TOK_RBRACKET || p->cur.type == TOK_BAR) {
         math_box_t *b = math_box_new(p->arena, MATH_BOX_CHAR, style);
@@ -532,6 +546,7 @@ static math_box_t *parse_atom(math_parser_t *p, math_style_t style) {
         for (int i = 0; named_fns[i]; i++) {
             if (strcmp(cmd, named_fns[i]) == 0) {
                 math_box_t *hlist = math_box_new(p->arena, MATH_BOX_HLIST, style);
+                if (!hlist) return NULL;
                 math_box_t *cur = NULL;
                 for (const char *s = cmd; *s; s++) {
                     math_box_t *ch = math_box_new(p->arena, MATH_BOX_CHAR, style);
@@ -625,16 +640,17 @@ static math_box_t *parse_atom(math_parser_t *p, math_style_t style) {
                 }
 
                 math_box_t *cell = parse_expr(p, style, false);
-                if (c < MATH_MATRIX_MAX_COLS) {
+                if (r < MATH_MATRIX_MAX_ROWS && c < MATH_MATRIX_MAX_COLS) {
                     mat->u.matrix.cells[r * MATH_MATRIX_MAX_COLS + c] = cell;
                 }
 
                 if (p->cur.type == TOK_AMP) {
                     parser_advance(p);
-                    c++;
+                    if (c < MATH_MATRIX_MAX_COLS) c++;
                 } else if (p->cur.type == TOK_NEWLINE) {
                     parser_advance(p);
-                    if (c + 1 > mat->u.matrix.cols) mat->u.matrix.cols = c + 1;
+                    uint8_t eff_cols = (c < MATH_MATRIX_MAX_COLS) ? (uint8_t)(c + 1u) : MATH_MATRIX_MAX_COLS;
+                    if (eff_cols > mat->u.matrix.cols) mat->u.matrix.cols = eff_cols;
                     if (p->cur.type == TOK_CMD && strcmp(p->cur.cmd, "end") == 0) {
                         continue;
                     }
@@ -644,8 +660,9 @@ static math_box_t *parse_atom(math_parser_t *p, math_style_t style) {
                     break;
                 }
             }
-            mat->u.matrix.rows = r + 1;
-            if (c + 1 > mat->u.matrix.cols) mat->u.matrix.cols = c + 1;
+            mat->u.matrix.rows = (r < MATH_MATRIX_MAX_ROWS) ? (uint8_t)(r + 1u) : MATH_MATRIX_MAX_ROWS;
+            uint8_t eff_cols = (c < MATH_MATRIX_MAX_COLS) ? (uint8_t)(c + 1u) : MATH_MATRIX_MAX_COLS;
+            if (eff_cols > mat->u.matrix.cols) mat->u.matrix.cols = eff_cols;
             return mat;
         }
 
@@ -662,6 +679,7 @@ static math_box_t *parse_atom(math_parser_t *p, math_style_t style) {
 
         /* Fallback: treat unrecognized command as upright string */
         math_box_t *hlist = math_box_new(p->arena, MATH_BOX_HLIST, style);
+        if (!hlist) return NULL;
         math_box_t *cur = NULL;
         for (const char *s = cmd; *s; s++) {
             math_box_t *ch = math_box_new(p->arena, MATH_BOX_CHAR, style);
@@ -680,6 +698,8 @@ static math_box_t *parse_atom(math_parser_t *p, math_style_t style) {
 }
 
 static math_box_t *parse_expr(math_parser_t *p, math_style_t style, bool stop_at_delim) {
+    if (p->depth >= MATH_MAX_DEPTH) return NULL;
+    p->depth++;
     math_box_t *head = NULL;
     math_box_t *tail = NULL;
 
@@ -729,11 +749,12 @@ static math_box_t *parse_expr(math_parser_t *p, math_style_t style, bool stop_at
         if (stop_at_delim) break;
     }
 
-    if (!head) return NULL;
-    if (!head->next) return head;
+    if (!head) { p->depth--; return NULL; }
+    if (!head->next) { p->depth--; return head; }
 
     math_box_t *hlist = math_box_new(p->arena, MATH_BOX_HLIST, style);
     if (hlist) hlist->u.list.head = head;
+    p->depth--;
     return hlist;
 }
 
@@ -743,6 +764,7 @@ math_box_t *latex_parse(const char *src, math_style_t style, math_arena_t *arena
     lexer_init(&parser.lexer, src);
     parser.arena = arena;
     parser.style = style;
+    parser.depth = 0;
     parser_advance(&parser);
 
     return parse_expr(&parser, style, false);

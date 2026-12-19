@@ -9,6 +9,8 @@
 extern "C" {
 #endif
 
+#define MATH_MAX_DEPTH 16
+
 typedef enum {
     STYLE_DISPLAY = 0,
     STYLE_TEXT,
@@ -47,6 +49,8 @@ typedef enum {
     DELIM_FLOOR_L,
     DELIM_FLOOR_R,
 } math_delim_t;
+
+#define MATH_MAX_DEPTH 16
 
 typedef enum {
     BIGOP_SUM = 0,

@@ -5,7 +5,7 @@
   "heap_bytes": 123658240,
   "heap_pages": 30190,
   "per_file": {
-    "(no line info: .rodata)": 15429,
+    "(no line info: .rodata)": 15461,
     "(no line info: .sdata)": 5,
     "arch/riscv/common/elf.c": 1852,
     "arch/riscv/common/mem_domain.c": 8,
@@ -195,7 +195,7 @@
     "user/zmachine/ztext.c": 27
   },
   "per_subsystem": {
-    "(no line info: .rodata)": 15429,
+    "(no line info: .rodata)": 15461,
     "(no line info: .sdata)": 5,
     "9p": 65727,
     "agent": 3501,
@@ -225,6 +225,6 @@
     "usb": 902,
     "vfs": 4382
   },
-  "ram_code": 1617098,
-  "total": 8371592
+  "ram_code": 1620734,
+  "total": 8375260
 }

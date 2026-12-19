@@ -105,6 +105,9 @@ static struct {
     uint64_t       ping_sent_ms;   /* 0 = no ping outstanding */
     bool           connack_seen;
     uint8_t        connack_rc;
+    uint8_t        ack_wait_type;  /* MQTT_SUBACK or MQTT_UNSUBACK */
+    bool           has_user;
+    bool           has_pass;
 
     mqtt_counters_t ctr;
     bool           connected_once;
@@ -157,11 +160,17 @@ static int g_pump_pid = -1;   /* guarded by: g_client_lock */
 
 static void mqtt_pump_body(void *arg) {
     (void)arg;
-    while (mqtt_state() != MQTT_CLOSED) {
+    for (;;) {
+        ylock_acquire(&g_client_lock);
+        if (g.state == MQTT_CLOSED) {
+            g_pump_pid = -1;
+            ylock_release(&g_client_lock);
+            return;
+        }
+        ylock_release(&g_client_lock);
         mqtt_service();
         task_sleep_ms(200);
     }
-    g_pump_pid = -1;
 }
 
 /* One page, taken the first time anything actually dials a broker and never
@@ -360,7 +369,7 @@ static uint32_t frame_packet(uint8_t type_and_flags, uint32_t body_len, uint32_t
 
 /* --- Receiving --- */
 
-static void handle_publish(const uint8_t *pkt, uint32_t len, uint8_t flags);
+static int handle_publish(const uint8_t *pkt, uint32_t len, uint8_t flags);
 
 /* One complete packet, header included. */
 static int dispatch(const uint8_t *pkt, uint32_t hdr_len, uint32_t body_len) {
@@ -369,37 +378,43 @@ static int dispatch(const uint8_t *pkt, uint32_t hdr_len, uint32_t body_len) {
 
     switch (type) {
         case MQTT_CONNACK:
-            if (body_len < 2u) return MQTT_ERR_PROTO;
+            if (g.state != MQTT_CONNECTING || pkt[0] != 0x20u || body_len != 2u) {
+                return MQTT_ERR_PROTO;
+            }
             g.connack_rc = body[1];
             g.connack_seen = true;
             return 0;
         case MQTT_PINGRESP:
+            if (g.state != MQTT_CONNECTED) return MQTT_ERR_PROTO;
             g.ping_sent_ms = 0;
             return 0;
-        case MQTT_PUBLISH:
-            handle_publish(body, body_len, pkt[0] & 0x0fu);
+        case MQTT_PUBLISH: {
+            if (g.state != MQTT_CONNECTED) return MQTT_ERR_PROTO;
+            int rc = handle_publish(body, body_len, pkt[0] & 0x0fu);
+            if (rc != 0) return rc;
             g.ctr.received++;
             return 0;
+        }
         case MQTT_SUBACK:
             /* packet id, then one granted-QoS byte per filter. We send one
              * filter per SUBSCRIBE, so there is exactly one. */
-            if (body_len < 3u) return MQTT_ERR_PROTO;
-            if (((uint32_t)body[0] << 8 | body[1]) == g.ack_wait_id) {
+            if (g.state != MQTT_CONNECTED || body_len < 3u) return MQTT_ERR_PROTO;
+            if (g.ack_wait_id != 0u && g.ack_wait_type == MQTT_SUBACK &&
+                ((uint32_t)body[0] << 8 | body[1]) == g.ack_wait_id) {
                 g.ack_granted = body[2];
                 g.ack_seen = true;
             }
             return 0;
         case MQTT_UNSUBACK:
-            if (body_len < 2u) return MQTT_ERR_PROTO;
-            if (((uint32_t)body[0] << 8 | body[1]) == g.ack_wait_id) {
+            if (g.state != MQTT_CONNECTED || body_len < 2u) return MQTT_ERR_PROTO;
+            if (g.ack_wait_id != 0u && g.ack_wait_type == MQTT_UNSUBACK &&
+                ((uint32_t)body[0] << 8 | body[1]) == g.ack_wait_id) {
                 g.ack_granted = 0;
                 g.ack_seen = true;
             }
             return 0;
         case MQTT_PUBACK:
-            /* Q8 gives this meaning. Accepted and ignored until then, which
-             * beats closing a healthy connection over a packet we asked for
-             * and have not yet learned to read. */
+            if (g.state != MQTT_CONNECTED) return MQTT_ERR_PROTO;
             return 0;
         default:
             /* Anything else is a broker speaking a protocol we did not agree
@@ -410,35 +425,37 @@ static int dispatch(const uint8_t *pkt, uint32_t hdr_len, uint32_t body_len) {
 
 /* An inbound PUBLISH: topic, then payload, with the packet's own declared
  * length as the only bound worth trusting. */
-static void handle_publish(const uint8_t *pkt, uint32_t len, uint8_t flags) {
-    if (len < 2u) return;
+static int handle_publish(const uint8_t *pkt, uint32_t len, uint8_t flags) {
+    if (len < 2u) return MQTT_ERR_PROTO;
     uint32_t tlen = ((uint32_t)pkt[0] << 8) | pkt[1];
     /* Checked against the *declared* remaining length before either the topic
      * or the payload is read, not after. */
-    if (2u + tlen > len) return;
-
-    char topic[MQTT_TOPIC_MAX + 1];
-    uint32_t take = tlen > MQTT_TOPIC_MAX ? MQTT_TOPIC_MAX : tlen;
-    memcpy(topic, pkt + 2, take);
-    topic[take] = '\0';
+    if (tlen == 0u || 2u + tlen > len) return MQTT_ERR_PROTO;
+    if (memchr(pkt + 2, 0, tlen) != NULL) return MQTT_ERR_PROTO;
+    if (tlen > MQTT_TOPIC_MAX) return MQTT_ERR_PROTO;
 
     uint32_t off = 2u + tlen;
-    /* QoS 1 and 2 carry a packet id here. We never subscribe above QoS 0, so
-     * a broker sending one is out of contract -- but skipping it costs two
-     * bytes and mis-parsing it would corrupt the payload. */
     uint8_t qos = (uint8_t)((flags >> 1) & 0x03u);
+    if (qos == 3u) return MQTT_ERR_PROTO;
     if (qos) {
-        if (off + 2u > len) return;
+        if (off + 2u > len) return MQTT_ERR_PROTO;
         off += 2u;
     }
 
+    char topic[MQTT_TOPIC_MAX + 1];
+    memcpy(topic, pkt + 2, tlen);
+    topic[tlen] = '\0';
+
     if (g.handler)
         g.handler(topic, pkt + off, len - off, (flags & 0x01u) != 0, g.handler_ctx);
+    return 0;
 }
 
 void mqtt_set_handler(mqtt_message_fn fn, void *ctx) {
+    ylock_acquire(&g_client_lock);
     g.handler = fn;
     g.handler_ctx = ctx;
+    ylock_release(&g_client_lock);
 }
 
 /* Feeds one chunk of freshly-arrived bytes through the incremental parser.
@@ -505,8 +522,11 @@ static void drop_connection(void) {
 }
 
 void mqtt_service(void) {
-    if (g.state == MQTT_CLOSED) return;
     ylock_acquire(&g_client_lock);
+    if (g.state == MQTT_CLOSED) {
+        ylock_release(&g_client_lock);
+        return;
+    }
 
     if (tcp_stream_ready(&g.stream) < 0) {
         drop_connection();
@@ -515,7 +535,7 @@ void mqtt_service(void) {
     }
 
     uint8_t buf[256];
-    for (;;) {
+    for (int chunk = 0; chunk < 16; chunk++) {
         int n = tr_read(buf, sizeof(buf));
         if (n < 0) { drop_connection(); ylock_release(&g_client_lock); return; }
         if (n == 0) break;
@@ -560,6 +580,8 @@ void mqtt_service(void) {
         if (write_all(ping, sizeof(ping), 2000u) == 0) {
             g.ping_sent_ms = now;
             g.ctr.pings++;
+        } else {
+            drop_connection();
         }
     }
     ylock_release(&g_client_lock);
@@ -575,6 +597,12 @@ static int mqtt_connect_locked(const mqtt_config_t *cfg, uint32_t timeout_ms) {
     if (ensure_bufs() != 0) return MQTT_ERR_NO_NET;
 
     g.cfg = *cfg;
+    g.has_user = have(cfg->username);
+    g.has_pass = have(cfg->password);
+    g.cfg.username = NULL;
+    g.cfg.password = NULL;
+    g.cfg.will_topic = NULL;
+    g.cfg.will_payload = NULL;
     g.keepalive_s = cfg->keepalive_s ? cfg->keepalive_s : (uint16_t)MQTT_DEFAULT_KEEPALIVE;
     uint16_t port = cfg->port ? cfg->port : (uint16_t)(cfg->tls ? MQTT_DEFAULT_TLS_PORT : MQTT_DEFAULT_PORT);
 #if !defined(CONFIG_TLS_CLIENT)
@@ -655,6 +683,7 @@ static int mqtt_connect_locked(const mqtt_config_t *cfg, uint32_t timeout_ms) {
     uint32_t pkt_len = 0;
     uint32_t start = frame_packet(MQTT_CONNECT, o - 5u, &pkt_len);
     int rc = write_all(g.tx + start, pkt_len, 5000u);
+    crypto_wipe_bytes(g.tx, MQTT_TX_MAX);
     if (rc != 0) { drop_connection(); return rc; }
 
     /* --- CONNACK --- */
@@ -687,11 +716,12 @@ static int mqtt_connect_locked(const mqtt_config_t *cfg, uint32_t timeout_ms) {
 
 static int mqtt_publish_locked(const char *topic, const void *payload, uint32_t len, bool retain) {
     if (!topic || !topic[0]) return MQTT_ERR_BADARG;
+    if (len && !payload) return MQTT_ERR_BADARG;
     if (g.state != MQTT_CONNECTED) return MQTT_ERR_STATE;
     if (strlen(topic) > MQTT_TOPIC_MAX) return MQTT_ERR_TOOBIG;
 
-    uint32_t body = str_field_len(topic) + len;   /* QoS 0: no packet id */
-    if (5u + body > MQTT_TX_MAX) return MQTT_ERR_TOOBIG;
+    uint32_t tfield = str_field_len(topic);   /* QoS 0: no packet id */
+    if (5u + tfield > MQTT_TX_MAX || len > MQTT_TX_MAX - (5u + tfield)) return MQTT_ERR_TOOBIG;
 
     uint32_t o = put_str(g.tx, 5u, topic);
     if (len) memcpy(g.tx + o, payload, len);
@@ -702,7 +732,7 @@ static int mqtt_publish_locked(const char *topic, const void *payload, uint32_t 
                                   o - 5u, &pkt_len);
     int rc = write_all(g.tx + start, pkt_len, 5000u);
     if (rc != 0) {
-        if (rc == MQTT_ERR_TCP) drop_connection();
+        drop_connection();
         return rc;
     }
     g.ctr.published++;
@@ -741,11 +771,12 @@ static int sub_common(uint8_t type, const char *filter, uint32_t timeout_ms, boo
     uint32_t start = frame_packet((uint8_t)(type | 0x02u), o - 5u, &pkt_len);
 
     g.ack_wait_id = id;
+    g.ack_wait_type = sub ? MQTT_SUBACK : MQTT_UNSUBACK;
     g.ack_seen = false;
     g.ack_granted = 0;
 
     rc = write_all(g.tx + start, pkt_len, 5000u);
-    if (rc != 0) goto out;
+    if (rc != 0) { drop_connection(); goto out; }
 
     uint64_t deadline = time_get_ms() + (timeout_ms ? timeout_ms : 5000u);
     while (!g.ack_seen) {
@@ -836,9 +867,10 @@ void mqtt_print_status(void) {
     if (g.ctr.oversize || g.ctr.proto_errors)
         cprintf("      oversize dropped %lu, protocol errors %lu\n",
                 (unsigned long)g.ctr.oversize, (unsigned long)g.ctr.proto_errors);
-    if (have(g.cfg.username))
-        cprintf("      authenticating as \"%s\"%s -- in the clear, on this LAN\n",
-                g.cfg.username, have(g.cfg.password) ? " with a password" : "");
+    if (g.has_user)
+        cprintf("      authenticating (username%s) -- %s\n",
+                g.has_pass ? " + password" : "",
+                g.cfg.tls ? "over TLS" : "in the clear, on this LAN");
 }
 
 /* --- The boundary vector ---

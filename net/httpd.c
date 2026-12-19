@@ -52,7 +52,7 @@ typedef struct {
     uint32_t    ilen;
     uint8_t    *obuf;                 /* what is owed to the peer, drained as the stream takes it */
     uint32_t    olen, osent;
-    uint64_t    started_ms, last_rx_ms, ping_sent_ms;
+    uint64_t    started_ms, last_rx_ms, ping_sent_ms, last_progress_ms, closing_ms;
     bool        ping_out;
     bool        close_after_drain;
     int         fd;                   /* H_FILE */
@@ -63,6 +63,7 @@ typedef struct {
     uint32_t    hlen;
     ws_hdr_t    hdr;
     bool        have_hdr;
+    bool        in_frag;
     uint32_t    got;                  /* payload bytes of the current frame read so far */
     uint8_t     ctl[128];             /* a control frame's payload */
     uint32_t    msg_len;              /* bytes of the message being assembled / ready in ibuf */
@@ -224,22 +225,58 @@ static void reply_redirect(hsess_t *h, const char *location) {
     h->olen = n > 0 ? (uint32_t)n : 0;
     h->osent = 0;
     h->close_after_drain = true;
+    h->closing_ms = time_get_ms();
     h->st = H_CLOSING;
+}
+
+static inline uint8_t ascii_lower(uint8_t c) {
+    return (c >= 'A' && c <= 'Z') ? (uint8_t)(c + 32u) : c;
+}
+
+#if defined(CONFIG_TLS_SERVER)
+static bool valid_host_chars(const char *host) {
+    if (!host || !host[0] || host[0] == '.') return false;
+    bool prev_dot = false;
+    for (const char *p = host; *p; p++) {
+        uint8_t c = (uint8_t)*p;
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                  (c >= '0' && c <= '9') || c == '-' || c == '.';
+        if (!ok) return false;
+        if (c == '.' && prev_dot) return false;
+        prev_dot = (c == '.');
+    }
+    return true;
+}
+#endif
+
+static bool host_matches_ci(const char *a, const char *b) {
+    while (*a && *b) {
+        if (ascii_lower((uint8_t)*a) != ascii_lower((uint8_t)*b)) return false;
+        a++;
+        b++;
+    }
+    return *a == '\0' && *b == '\0';
 }
 
 /* Case-insensitive search of a header's value in the request block; copies it, trimmed. */
 static bool header_value(const char *req, const char *name, char *out, uint32_t cap) {
+    if (!req || !name || !out || cap == 0) return false;
     uint32_t nl = (uint32_t)strlen(name);
     for (const char *p = strstr(req, "\r\n"); p && *p; p = strstr(p + 2, "\r\n")) {
         const char *line = p + 2;
-        if (line[0] == '\r') return false;           /* the blank line: end of headers */
+        if (line[0] == '\r' || line[0] == '\n') return false; /* end of headers */
         uint32_t i = 0;
-        while (i < nl && line[i] && ((line[i] | 0x20) == (name[i] | 0x20))) i++;
+        while (i < nl && line[i] && ascii_lower((uint8_t)line[i]) == ascii_lower((uint8_t)name[i])) i++;
         if (i != nl || line[nl] != ':') continue;
         const char *v = line + nl + 1;
         while (*v == ' ' || *v == '\t') v++;
         uint32_t k = 0;
-        while (v[k] && v[k] != '\r' && k < cap - 1) { out[k] = v[k]; k++; }
+        while (v[k] && v[k] != '\r' && v[k] != '\n' && k < cap - 1) {
+            uint8_t ch = (uint8_t)v[k];
+            if (ch < 0x20u && ch != '\t') break;
+            out[k] = (char)ch;
+            k++;
+        }
         while (k && (out[k - 1] == ' ' || out[k - 1] == '\t')) k--;
         out[k] = 0;
         return true;
@@ -252,7 +289,7 @@ static bool token_in(const char *list, const char *tok) {
     for (const char *p = list; *p; ) {
         while (*p == ' ' || *p == ',') p++;
         uint32_t i = 0;
-        while (i < tl && p[i] && ((p[i] | 0x20) == (tok[i] | 0x20))) i++;
+        while (i < tl && p[i] && ascii_lower((uint8_t)p[i]) == ascii_lower((uint8_t)tok[i])) i++;
         if (i == tl && (p[i] == 0 || p[i] == ',' || p[i] == ' ' || p[i] == ';')) return true;
         while (*p && *p != ',') p++;
     }
@@ -395,7 +432,7 @@ static void handle_request(hsess_t *h) {
         return;
     }
     if (strcmp(path, "/9p") == 0) {
-        char key[80], proto[64] = "";
+        char key[80], proto[64] = "", origin[96] = "", host[64] = "";
         bool up = header_value(req, "Upgrade", v, sizeof v) && token_in(v, "websocket");
         bool conn = header_value(req, "Connection", v, sizeof v) && token_in(v, "upgrade");
         bool ver = header_value(req, "Sec-WebSocket-Version", v, sizeof v) && strcmp(v, "13") == 0;
@@ -404,7 +441,29 @@ static void handle_request(hsess_t *h) {
             g_bad++;
             return;
         }
+        if (header_value(req, "Origin", origin, sizeof origin) && origin[0]) {
+            const char *oh = NULL;
+            if (strncmp(origin, "http://", 7) == 0) oh = origin + 7;
+            else if (strncmp(origin, "https://", 8) == 0) oh = origin + 8;
+            char ohost[64] = "";
+            if (oh) {
+                uint32_t k = 0;
+                while (oh[k] && oh[k] != ':' && oh[k] != '/' && k < sizeof(ohost) - 1) {
+                    ohost[k] = oh[k];
+                    k++;
+                }
+                ohost[k] = 0;
+            }
+            (void)header_value(req, "Host", host, sizeof host);
+            for (char *c = host; *c; c++) if (*c == ':') { *c = 0; break; }
+            if (!oh || !ohost[0] || !host[0] || !host_matches_ci(ohost, host)) {
+                reply_and_close(h, "403 Forbidden", "text/plain", "cross-origin upgrade rejected\n");
+                g_bad++;
+                return;
+            }
+        }
         (void)header_value(req, "Sec-WebSocket-Protocol", proto, sizeof proto);
+        h->in_frag = false;
         start_ws(h, key, token_in(proto, "9p"));
         return;
     }
@@ -420,7 +479,7 @@ static void handle_request(hsess_t *h) {
             char host[64] = "", loc[96];
             (void)header_value(req, "Host", host, sizeof host);
             for (char *c = host; *c; c++) if (*c == ':') { *c = 0; break; }
-            if (!host[0]) ksnprintf(host, sizeof host, "%s.local", node_name());
+            if (!valid_host_chars(host)) ksnprintf(host, sizeof host, "%s.local", node_name());
             ksnprintf(loc, sizeof loc, "https://%s/", host);
             reply_redirect(h, loc);
             return;
@@ -440,7 +499,10 @@ static bool drain(hsess_t *h) {
         int n = swrite(h, h->obuf + h->osent, h->olen - h->osent);
         if (n < 0) { h->close_after_drain = true; h->olen = h->osent; return true; }
         if (n == 0) return false;
-        h->osent += (uint32_t)n;
+        if (n > 0) {
+            h->osent += (uint32_t)n;
+            h->last_progress_ms = time_get_ms();
+        }
     }
     h->olen = h->osent = 0;
 #if defined(CONFIG_TLS_SERVER)
@@ -474,7 +536,7 @@ static void ws_read(hsess_t *h) {
         if (!h->have_hdr) {
             uint8_t b;
             int n = sread(h, &b, 1);
-            if (n < 0) { h->st = H_CLOSING; h->close_after_drain = true; return; }
+            if (n < 0) { h->st = H_CLOSING; h->closing_ms = time_get_ms(); h->close_after_drain = true; return; }
             if (n == 0) {
                 if (speer_closed(h)) { h->st = H_CLOSING; h->close_after_drain = true; }
                 return;
@@ -486,6 +548,8 @@ static void ws_read(hsess_t *h) {
             if (r == 0) continue;
             if (!h->hdr.masked) { ws_close_now(h, 1002); return; }   /* a client must mask */
             if (h->hdr.opcode == WS_OP_TEXT) { ws_close_now(h, 1003); return; }
+            if (h->hdr.opcode == WS_OP_CONT && !h->in_frag) { ws_close_now(h, 1002); return; }
+            if (h->hdr.opcode == WS_OP_BINARY && h->in_frag) { ws_close_now(h, 1002); return; }
             if (h->hdr.opcode <= WS_OP_BINARY && h->msg_len + h->hdr.payload_len > P9_MAX_MSIZE) {
                 ws_close_now(h, 1009);
                 return;
@@ -498,7 +562,7 @@ static void ws_read(hsess_t *h) {
         uint32_t want = h->hdr.payload_len - h->got;
         if (want) {
             int n = sread(h, dst, want);
-            if (n < 0) { h->st = H_CLOSING; h->close_after_drain = true; return; }
+            if (n < 0) { h->st = H_CLOSING; h->closing_ms = time_get_ms(); h->close_after_drain = true; return; }
             if (n == 0) return;
             h->last_rx_ms = time_get_ms();
             ws_unmask(dst, (uint32_t)n, h->hdr.mask, h->got);
@@ -514,7 +578,12 @@ static void ws_read(hsess_t *h) {
         case WS_OP_CLOSE: ws_close_now(h, 1000); return;
         default:
             h->msg_len += h->hdr.payload_len;
-            if (h->hdr.fin) h->msg_ready = true;
+            if (h->hdr.fin) {
+                h->msg_ready = true;
+                h->in_frag = false;
+            } else {
+                h->in_frag = true;
+            }
             break;
         }
         if (h->olen) return;                         /* let the reply go before reading on */
@@ -540,7 +609,10 @@ static void sess_step(hsess_t *h) {
         return;
     }
     case H_FILE: {
-        if (!drain(h)) return;
+        if (!drain(h)) {
+            if (now - h->last_progress_ms > HTTPD_REQ_TIMEOUT_MS) sess_close(h);
+            return;
+        }
         if (h->file_left == 0) { sess_close(h); return; }
         uint32_t n = h->file_left < HTTPD_OBUF ? h->file_left : HTTPD_OBUF;
         int r;
@@ -551,11 +623,12 @@ static void sess_step(hsess_t *h) {
         h->osent = 0;
         h->file_off += (uint32_t)r;
         h->file_left -= (uint32_t)r;
+        h->last_progress_ms = now;
         return;
     }
     case H_CLOSING:
         if (drain(h) && h->close_after_drain) sess_close(h);
-        else if (now - h->started_ms > 3u * HTTPD_REQ_TIMEOUT_MS) sess_close(h);
+        else if (now - h->closing_ms > HTTPD_REQ_TIMEOUT_MS) sess_close(h);
         return;
     case H_WS:
         break;
@@ -621,20 +694,35 @@ static void https_up(void) {
 #endif
 
 /* A connection waiting on either port, into `h`. */
-static bool accept_into(hsess_t *h) {
+static bool accept_into(hsess_t *h, bool tls_first) {
     tcp_stream_t s;
     uint8_t peer[4];
     bool tls = false;
-    int a = tcp_stream_accept(g_port, &s, peer);
+    int a = 0;
 #if defined(CONFIG_TLS_SERVER)
-    if (a != 1 && g_tls_on) { a = tcp_stream_accept(HTTPS_PORT, &s, peer); tls = a == 1; }
+    if (tls_first && g_tls_on) {
+        a = tcp_stream_accept(HTTPS_PORT, &s, peer);
+        tls = (a == 1);
+    }
+    if (a != 1) {
+        a = tcp_stream_accept(g_port, &s, peer);
+        tls = false;
+    }
+    if (a != 1 && !tls_first && g_tls_on) {
+        a = tcp_stream_accept(HTTPS_PORT, &s, peer);
+        tls = (a == 1);
+    }
+#else
+    (void)tls_first;
+    a = tcp_stream_accept(g_port, &s, peer);
 #endif
     if (a != 1) return false;
     h->s = s;
     memcpy(h->peer, peer, 4);
     h->st = H_REQUEST;
     h->ilen = 0;
-    h->started_ms = time_get_ms();
+    h->in_frag = false;
+    h->started_ms = h->last_progress_ms = h->closing_ms = time_get_ms();
 #if defined(CONFIG_TLS_SERVER)
     h->tls_on = tls;
     if (tls) {
@@ -664,6 +752,7 @@ static void httpd_task(void *arg) {
     https_up();
     g_tls_dirty = false;
 #endif
+    bool tls_first = false;
     while (!g_want_stop) {
 #if defined(CONFIG_TLS_SERVER)
         if (g_tls_dirty) {
@@ -675,7 +764,8 @@ static void httpd_task(void *arg) {
         for (;;) {
             hsess_t *free_slot = NULL;
             for (uint32_t i = 0; i < HTTPD_MAX_SESSIONS; i++) if (g_sess[i].st == H_FREE) { free_slot = &g_sess[i]; break; }
-            if (!free_slot || !accept_into(free_slot)) break;
+            if (!free_slot || !accept_into(free_slot, tls_first)) break;
+            tls_first = !tls_first;
         }
         for (uint32_t i = 0; i < HTTPD_MAX_SESSIONS; i++) sess_step(&g_sess[i]);
         task_sleep_ms(3);
@@ -685,10 +775,11 @@ static void httpd_task(void *arg) {
     https_down();
 #endif
     tcp_stream_unlisten(g_port);
+    g_run = false;
+    g_sess = NULL;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     palloc_free(g_pool, g_pool_pages);
     g_pool = NULL;
-    g_sess = NULL;
-    g_run = false;
     g_pid = -1;
 }
 
@@ -707,6 +798,7 @@ int httpd_start(uint16_t port) {
         g_sess[i].fd = -1;
     }
     if (tcp_stream_listen(port) != 0) {
+        g_sess = NULL;
         palloc_free(g_pool, g_pool_pages);
         g_pool = NULL;
         printk("[Httpd] cannot listen on port %u\n", (unsigned)port);
@@ -717,6 +809,7 @@ int httpd_start(uint16_t port) {
     g_pid = task_create_sized("httpd", httpd_task, NULL, HTTPD_STACK_PAGES);
     if (g_pid < 0) {
         tcp_stream_unlisten(port);
+        g_sess = NULL;
         palloc_free(g_pool, g_pool_pages);
         g_pool = NULL;
         return -1;

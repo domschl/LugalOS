@@ -16,13 +16,15 @@ ITER    ?= 2000
 SEED    ?= 0x40c0ffee
 
 INC     := -I. -I$(ROOT)/drivers -I$(ROOT)/kernel/include -I$(ROOT)/fs/include -I$(ROOT)/drivers/include \
-           -I$(ROOT)/net/include -I$(ROOT)/net -I$(ROOT)/user/chibicc/include -I$(ROOT)/arch/riscv/include -I$(ROOT)
+           -I$(ROOT)/net/include -I$(ROOT)/net -I$(ROOT)/user/chibicc/include -I$(ROOT)/user/zmachine -I$(ROOT)/arch/riscv/include -I$(ROOT)
 WARN    := -Wall -Wextra -Wno-unused-parameter -Wno-format
 BASE    := -std=gnu11 -g -fno-omit-frame-pointer $(INC) $(WARN) -DLUGALOS_HOST_TEST=1
 ASAN    := -O1 -fsanitize=address,undefined -fno-sanitize-recover=all
 PLAIN   := -O1
 
-HARNESSES := gesture_host fat32_host chibicc_host p9_host net_host kobj_host uheap_host uprintf_host nvs_host ws2812_host llp_host ota_host gemtext_host spartan_host llm_host markdown_host latex_math_host crypto_host websocket_host p9_protect_host dhcpd_host mdnsd_host status_led_host der_host tls_host zlib_host ssh_host git_host ttf_host epub_host writer_host
+HARNESSES := gesture_host fat32_host chibicc_host p9_host net_host kobj_host uheap_host uprintf_host nvs_host ws2812_host llp_host ota_host gemtext_host spartan_host llm_host markdown_host latex_math_host crypto_host websocket_host p9_protect_host dhcpd_host mdnsd_host status_led_host der_host tls_host zlib_host ssh_host git_host ttf_host epub_host writer_host zmachine_host
+
+zmachine_host_SRC := zmachine_host.c $(ROOT)/user/zmachine/zmem.c $(ROOT)/user/zmachine/zvm.c $(ROOT)/user/zmachine/ztext.c $(ROOT)/user/zmachine/zparse.c $(ROOT)/user/zmachine/zsave.c $(ROOT)/user/zmachine/zwrap.c
 
 writer_host_SRC  := writer_host.c $(ROOT)/drivers/ui_fs.c $(ROOT)/drivers/writer_doc.c $(ROOT)/drivers/writer_vault.c $(ROOT)/fs/markdown.c
 

@@ -72,8 +72,7 @@ bool md_parse_line(const char *raw_line,
     const char *p = raw_line;
     uint8_t indent = 0;
     while (*p == ' ' || *p == '\t') {
-        if (*p == '\t') indent += 4;
-        else indent++;
+        if (indent < 4) indent = (uint8_t)(indent + (*p == '\t' ? 4 : 1));
         p++;
     }
 
@@ -264,7 +263,7 @@ bool md_parse_line(const char *raw_line,
         const char *d = p;
         int num = 0;
         while (md_is_digit(*d)) {
-            num = num * 10 + (*d - '0');
+            if (num < 1000000) num = num * 10 + (*d - '0');
             d++;
         }
         if ((*d == '.' || *d == ')') && (d[1] == ' ' || d[1] == '\t')) {
@@ -512,6 +511,7 @@ void md_span_init(md_span_iter_t *iter, const char *line) {
     iter->src = line ? line : "";
     iter->pos = 0;
     iter->len = strlen(iter->src);
+    if (iter->len > 4096u) iter->len = 4096u;
     iter->active_style = MD_STYLE_NONE;
     /* Trim trailing \r\n */
     while (iter->len > 0 && (iter->src[iter->len - 1] == '\r' || iter->src[iter->len - 1] == '\n')) {
@@ -725,7 +725,7 @@ bool md_span_next(md_span_iter_t *iter, md_span_t *span) {
                 if (p + 1 < iter->len && s[p] == s[p+1]) {
                     break;
                 }
-                if (!md_is_space(s[p+1])) {
+                if (p + 1 < iter->len && !md_is_space(s[p+1])) {
                     break;
                 }
             }
@@ -745,13 +745,13 @@ bool md_span_next(md_span_iter_t *iter, md_span_t *span) {
                 continue;
             }
             if (s[i] == '&') {
-                if (i + 4 <= p && strncmp(s + i, "&amp;", 5) == 0) {
+                if (i + 5 <= p && strncmp(s + i, "&amp;", 5) == 0) {
                     span->unescaped[o++] = '&'; i += 5; continue;
-                } else if (i + 3 <= p && strncmp(s + i, "&lt;", 4) == 0) {
+                } else if (i + 4 <= p && strncmp(s + i, "&lt;", 4) == 0) {
                     span->unescaped[o++] = '<'; i += 4; continue;
-                } else if (i + 3 <= p && strncmp(s + i, "&gt;", 4) == 0) {
+                } else if (i + 4 <= p && strncmp(s + i, "&gt;", 4) == 0) {
                     span->unescaped[o++] = '>'; i += 4; continue;
-                } else if (i + 5 <= p && strncmp(s + i, "&quot;", 6) == 0) {
+                } else if (i + 6 <= p && strncmp(s + i, "&quot;", 6) == 0) {
                     span->unescaped[o++] = '"'; i += 6; continue;
                 }
             }

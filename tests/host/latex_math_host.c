@@ -271,6 +271,65 @@ static void test_rendering(void) {
     PASS();
 }
 
+static void test_s7_bounds(void) {
+    TEST("S7 bounds (oversized matrix & deep nesting)");
+    uint8_t buf[16384];
+    math_arena_t arena;
+
+    /* (a) 12-row x 12-col matrix must clamp to 8x8 without OOB write in parse/layout/render. */
+    char mat_src[1024];
+    size_t pos = 0;
+    pos += (size_t)snprintf(mat_src + pos, sizeof(mat_src) - pos, "\\begin{pmatrix}");
+    for (int r = 0; r < 12; r++) {
+        for (int c = 0; c < 12; c++) {
+            pos += (size_t)snprintf(mat_src + pos, sizeof(mat_src) - pos, "%s1", c ? " & " : "");
+        }
+        if (r < 11) pos += (size_t)snprintf(mat_src + pos, sizeof(mat_src) - pos, " \\\\ ");
+    }
+    snprintf(mat_src + pos, sizeof(mat_src) - pos, "\\end{pmatrix}");
+
+    math_arena_init(&arena, buf, sizeof(buf));
+    math_box_t *box = latex_parse(mat_src, STYLE_DISPLAY, &arena);
+    assert(box != NULL);
+    math_box_t *mat = (box->type == MATH_BOX_MATRIX) ? box
+                    : (box->type == MATH_BOX_HLIST ? box->u.list.head : NULL);
+    assert(mat != NULL && mat->type == MATH_BOX_MATRIX);
+    assert(mat->u.matrix.rows <= MATH_MATRIX_MAX_ROWS);
+    assert(mat->u.matrix.cols <= MATH_MATRIX_MAX_COLS);
+    (void)latex_layout(box, 1);
+
+    uint8_t c1_mem[64 * 8];
+    canvas1_t c1;
+    canvas1_init(&c1, c1_mem, 8, 64, 64);
+    latex_render_canvas1(box, 0, 32, &c1, 1);
+    uint8_t gray[64 * 64];
+    memset(gray, 0, sizeof(gray));
+    latex_render_gray8(box, 0, 32, gray, 64, 64, 64, 255, 0);
+    uint16_t rgb[64 * 64];
+    memset(rgb, 0, sizeof(rgb));
+    latex_render_rgb565(box, 0, 32, rgb, 64, 64, 64, 0xFFFFu, 0);
+
+    /* (b) 40-level nested \frac and \mathrm must terminate cleanly under depth cap. */
+    char deep[1024];
+    pos = 0;
+    for (int i = 0; i < 40; i++) pos += (size_t)snprintf(deep + pos, sizeof(deep) - pos, "\\frac{1}{");
+    pos += (size_t)snprintf(deep + pos, sizeof(deep) - pos, "x");
+    for (int i = 0; i < 40; i++) pos += (size_t)snprintf(deep + pos, sizeof(deep) - pos, "}");
+    math_arena_init(&arena, buf, sizeof(buf));
+    box = latex_parse(deep, STYLE_DISPLAY, &arena);
+    if (box) (void)latex_layout(box, 1);
+
+    pos = 0;
+    for (int i = 0; i < 40; i++) pos += (size_t)snprintf(deep + pos, sizeof(deep) - pos, "\\mathrm{");
+    pos += (size_t)snprintf(deep + pos, sizeof(deep) - pos, "y");
+    for (int i = 0; i < 40; i++) pos += (size_t)snprintf(deep + pos, sizeof(deep) - pos, "}");
+    math_arena_init(&arena, buf, sizeof(buf));
+    box = latex_parse(deep, STYLE_DISPLAY, &arena);
+    if (box) (void)latex_layout(box, 1);
+
+    PASS();
+}
+
 int main(int argc, char **argv) {
     (void)argc; (void)argv;
     printf("=== LugalOS Host Test: Restricted LaTeX Math Engine ===\n");
@@ -284,6 +343,7 @@ int main(int argc, char **argv) {
     test_matrices();
     test_unicode_converter();
     test_rendering();
+    test_s7_bounds();
 
     printf("\nAll %d/%d tests passed successfully!\n", g_tests_passed, g_tests_run);
     return 0;

@@ -402,6 +402,34 @@ static void test_slug_and_resolve(void) {
     PASS();
 }
 
+static void test_s7_bounds(void) {
+    TEST("S7 bounds (olist overflow, deep indent, truncated entities)");
+    bool in_code = false, in_math = false;
+    md_line_t line;
+    assert(md_parse_line("999999999999999. item", &in_code, &in_math, &line));
+    assert(line.type == MD_LINE_OLIST && line.order_num >= 0);
+
+    char spaces[320];
+    memset(spaces, ' ', 300);
+    strcpy(spaces + 300, "- bullet");
+    assert(md_parse_line(spaces, &in_code, &in_math, &line));
+    assert(line.type == MD_LINE_ULIST && line.indent_level == 2);
+
+    md_span_iter_t it;
+    md_span_t sp;
+    md_span_init(&it, "x &amp");
+    assert(md_span_next(&it, &sp));
+    assert(strcmp(sp.text, "x &amp") == 0);
+    assert(!md_span_next(&it, &sp));
+
+    md_span_init(&it, "y &quot");
+    assert(md_span_next(&it, &sp));
+    assert(strcmp(sp.text, "y &quot") == 0);
+    assert(!md_span_next(&it, &sp));
+
+    PASS();
+}
+
 int main(void) {
     printf("=== Running LugalOS Markdown Host Tests (ASan/UBSan) ===\n");
     test_blank_lines();
@@ -416,6 +444,7 @@ int main(void) {
     test_inline_spans();
     test_entities_and_no_html();
     test_slug_and_resolve();
+    test_s7_bounds();
 
     printf("\nMarkdown Host Tests Passed: %d / %d\n", g_tests_passed, g_tests_run);
     return (g_tests_passed == g_tests_run) ? 0 : 1;

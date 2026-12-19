@@ -103,6 +103,10 @@ static void z_write_var(struct z_vm *vm, uint8_t n, uint16_t val)
 
 static uint8_t z_fetch_byte(struct z_vm *vm)
 {
+    if (vm->pc >= vm->m.mem_size) {
+        z_stop(vm, ZVM_STOP_ERROR, "PC out of bounds");
+        return 0;
+    }
     uint8_t b = z_read_byte(&vm->m, vm->pc);
     vm->pc = vm->pc + 1u;
     return b;
@@ -141,8 +145,14 @@ static uint16_t z_fetch_operand_long(struct z_vm *vm, uint8_t abbreviated)
 /* Skip an inline Z-string: big-endian words until bit 15 set. */
 static void z_skip_string(struct z_vm *vm)
 {
-    while ((z_fetch_word(vm) & 0x8000u) == 0u) {
-        /* keep going */
+    for (;;) {
+        if (vm->pc + 1u >= vm->m.mem_size) {
+            z_stop(vm, ZVM_STOP_ERROR, "unterminated string");
+            break;
+        }
+        if ((z_fetch_word(vm) & 0x8000u) != 0u) {
+            break;
+        }
     }
 }
 
@@ -222,23 +232,35 @@ static void z_branch(struct z_vm *vm, int condition)
 
 static uint32_t z_object_entry(struct z_vm *vm, uint16_t obj)
 {
+    if (obj == 0u || obj > 255u) {
+        return vm->m.objects_base + Z_V3_DEFAULT_WORDS * 2u;
+    }
     return vm->m.objects_base + Z_V3_DEFAULT_WORDS * 2u
            + (uint32_t)(obj - 1u) * (Z_V3_ATTR_BYTES + 5u);
 }
 
 static uint8_t z_get_parent(struct z_vm *vm, uint16_t obj)
 {
+    if (obj == 0u || obj > 255u) {
+        return 0u;
+    }
     return z_read_byte(&vm->m, z_object_entry(vm, obj) + Z_OBJ_PARENT_OFF);
 }
 
 /* Unlink obj from its parent's child list (parent byte untouched). */
 static void z_unlink(struct z_vm *vm, uint16_t obj)
 {
-    uint32_t entry = z_object_entry(vm, obj);
-    uint8_t parent = z_read_byte(&vm->m, entry + Z_OBJ_PARENT_OFF);
+    uint32_t entry;
+    uint8_t parent;
     uint32_t pentry;
     uint8_t child;
+    unsigned steps = 0u;
 
+    if (obj == 0u || obj > 255u) {
+        return;
+    }
+    entry = z_object_entry(vm, obj);
+    parent = z_read_byte(&vm->m, entry + Z_OBJ_PARENT_OFF);
     if (parent == 0u) {
         return;
     }
@@ -250,8 +272,14 @@ static void z_unlink(struct z_vm *vm, uint16_t obj)
         return;
     }
     while (child != 0u) {
-        uint32_t centry = z_object_entry(vm, child);
-        uint8_t sib = z_read_byte(&vm->m, centry + Z_OBJ_SIB_OFF);
+        uint32_t centry;
+        uint8_t sib;
+        if (++steps > 256u) {
+            z_stop(vm, ZVM_STOP_ERROR, "object sibling cycle");
+            return;
+        }
+        centry = z_object_entry(vm, child);
+        sib = z_read_byte(&vm->m, centry + Z_OBJ_SIB_OFF);
         if (sib == (uint8_t)obj) {
             z_write_byte(&vm->m, centry + Z_OBJ_SIB_OFF,
                          z_read_byte(&vm->m, entry + Z_OBJ_SIB_OFF));
@@ -284,6 +312,9 @@ static uint32_t z_find_prop(struct z_vm *vm, uint16_t obj, uint8_t prop)
 
 static uint8_t z_prop_len_at(struct z_vm *vm, uint32_t data_addr)
 {
+    if (data_addr == 0u) {
+        return 0u;
+    }
     /* v1-3: length = (size byte >> 5) + 1  (zmach06e GET_PROP_LEN) */
     return (uint8_t)((z_read_byte(&vm->m, data_addr - 1u) >> 5) + 1u);
 }
@@ -381,8 +412,8 @@ static int z_exec_2op(struct z_vm *vm, uint8_t opcode, const uint16_t *args,
         uint16_t d = (uint16_t)args[1];
         uint32_t oe;
         uint32_t de;
-        if (d == 0u || o == 0u) {
-            return z_stop(vm, ZVM_STOP_ERROR, "insert_obj with object 0");
+        if (d == 0u || o == 0u || o == d || o > 255u || d > 255u) {
+            return z_stop(vm, ZVM_STOP_ERROR, "invalid insert_obj operands");
         }
         z_unlink(vm, o);
         oe = z_object_entry(vm, o);
@@ -479,7 +510,7 @@ int zvm_step(struct z_vm *vm)
 {
     uint8_t op;
     uint8_t opcode;
-    uint16_t args[4];
+    uint16_t args[4] = {0, 0, 0, 0};
     uint8_t nargs;
     uint8_t done = 0;
     uint16_t val;

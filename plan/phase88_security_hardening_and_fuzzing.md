@@ -35,13 +35,14 @@
 * **Acceptance**: All new negative unit tests pass under ASan/UBSan; `privselftest` passes on QEMU and hardware; `rv32` `launcher`→`python` passes 50/50 iterations.
 * **Result**: `[DONE]` — `make -C tests/host asan` (31/31 PASS), `privselftest` (`PRIV_SELFTEST_OK` on `rv32`/`rv64`), `rv32` `launcher python` 50/50 + 3/3 8-group stress PASS (after fixing `klogd` interleaving in `tests/qemu_groups.py`), `python3 tools/precommit.py` PASS (16 presets warning-free; flash boards `+0` static RAM, RAM-resident baselines updated for S1–S5 code/OID/command-table growth). Note: run `privselftest` on bench hardware during Milestone `88.5` (or earlier when flashing).
 
-### 88.1 — Transport, Crypto & Remaining Parser Audits (`S6`, `S7`)
+### 88.1 — Transport, Crypto & Remaining Parser Audits (`S6`, `S7`) `[DONE]`
 * **`S6` Hardware-Seeded TCP ISNs (`net/tcp.c`)**: Mix `random_bytes()` (RFC 6528 style) into initial sequence numbers when hardware entropy is available.
 * **`S7` Deep Audit & Fixes**:
   * Verify `net/ssh.c` wipes session keys, KEX shared secrets, and auth buffers on every error/disconnect path.
   * Audit `arch/riscv/common/elf.c` for segment overlap, integer overflow, and strict W^X enforcement.
   * Audit `fs/fat32.c` (BPB/cluster-loop termination), `drivers/ttf.c` (`GSUB` recursion/cycle bounds), `fs/markdown.c` & `fs/latex_math.c` (nesting depth caps), `user/zmachine/` (story bounds), `net/httpd.c`, and `net/mqtt*.c`.
 * **Acceptance**: Findings closed or documented with explicit bounds checks and unit tests.
+* **Result**: `[DONE]` — Part A (`a78d2020`: `S6` hardware-seeded TCP ISNs, `net/ssh.c`, `arch/riscv/common/elf.c`, `fs/fat32.c`, `drivers/ttf.c`, `drivers/ttf_ot.c`) and Part B (`fs/markdown.c`, `fs/latex_math.c`, `drivers/latex_layout.c`, `user/zmachine/`, `net/httpd.c`, `net/mqtt.c`, `net/mqttd.c`). Verified: `make -C tests/host asan` (32/32 harnesses incl. new `zmachine_host`), `make -C user/zmachine clean all` (`-Werror`), `quick.py` `rv32`/`rv64` `launcher python` + `rv32` `reader writer` + `mqtt selftest`, and `python3 tools/precommit.py` PASS (16 presets warning-free; all flash boards `+0` static/bulk RAM).
 
 ### 88.2 — libFuzzer Infrastructure & Priority Network/Crypto Fuzzers (`tests/fuzz/`)
 * Set up Clang `-fsanitize=fuzzer,address,undefined` Makefile target reusing `tests/host/shim.c`, committed seed corpora, and a fast CI smoke runner (`-max_total_time=10`).
