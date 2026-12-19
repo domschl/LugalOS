@@ -53,9 +53,10 @@
 * **Acceptance**: All targets build cleanly and run ≥ 60 s each with zero crashes, leaks, or UB; any discovered bugs fixed and converted to permanent regression corpus entries.
 * **Result**: `[DONE]` — Created `tests/fuzz/` (`Makefile`, `fuzz_common.{h,c}`, `README.md`, tracked seed corpora) using Clang 23.1.5 `-fsanitize=fuzzer,address,undefined`. 60 s runs per target: `fuzz_tls_client` (400,324 runs, 6,562 exec/s), `fuzz_x509` (381,019 runs, 6,246 exec/s), `fuzz_zlib` (526,742 runs, 8,635 exec/s), `fuzz_ssh` (73,779 runs, 1,209 exec/s), `fuzz_git_pack` (1,217,366 runs, 19,956 exec/s). Caught and fixed a 2.4 GB OOM bug in `git_apply_delta()` (`net/git_pack.c`: missing `dst_sz > GIT_PACK_MAX_OBJ_BYTES` cap + overflow-safe copy bounds); saved crasher to `tests/fuzz/corpus/fuzz_git_pack/crash_delta_oom`.
 
-### 88.3 — Local Content & Protocol Fuzzers
+### 88.3 — Local Content & Protocol Fuzzers `[DONE]`
 * Add libFuzzer targets for: `fuzz_epub`, `fuzz_ttf`, `fuzz_9p` (9P2000 / 9P2000.lp), `fuzz_http_ws`, `fuzz_net_ip_tcp_dns`, `fuzz_fat32`, `fuzz_elf`, and `fuzz_markdown_latex`.
 * **Acceptance**: All targets run cleanly under ASan/UBSan with committed seed corpora and zero unhandled crashes/UB.
+* **Result**: `[DONE]` — Added all 8 targets to `tests/fuzz/` (`Makefile`, `README.md`, tracked seed corpora) with `$(OUT)/gen/tcp.c` and `$(OUT)/gen/elf.c` host fence transforms. 60 s runs per target under ASan/UBSan/LSan (zero crashes, leaks, OOMs, or UB): `fuzz_epub` (1,856,279 runs, cov 449), `fuzz_ttf` (9,969,492 runs, cov 374 after adding valid 7-table TTF seed), `fuzz_9p` (14,536,432 runs, cov 429), `fuzz_http_ws` (11,928,604 runs, cov 142), `fuzz_net_ip_tcp_dns` (42,912,143 runs, cov 80), `fuzz_fat32` (2,974,435 runs, cov 309), `fuzz_elf` (2,856,976 runs, cov 172), `fuzz_markdown_latex` (237,353 runs, cov 1741).
 
 ### 88.4 — Static Analysis & Compiler Hardening Gate
 * Enable `-Wformat-security` across all presets (fix any flagged call sites).

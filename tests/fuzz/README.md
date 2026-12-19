@@ -28,3 +28,24 @@ never dirty the working tree.
   Adler-32, CRC-32.
 - `fuzz_ssh`: SSH-2 banner, KEXINIT, X25519 ECDH reply, framing, channel I/O,
   Ed25519 pubkey formatting & SHA-256 fingerprint.
+
+## Targets (Milestone 88.3)
+
+- `fuzz_epub`: `epub_open`, `epub_load_chapter_md`, `epub_find_spine_href`,
+  `epub_xhtml_to_md`.
+- `fuzz_ttf`: `ttf_open_mem`, `ttf_glyph_index`, `ttf_advance_px`,
+  `ttf_rasterize_glyph_id`, `ttf_ot_init`, `ttf_ot_shape`.
+- `fuzz_9p`: `p9_server_process` across all 3 auth policies (`NOT_REQUIRED`,
+  `REQUIRED`, `REQUIRED_RO`) over an in-memory VFS.
+- `fuzz_http_ws`: `ws_parse_header`, `ws_unmask`, `ws_build_header`,
+  `http_parse_url_ex`, `http_parse_url`, `ws_accept_key`.
+- `fuzz_net_ip_tcp_dns`: `arp_input`, `ip_input`, and `tcp_service` against
+  bound UDP (7777) and TCP (564) listeners.
+- `fuzz_fat32`: `fat32_init_quiet`, `fat32_readdir`, `fat32_read_at`,
+  `fat32_find_file`, `fat32_read_file`, `fat32_write_file`,
+  `fat32_remove_file`, `fat32_check` over an in-memory 256-sector disk.
+- `fuzz_elf`: `elf_spawn` over unmodified `arch/riscv/common/elf.c` with
+  stubbed VFS, `mem_domain`, `sched`, and `palloc`.
+- `fuzz_markdown_latex`: `md_parse_line`, `md_span_init`/`md_span_next`,
+  `md_parse_table_cells`, `md_heading_slug`, `latex_parse`, `latex_layout`,
+  all 3 renderers (`canvas1`, `gray8`, `rgb565`), `latex_to_unicode`.
