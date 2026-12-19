@@ -40,6 +40,30 @@ history.
 
 # A. Actionable
 
+## Tab5 `ina226` (0x41) misses `sensor_hub` boot probe immediately after `tlv493d` (found 2026-12-19)
+
+**Destination: `drivers/sensor_hub.c` / `drivers/i2c_bus.c` (M5Stack Tab5).**
+During `probe_bme280()` at boot (and on consecutive `sensor init` calls right
+after `tlv493d`'s `0x00 0xFF` general call and `0x5E` read-only NACK),
+`ina226_init()` misses `0x41` even though `i2c rd 41 fe 2` and `ff 2` return
+`54 49` / `22 60` (`TI` / ``"`"``) cleanly and a later `sensor init` detects
+`ina226` (`battery 7.469 V -0.003 A -0.022 W 35.4 % idle`). Until detected,
+`power` reports no battery and `eventtest` misses `WIN_EV_POWER` (once
+detected, `eventtest` delivers `power 1 last 35 %, flags 0x0`). **Next step:**
+register/probe `ina226` before `tlv493d` in `drivers/sensor_hub.c` or inspect
+ESP32-P4 I2C recovery after the read-only NACK on `0x5E`.
+
+## RP2350 `lugalos.uf2` multi-family blocks with `picotool load -f ... -x` (found 2026-12-19)
+
+**Destination: `tools/` / CMake UF2 packaging or flashing script.**
+`build/rp2350-*/lugalos.uf2` leads with a 1-block `0xe48bff57` (`absolute`
+partition table) before the `0xe48bff5a` (`rp2350-riscv`) kernel blocks.
+`picotool load -f lugalos.uf2 -x` prints `Multiple family IDs in a single UF2
+file - only using first one`, writes only the first family block, and exits
+with `Cannot execute as file does not contain a valid RP2 executable image`.
+**Workaround:** extract the `0xe48bff5a` blocks into a standalone UF2 and load
+with `picotool load -v -p 0 <kernel.uf2>` followed by `picotool reboot -f`.
+
 ## The VisionFive 2 sees an older /sd0 right after U-Boot `fatwrite` (found 2026-11-09)
 
 **Destination: the VisionFive 2 SDMMC driver.** Booted by `test_visionfive2.py` (YMODEM, then

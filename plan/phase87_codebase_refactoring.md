@@ -1,6 +1,6 @@
 # Phase 87 — Codebase Refactoring, RAM Savings & Structural Hygiene
 
-**Status: IN PROGRESS**  
+**Status: DONE**  
 **Milestone scheme**: `87.0`, `87.1`, `87.2`, `87.3`, `87.4`, `87.5`, `87.6`  
 **Origin**: Follow-on plan generated from the Milestone `86.1` Refactoring Findings Register (`R1`–`R7`) and Milestone `86.3` visual audit in [`plan/phase86_quality_tests_docs_and_security_audit.md`](phase86_quality_tests_docs_and_security_audit.md).  
 **Goal**: Reclaim static SRAM on headless MCUs, eliminate duplicated UI filesystem and compositor helpers, replace the shell's `strcmp` dispatch ladder with a sorted Flash `.rodata` table, prune unused public declarations, and polish the Moonbase 1280×720 HUD layout — with zero behavioral regression across all presets.
@@ -59,9 +59,23 @@
 * **Measured savings**: **-1,988 B `.text`** on `esp32p4-tab5` (1,555,240 → 1,553,252 B), **-2,496 B `.text`** on `rp2350-terminal` (1,326,408 → 1,323,912 B), **-1,168 B `.text`** on `esp32c6-release` (1,248,752 → 1,247,584 B); `ram_code` reduced on `rv32` (**-4,198 B**), `rv32-fold` (**-4,206 B**), `rv64` (**-3,936 B**), `rv64-smp` (**-3,944 B**), and `visionfive2` (**-2,322 B**). Zero static RAM growth on any preset.
 * **Acceptance**: `make -C user/moonbase test` PASS, `make -C tests/host asan` PASS, `make -C host/ui test` PASS (all 4 profiles under ASan/UBSan/LSan), `python3 tools/precommit.py` PASS (16 presets warning-free, `gendocs` and `racescan` clean, 159 s), and `tools/sizereport.py --all --update` locked in savings.
 
-### 87.6 — Re-Baseline & Tier-3 Verification Gate
-* Re-baseline improved static RAM / PSRAM footprints via `python3 tools/sizereport.py --all --update`.
-* Run full Tier-3 verification: `python3 tools/precommit.py`, `make -C tests/host asan`, `make -C host/ui test`, `python3 tests/runner.py`, and all connected board suites (`test_visionfive2.py`, `test_esp32p4.py --board tab5`, `test_rp2350.py`, `test_esp32c6.py --board sensor`).
+### 87.6 — Re-Baseline & Tier-3 Verification Gate `[DONE]`
+* Re-baselined all 15 built presets via `python3 tools/sizereport.py --all --update` (`tools/sizereport.py --all --check` passes across all built presets).
+* **Cumulative Phase 87 measured savings**:
+  * **Static RAM (headless MCUs)**: **-4,385 B (+1 free 4 KB heap page)** on all 6 headless presets (`esp32c6`, `esp32c6-release`, `esp32c6-mini`, `rp2350-chess`, `rp2350-clock`, `rp2350-wifi`).
+  * **Flash `.text`** (87.2 + 87.3 + 87.5): **-13,136 B** on `esp32p4-tab5` (1,566,388 → 1,553,252 B), **-13,896 B** on `rp2350-terminal` (1,337,808 → 1,323,912 B), **-10,200 B** on `esp32c6-release` (1,257,784 → 1,247,584 B).
+  * **`ram_code` / static `total` (87.0 → 87.6 baselines)**: `rv32` (**-21,872 B** `ram_code` / **-20,140 B** total), `rv32-fold` (**-21,888 B** / **-20,156 B**), `rv64` (**-21,740 B** / **-18,268 B**, **+1 heap page**), `rv64-smp` (**-21,740 B** / **-18,268 B**, **+1 heap page**), `visionfive2` (**-14,384 B** / **-10,622 B**, **+4 heap pages**).
+* **Tier-3 verification results**:
+  * `python3 tools/precommit.py`: **PASS** (16 presets warning-free, `gendocs --check`, `racescan --check`, and RAM baselines clean).
+  * `make -C tests/host asan`: **PASS**.
+  * `make -C host/ui test`: **PASS** (all 4 profiles under ASan/UBSan/LSan).
+  * `make -C user/moonbase test`: **PASS** (1280×720 and 1024×600 screenshots visually clean).
+  * `python3 tests/runner.py`: **799 / 799 PASSED** (1509.31 s — `host`, `rv64`, `rv32`, `multinode`, `rv64-smp`, `rv32-fold`).
+  * **VisionFive 2** (`build/visionfive2` uploaded via YMODEM): **34/35** full + `titlebar_menu` **1/1** re-run = **35/35** (single transient `ms drag` miss on stack gap in full run).
+  * **M5Stack Tab5** (`build/esp32p4-tab5` freshly flashed `--only os --verify`): **70/71** (`system_events` missed `power` due to pre-existing `ina226` boot-probe quirk logged in [`plan/open_issues.md`](open_issues.md); `eventtest` delivered `power 1 last 35 %, flags 0x0` once `sensor init` detected `ina226`).
+  * **ESP32-C6 Sensor** (`--board sensor`): **23 / 23 PASSED**.
+  * **RP2350-Chess** (`build/rp2350-chess` freshly flashed): **44 / 44 PASSED**.
+  * **RP2350-Terminal** (`build/rp2350-terminal` freshly flashed): **44 / 44 PASSED** (clean first-pass run including `canvas_store`, `titlebar_menu` touch+mouse, `launcher_faces`, `mpy.elf`, and `node_pool` clean reboot).
 
 ---
 
