@@ -250,6 +250,53 @@ static void on_alarm(int sig) {
     _exit(3);
 }
 
+static bool g_test_hw_rng;
+static uint32_t g_test_hw_val;
+bool random_is_hardware(void) { return g_test_hw_rng; }
+void random_bytes(void *buf, uint32_t len) {
+    uint8_t *p = (uint8_t *)buf;
+    if (g_test_hw_rng && len == 4) {
+        memcpy(p, &g_test_hw_val, 4);
+        return;
+    }
+    for (uint32_t i = 0; i < len; i++) p[i] = (uint8_t)rand();
+}
+
+static void test_hw_isn(void) {
+    static uint8_t f[NETIF_FRAME_MAX];
+    reset_stack();
+    if (tcp_listen(TCP_PORT) != 0) {
+        fprintf(stderr, "FAIL: tcp_listen for hw_isn\n");
+        exit(1);
+    }
+    g_test_hw_rng = true;
+    g_test_hw_val = 0x13579BDFu;
+    g_sport = 41001;
+    g_now_ms = 100;
+    uint32_t len = tcp(f, 0x02, 100, 0, 0);
+    deliver(f, len);
+    uint32_t isn1 = (g_last_tx_len >= 54) ? seq_of(g_last_tx) : 0;
+    len = tcp(f, 0x04, 101, 0, 0);
+    deliver(f, len);
+
+    g_test_hw_val = 0xA5C3E1F7u;
+    g_sport = 41002;
+    g_now_ms = 100;
+    len = tcp(f, 0x02, 200, 0, 0);
+    deliver(f, len);
+    uint32_t isn2 = (g_last_tx_len >= 54) ? seq_of(g_last_tx) : 0;
+    g_test_hw_rng = false;
+
+    uint32_t expect1 = 0x13579BDFu + (100u << 8);
+    uint32_t expect2 = 0xA5C3E1F7u + (100u << 8);
+    if (isn1 != expect1 || isn2 != expect2 || (isn2 - isn1) == 0x10000u) {
+        fprintf(stderr, "FAIL: hw ISN mismatch: got 0x%08x/0x%08x want 0x%08x/0x%08x\n",
+                isn1, isn2, expect1, expect2);
+        exit(1);
+    }
+    printf("net_host: S6 hardware-seeded ISN OK (0x%08x, 0x%08x)\n", isn1, isn2);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     int iterations = argc > 1 ? atoi(argv[1]) : 2000;
@@ -336,6 +383,7 @@ int main(int argc, char **argv) {
         tcp_service();
         alarm(0);
     }
+    test_hw_isn();
     printf("net_host: %d mutated bursts (seed %llu), %u TCP accepted in all, no fault\n",
            iterations, (unsigned long long)seed, tcp_accepted_total());
     return 0;

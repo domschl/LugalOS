@@ -236,4 +236,5 @@ __attribute__((weak)) void random_bytes(void *buf, uint32_t len) {
     uint8_t *p = (uint8_t *)buf;
     for (uint32_t i = 0; i < len; i++) p[i] = (uint8_t)rand();
 }
+__attribute__((weak)) bool random_is_hardware(void) { return false; }
 

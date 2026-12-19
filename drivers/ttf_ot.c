@@ -10,8 +10,12 @@
 
 #define OT_MAX_LOOKUPS 512
 
+static inline bool ot_has(uint32_t len, uint32_t off, uint32_t need) {
+    return off <= len && need <= len - off;
+}
+
 static inline uint16_t ot_u16(const uint8_t *b, uint32_t len, uint32_t off) {
-    if (off + 2u > len) return 0;
+    if (!ot_has(len, off, 2u)) return 0;
     return (uint16_t)(((uint16_t)b[off] << 8) | b[off + 1u]);
 }
 
@@ -20,18 +24,19 @@ static inline int16_t ot_s16(const uint8_t *b, uint32_t len, uint32_t off) {
 }
 
 static inline uint32_t ot_u32(const uint8_t *b, uint32_t len, uint32_t off) {
-    if (off + 4u > len) return 0;
+    if (!ot_has(len, off, 4u)) return 0;
     return ((uint32_t)b[off] << 24) | ((uint32_t)b[off + 1u] << 16) |
            ((uint32_t)b[off + 2u] << 8) | (uint32_t)b[off + 3u];
 }
 
 uint32_t ttf_ot_required_bytes(const ttf_font_t *f) {
     if (!f) return 0;
-    uint32_t total = 0;
-    if (f->gsub_len >= 10u) total += (f->gsub_len + 3u) & ~3u;
-    if (f->gpos_len >= 10u) total += (f->gpos_len + 3u) & ~3u;
-    if (f->kern_len >= 4u)  total += (f->kern_len + 3u) & ~3u;
-    return total;
+    uint64_t total = 0;
+    if (f->gsub_len >= 10u) total += ((uint64_t)f->gsub_len + 3ull) & ~3ull;
+    if (f->gpos_len >= 10u) total += ((uint64_t)f->gpos_len + 3ull) & ~3ull;
+    if (f->kern_len >= 4u)  total += ((uint64_t)f->kern_len + 3ull) & ~3ull;
+    if (total > 0xFFFFFFFFull) return 0;
+    return (uint32_t)total;
 }
 
 bool ttf_ot_init(ttf_ot_t *ot, const ttf_font_t *f, uint32_t script_tag,
@@ -42,21 +47,23 @@ bool ttf_ot_init(ttf_ot_t *ot, const ttf_font_t *f, uint32_t script_tag,
     if (!buf || buf_cap == 0) return true;
 
     uint32_t pos = 0;
-    if (f->gsub_len >= 10u && pos + f->gsub_len <= buf_cap) {
+    if (f->gsub_len >= 10u && ot_has(buf_cap, pos, f->gsub_len)) {
         if (f->read_fn(f->read_ctx, f->gsub_off, buf + pos, f->gsub_len) == 0) {
             ot->gsub = buf + pos;
             ot->gsub_len = f->gsub_len;
-            pos = (pos + f->gsub_len + 3u) & ~3u;
+            uint64_t next = ((uint64_t)pos + f->gsub_len + 3ull) & ~3ull;
+            pos = (next <= buf_cap) ? (uint32_t)next : buf_cap;
         }
     }
-    if (f->gpos_len >= 10u && pos + f->gpos_len <= buf_cap) {
+    if (f->gpos_len >= 10u && ot_has(buf_cap, pos, f->gpos_len)) {
         if (f->read_fn(f->read_ctx, f->gpos_off, buf + pos, f->gpos_len) == 0) {
             ot->gpos = buf + pos;
             ot->gpos_len = f->gpos_len;
-            pos = (pos + f->gpos_len + 3u) & ~3u;
+            uint64_t next = ((uint64_t)pos + f->gpos_len + 3ull) & ~3ull;
+            pos = (next <= buf_cap) ? (uint32_t)next : buf_cap;
         }
     }
-    if (f->kern_len >= 4u && pos + f->kern_len <= buf_cap) {
+    if (f->kern_len >= 4u && ot_has(buf_cap, pos, f->kern_len)) {
         if (f->read_fn(f->read_ctx, f->kern_off, buf + pos, f->kern_len) == 0) {
             ot->kern = buf + pos;
             ot->kern_len = f->kern_len;
@@ -66,11 +73,11 @@ bool ttf_ot_init(ttf_ot_t *ot, const ttf_font_t *f, uint32_t script_tag,
 }
 
 static int ot_coverage(const uint8_t *t, uint32_t len, uint32_t off, uint16_t gid) {
-    if (off + 4u > len) return -1;
+    if (!ot_has(len, off, 4u)) return -1;
     uint16_t fmt = ot_u16(t, len, off);
     uint16_t cnt = ot_u16(t, len, off + 2u);
     if (fmt == 1u) {
-        if (off + 4u + (uint32_t)cnt * 2u > len) return -1;
+        if (!ot_has(len, off + 4u, (uint32_t)cnt * 2u)) return -1;
         int lo = 0, hi = (int)cnt - 1;
         while (lo <= hi) {
             int mid = lo + (hi - lo) / 2;
@@ -82,7 +89,7 @@ static int ot_coverage(const uint8_t *t, uint32_t len, uint32_t off, uint16_t gi
         return -1;
     }
     if (fmt == 2u) {
-        if (off + 4u + (uint32_t)cnt * 6u > len) return -1;
+        if (!ot_has(len, off + 4u, (uint32_t)cnt * 6u)) return -1;
         int lo = 0, hi = (int)cnt - 1;
         while (lo <= hi) {
             int mid = lo + (hi - lo) / 2;
@@ -99,10 +106,10 @@ static int ot_coverage(const uint8_t *t, uint32_t len, uint32_t off, uint16_t gi
 }
 
 static uint16_t ot_classdef(const uint8_t *t, uint32_t len, uint32_t off, uint16_t gid) {
-    if (off + 4u > len) return 0;
+    if (!ot_has(len, off, 4u)) return 0;
     uint16_t fmt = ot_u16(t, len, off);
     if (fmt == 1u) {
-        if (off + 6u > len) return 0;
+        if (!ot_has(len, off, 6u)) return 0;
         uint16_t start = ot_u16(t, len, off + 2u);
         uint16_t cnt = ot_u16(t, len, off + 4u);
         if (gid < start || gid >= start + cnt) return 0;
@@ -110,7 +117,7 @@ static uint16_t ot_classdef(const uint8_t *t, uint32_t len, uint32_t off, uint16
     }
     if (fmt == 2u) {
         uint16_t cnt = ot_u16(t, len, off + 2u);
-        if (off + 4u + (uint32_t)cnt * 6u > len) return 0;
+        if (!ot_has(len, off + 4u, (uint32_t)cnt * 6u)) return 0;
         int lo = 0, hi = (int)cnt - 1;
         while (lo <= hi) {
             int mid = lo + (hi - lo) / 2;
@@ -181,7 +188,7 @@ static uint16_t ot_collect_lookups(const uint8_t *t, uint32_t len,
     uint16_t fl_cnt = ot_u16(t, len, fl_off);
 
     uint16_t n_active = 0;
-    for (uint16_t fi = 0; fi <= fidx_cnt; fi++) {
+    for (uint32_t fi = 0; fi <= (uint32_t)fidx_cnt; fi++) {
         uint16_t feat_idx;
         if (fi == 0) {
             if (req_feat == 0xFFFFu) continue;
@@ -215,7 +222,7 @@ static uint16_t ot_collect_lookups(const uint8_t *t, uint32_t len,
 
 static int gsub_apply_lookup_at(const uint8_t *t, uint32_t len, uint32_t ll_off,
                                 uint16_t lidx, uint16_t *gids, int *plen,
-                                int max_out, int pos, int depth);
+                                int max_out, int pos, int depth, int *budget);
 
 static bool gsub_match_seq(const uint8_t *t, uint32_t len,
                            const uint16_t *gids, int glen, int pos,
@@ -270,17 +277,18 @@ static bool gsub_match_seq(const uint8_t *t, uint32_t len,
 static int gsub_apply_subst_records(const uint8_t *t, uint32_t len, uint32_t ll_off,
                                     uint16_t scnt, uint32_t srec_off,
                                     uint16_t *gids, int *plen, int max_out,
-                                    int pos, int inp_len, int depth) {
+                                    int pos, int inp_len, int depth, int *budget) {
     int delta_total = 0;
     for (uint16_t i = 0; i < scnt; i++) {
+        if (*budget <= 0) break;
         uint32_t rec = srec_off + (uint32_t)i * 4u;
-        if (rec + 4u > len) break;
+        if (!ot_has(len, srec_off, ((uint32_t)i + 1u) * 4u)) break;
         uint16_t seq_idx = ot_u16(t, len, rec);
         uint16_t sub_lidx = ot_u16(t, len, rec + 2u);
         int target = pos + (int)seq_idx + delta_total;
         if (target >= pos && target < *plen) {
             int before = *plen;
-            (void)gsub_apply_lookup_at(t, len, ll_off, sub_lidx, gids, plen, max_out, target, depth + 1);
+            (void)gsub_apply_lookup_at(t, len, ll_off, sub_lidx, gids, plen, max_out, target, depth + 1, budget);
             delta_total += (*plen - before);
         }
     }
@@ -291,14 +299,15 @@ static int gsub_apply_subst_records(const uint8_t *t, uint32_t len, uint32_t ll_
 static int gsub_apply_subtable(const uint8_t *t, uint32_t len, uint32_t ll_off,
                                uint16_t ltype, uint32_t sub,
                                uint16_t *gids, int *plen, int max_out,
-                               int pos, int depth) {
-    if (sub + 4u > len || pos < 0 || pos >= *plen) return 0;
+                               int pos, int depth, int *budget) {
+    if (!ot_has(len, sub, 4u) || pos < 0 || pos >= *plen || *budget <= 0) return 0;
     if (ltype == 7u) {
-        if (sub + 8u > len) return 0;
+        if (!ot_has(len, sub, 8u)) return 0;
         uint16_t ext_type = ot_u16(t, len, sub + 2u);
         uint32_t ext_off = ot_u32(t, len, sub + 4u);
+        if (ext_type == 7u || ext_off == 0u || ext_off > len - sub) return 0;
         return gsub_apply_subtable(t, len, ll_off, ext_type, sub + ext_off,
-                                   gids, plen, max_out, pos, depth);
+                                   gids, plen, max_out, pos, depth, budget);
     }
 
     uint16_t fmt = ot_u16(t, len, sub);
@@ -321,9 +330,9 @@ static int gsub_apply_subtable(const uint8_t *t, uint32_t len, uint32_t ll_off,
         uint16_t scnt = ot_u16(t, len, sub + 4u);
         if ((uint16_t)cov >= scnt) return 0;
         uint32_t seq = sub + ot_u16(t, len, sub + 6u + (uint32_t)cov * 2u);
-        if (seq + 2u > len) return 0;
+        if (!ot_has(len, seq, 2u)) return 0;
         uint16_t gcnt = ot_u16(t, len, seq);
-        if (gcnt == 0 || seq + 2u + (uint32_t)gcnt * 2u > len) return 0;
+        if (gcnt == 0 || !ot_has(len, seq + 2u, (uint32_t)gcnt * 2u)) return 0;
         int extra = (int)gcnt - 1;
         if (*plen + extra > max_out) return 0;
         if (extra > 0 && pos + 1 < *plen) {
@@ -340,14 +349,16 @@ static int gsub_apply_subtable(const uint8_t *t, uint32_t len, uint32_t ll_off,
         uint16_t lscnt = ot_u16(t, len, sub + 4u);
         if ((uint16_t)cov >= lscnt) return 0;
         uint32_t lset = sub + ot_u16(t, len, sub + 6u + (uint32_t)cov * 2u);
-        if (lset + 2u > len) return 0;
+        if (!ot_has(len, lset, 2u)) return 0;
         uint16_t lcnt = ot_u16(t, len, lset);
+        if (!ot_has(len, lset + 2u, (uint32_t)lcnt * 2u)) return 0;
         for (uint16_t i = 0; i < lcnt; i++) {
             uint32_t lig = lset + ot_u16(t, len, lset + 2u + (uint32_t)i * 2u);
-            if (lig + 4u > len) continue;
+            if (!ot_has(len, lig, 4u)) continue;
             uint16_t lig_gid = ot_u16(t, len, lig);
             uint16_t comp_cnt = ot_u16(t, len, lig + 2u);
             if (comp_cnt == 0 || pos + (int)comp_cnt > *plen) continue;
+            if (!ot_has(len, lig + 4u, (uint32_t)(comp_cnt - 1u) * 2u)) continue;
             bool ok = true;
             for (uint16_t c = 1; c < comp_cnt; c++) {
                 if (gids[pos + (int)c] != ot_u16(t, len, lig + 4u + (uint32_t)(c - 1u) * 2u)) {
@@ -374,7 +385,7 @@ static int gsub_apply_subtable(const uint8_t *t, uint32_t len, uint32_t ll_off,
             uint32_t back_cd = 0, inp_cd = 0, look_cd = 0;
             uint32_t set_cnt_off;
             if (is_cls) {
-                if (sub + 12u > len) return 0;
+                if (!ot_has(len, sub, 12u)) return 0;
                 back_cd = sub + ot_u16(t, len, sub + 4u);
                 inp_cd  = sub + ot_u16(t, len, sub + 6u);
                 look_cd = sub + ot_u16(t, len, sub + 8u);
@@ -382,45 +393,56 @@ static int gsub_apply_subtable(const uint8_t *t, uint32_t len, uint32_t ll_off,
             } else {
                 set_cnt_off = sub + 4u;
             }
+            if (!ot_has(len, set_cnt_off, 2u)) return 0;
             uint16_t rscnt = ot_u16(t, len, set_cnt_off);
             uint16_t set_idx = is_cls
                 ? ot_classdef(t, len, inp_cd, gids[pos])
                 : (uint16_t)ot_coverage(t, len, cov_off, gids[pos]);
-            if (set_idx >= rscnt) return 0;
+            if (set_idx >= rscnt || !ot_has(len, set_cnt_off + 2u, ((uint32_t)set_idx + 1u) * 2u)) return 0;
             uint16_t rs_rel = ot_u16(t, len, set_cnt_off + 2u + (uint32_t)set_idx * 2u);
             if (rs_rel == 0) return 0;
             uint32_t rset = sub + rs_rel;
+            if (!ot_has(len, rset, 2u)) return 0;
             uint16_t rcnt = ot_u16(t, len, rset);
+            if (!ot_has(len, rset + 2u, (uint32_t)rcnt * 2u)) return 0;
             for (uint16_t r = 0; r < rcnt; r++) {
                 uint32_t rule = rset + ot_u16(t, len, rset + 2u + (uint32_t)r * 2u);
-                if (rule + 8u > len) continue;
+                if (!ot_has(len, rule, 8u)) continue;
                 uint16_t bc = ot_u16(t, len, rule);
                 uint32_t bo = rule + 2u;
+                if (!ot_has(len, bo, (uint32_t)bc * 2u + 2u)) continue;
                 uint16_t ic = ot_u16(t, len, bo + (uint32_t)bc * 2u);
                 if (ic == 0) continue;
                 uint32_t io = bo + (uint32_t)bc * 2u + 2u;
+                if (!ot_has(len, io, (uint32_t)(ic - 1u) * 2u + 2u)) continue;
                 uint16_t lc = ot_u16(t, len, io + (uint32_t)(ic - 1u) * 2u);
                 uint32_t lo = io + (uint32_t)(ic - 1u) * 2u + 2u;
+                if (!ot_has(len, lo, (uint32_t)lc * 2u + 2u)) continue;
                 uint16_t sc = ot_u16(t, len, lo + (uint32_t)lc * 2u);
                 uint32_t so = lo + (uint32_t)lc * 2u + 2u;
+                if (!ot_has(len, so, (uint32_t)sc * 4u)) continue;
                 if (gsub_match_seq(t, len, gids, *plen, pos, bc, bo, ic, io, lc, lo,
                                    is_cls, back_cd, inp_cd, look_cd, false)) {
-                    return gsub_apply_subst_records(t, len, ll_off, sc, so, gids, plen, max_out, pos, (int)ic, depth);
+                    return gsub_apply_subst_records(t, len, ll_off, sc, so, gids, plen, max_out, pos, (int)ic, depth, budget);
                 }
             }
         } else if (fmt == 3u) {
             uint16_t bc = ot_u16(t, len, sub + 2u);
             uint32_t bo = sub + 4u;
+            if (!ot_has(len, bo, (uint32_t)bc * 2u + 2u)) return 0;
             uint16_t ic = ot_u16(t, len, bo + (uint32_t)bc * 2u);
             if (ic == 0) return 0;
             uint32_t io = bo + (uint32_t)bc * 2u + 2u;
+            if (!ot_has(len, io, (uint32_t)ic * 2u + 2u)) return 0;
             uint16_t lc = ot_u16(t, len, io + (uint32_t)ic * 2u);
             uint32_t lo = io + (uint32_t)ic * 2u + 2u;
+            if (!ot_has(len, lo, (uint32_t)lc * 2u + 2u)) return 0;
             uint16_t sc = ot_u16(t, len, lo + (uint32_t)lc * 2u);
             uint32_t so = lo + (uint32_t)lc * 2u + 2u;
+            if (!ot_has(len, so, (uint32_t)sc * 4u)) return 0;
             if (gsub_match_seq(t, len, gids, *plen, pos, bc, bo, ic, io, lc, lo,
                                false, sub, 0, 0, true)) {
-                return gsub_apply_subst_records(t, len, ll_off, sc, so, gids, plen, max_out, pos, (int)ic, depth);
+                return gsub_apply_subst_records(t, len, ll_off, sc, so, gids, plen, max_out, pos, (int)ic, depth, budget);
             }
         }
     }
@@ -429,17 +451,19 @@ static int gsub_apply_subtable(const uint8_t *t, uint32_t len, uint32_t ll_off,
 
 static int gsub_apply_lookup_at(const uint8_t *t, uint32_t len, uint32_t ll_off,
                                 uint16_t lidx, uint16_t *gids, int *plen,
-                                int max_out, int pos, int depth) {
-    if (depth > 8) return 0;
+                                int max_out, int pos, int depth, int *budget) {
+    if (depth > 8 || --(*budget) <= 0) return 0;
     uint16_t lcount = ot_u16(t, len, ll_off);
     if (lidx >= lcount) return 0;
     uint32_t loff = ll_off + ot_u16(t, len, ll_off + 2u + (uint32_t)lidx * 2u);
-    if (loff + 6u > len) return 0;
+    if (!ot_has(len, loff, 6u)) return 0;
     uint16_t ltype = ot_u16(t, len, loff);
     uint16_t sub_cnt = ot_u16(t, len, loff + 4u);
+    if (!ot_has(len, loff + 6u, (uint32_t)sub_cnt * 2u)) return 0;
     for (uint16_t s = 0; s < sub_cnt; s++) {
+        if (*budget <= 0) break;
         uint32_t sub = loff + ot_u16(t, len, loff + 6u + (uint32_t)s * 2u);
-        int adv = gsub_apply_subtable(t, len, ll_off, ltype, sub, gids, plen, max_out, pos, depth);
+        int adv = gsub_apply_subtable(t, len, ll_off, ltype, sub, gids, plen, max_out, pos, depth, budget);
         if (adv > 0) return adv;
     }
     return 0;
@@ -462,13 +486,16 @@ static int16_t gpos_valrec_xadv(const uint8_t *t, uint32_t len, uint32_t off, ui
 }
 
 static int16_t gpos_pair_kern(const uint8_t *t, uint32_t len, uint32_t sub,
-                              uint16_t g1, uint16_t g2, bool *matched) {
-    if (sub + 10u > len) return 0;
+                              uint16_t g1, uint16_t g2, bool *matched, bool allow_ext) {
+    if (!ot_has(len, sub, 10u)) return 0;
     uint16_t fmt = ot_u16(t, len, sub);
     if (fmt == 9u) {
+        if (!allow_ext) return 0;
         uint16_t ext_type = ot_u16(t, len, sub + 2u);
         uint32_t ext_off = ot_u32(t, len, sub + 4u);
-        if (ext_type == 2u) return gpos_pair_kern(t, len, sub + ext_off, g1, g2, matched);
+        if (ext_type == 2u && ext_off != 0u && ext_off <= len - sub) {
+            return gpos_pair_kern(t, len, sub + ext_off, g1, g2, matched, false);
+        }
         return 0;
     }
     int cov = ot_coverage(t, len, sub + ot_u16(t, len, sub + 2u), g1);
@@ -481,12 +508,12 @@ static int16_t gpos_pair_kern(const uint8_t *t, uint32_t len, uint32_t sub,
 
     if (fmt == 1u) {
         uint16_t psc = ot_u16(t, len, sub + 8u);
-        if ((uint16_t)cov >= psc) return 0;
+        if ((uint16_t)cov >= psc || !ot_has(len, sub + 10u, ((uint32_t)cov + 1u) * 2u)) return 0;
         uint32_t pset = sub + ot_u16(t, len, sub + 10u + (uint32_t)cov * 2u);
-        if (pset + 2u > len) return 0;
+        if (!ot_has(len, pset, 2u)) return 0;
         uint16_t pvc = ot_u16(t, len, pset);
         uint32_t rec_sz = 2u + vs1 + vs2;
-        if (pset + 2u + (uint32_t)pvc * rec_sz > len) return 0;
+        if (!ot_has(len, pset + 2u, (uint32_t)pvc * rec_sz)) return 0;
         int lo = 0, hi = (int)pvc - 1;
         while (lo <= hi) {
             int mid = lo + (hi - lo) / 2;
@@ -500,7 +527,7 @@ static int16_t gpos_pair_kern(const uint8_t *t, uint32_t len, uint32_t sub,
             else hi = mid - 1;
         }
     } else if (fmt == 2u) {
-        if (sub + 16u > len) return 0;
+        if (!ot_has(len, sub, 16u)) return 0;
         uint32_t cd1 = sub + ot_u16(t, len, sub + 8u);
         uint32_t cd2 = sub + ot_u16(t, len, sub + 10u);
         uint16_t c1cnt = ot_u16(t, len, sub + 12u);
@@ -509,8 +536,9 @@ static int16_t gpos_pair_kern(const uint8_t *t, uint32_t len, uint32_t sub,
         uint16_t c2 = ot_classdef(t, len, cd2, g2);
         if (c1 >= c1cnt || c2 >= c2cnt) return 0;
         uint32_t cell_sz = vs1 + vs2;
-        uint32_t off = sub + 16u + ((uint32_t)c1 * c2cnt + c2) * cell_sz;
-        if (off + cell_sz > len) return 0;
+        uint64_t rel = 16ull + ((uint64_t)c1 * (uint64_t)c2cnt + (uint64_t)c2) * (uint64_t)cell_sz;
+        if (rel > len - sub || cell_sz > len - sub - rel) return 0;
+        uint32_t off = sub + (uint32_t)rel;
         *matched = true;
         return gpos_valrec_xadv(t, len, off, vf1);
     }
@@ -572,12 +600,13 @@ int ttf_ot_shape(const ttf_font_t *f, const ttf_ot_t *ot,
                                k_gsub_feats, (int)(sizeof(k_gsub_feats) / sizeof(k_gsub_feats[0])),
                                active, &lcount) > 0) {
             uint16_t ll_off = ot_u16(ot->gsub, ot->gsub_len, 8u);
-            for (uint16_t li = 0; li < lcount; li++) {
+            int budget = max_out * 16 + 256;
+            for (uint16_t li = 0; li < lcount && budget > 0; li++) {
                 if (!(active[li >> 3] & (1u << (li & 7u)))) continue;
                 int p = 0;
-                while (p < len) {
+                while (p < len && budget > 0) {
                     int adv = gsub_apply_lookup_at(ot->gsub, ot->gsub_len, ll_off,
-                                                   li, out_gids, &len, max_out, p, 0);
+                                                   li, out_gids, &len, max_out, p, 0, &budget);
                     p += (adv > 0) ? adv : 1;
                 }
             }
@@ -602,12 +631,13 @@ int ttf_ot_shape(const ttf_font_t *f, const ttf_ot_t *ot,
                     if (ltype != 2u && ltype != 9u) continue;
                     got_gpos = true;
                     uint16_t scnt = ot_u16(ot->gpos, ot->gpos_len, loff + 4u);
+                    if (!ot_has(ot->gpos_len, loff + 6u, (uint32_t)scnt * 2u)) continue;
                     for (int i = 0; i + 1 < len; i++) {
                         for (uint16_t s = 0; s < scnt; s++) {
                             uint32_t sub = loff + ot_u16(ot->gpos, ot->gpos_len, loff + 6u + (uint32_t)s * 2u);
                             bool matched = false;
                             int16_t kv = gpos_pair_kern(ot->gpos, ot->gpos_len, sub,
-                                                        out_gids[i], out_gids[i + 1], &matched);
+                                                        out_gids[i], out_gids[i + 1], &matched, true);
                             if (matched) {
                                 out_kern_fu[i] = (int16_t)(out_kern_fu[i] + kv);
                                 break;

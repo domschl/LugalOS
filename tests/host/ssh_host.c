@@ -472,6 +472,43 @@ int main(void) {
     close(fds[0]);
     pthread_join(th, NULL);
 
+    /* 6. Truncated SSH_MSG_KEXINIT (pkt_len = 1 and 16) rejected */
+    for (int t = 0; t < 2; t++) {
+        uint32_t bad_len = (t == 0) ? 1u : 16u;
+        assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+        const char *sban = "SSH-2.0-TestSrv_1.0\r\n";
+        srv_send_exact(fds[1], (const uint8_t *)sban, strlen(sban));
+        uint8_t bad_kex[16];
+        memset(bad_kex, 0, sizeof(bad_kex));
+        bad_kex[0] = 20u; /* SSH_MSG_KEXINIT */
+        uint32_t tx_seq = 0;
+        srv_send_pkt(fds[1], false, NULL, &tx_seq, bad_kex, bad_len);
+        /* Note: ssh_open_io writes client banner + KEXINIT before reading server KEXINIT;
+         * socketpair buffers are large enough for both directions. */
+        s = NULL;
+        int krc = ssh_open_io(&s, &pw_cfg, sock_recv, sock_send, &fds[0]);
+        assert(krc == SSH_ERR_PROTO && s == NULL);
+        close(fds[0]);
+        close(fds[1]);
+    }
+
+    /* 7. 70 consecutive SSH_MSG_IGNORE packets rejected */
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    {
+        const char *sban = "SSH-2.0-TestSrv_1.0\r\n";
+        srv_send_exact(fds[1], (const uint8_t *)sban, strlen(sban));
+        uint32_t tx_seq = 0;
+        uint8_t ign[5] = { 2u, 0u, 0u, 0u, 0u }; /* SSH_MSG_IGNORE */
+        for (int i = 0; i < 70; i++) {
+            srv_send_pkt(fds[1], false, NULL, &tx_seq, ign, sizeof(ign));
+        }
+        s = NULL;
+        int irc = ssh_open_io(&s, &pw_cfg, sock_recv, sock_send, &fds[0]);
+        assert(irc == SSH_ERR_PROTO && s == NULL);
+        close(fds[0]);
+        close(fds[1]);
+    }
+
     printf("ssh_host: all tests passed\n");
 
     if (getenv("SSH_LOCAL_TEST")) {

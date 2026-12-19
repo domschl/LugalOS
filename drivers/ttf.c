@@ -201,7 +201,9 @@ static uint16_t cmap_lookup_fmt4(const ttf_font_t *f, uint32_t cp) {
     if (id_range == 0) {
         return (uint16_t)((cp + id_delta) & 0xFFFFu);
     }
-    uint32_t gid_off = range_off + (uint32_t)found * 2u + id_range + (cp - sc) * 2u;
+    uint32_t gid_rel = (range_off - f->cmap_sub_off) + (uint32_t)found * 2u + id_range + (cp - sc) * 2u;
+    if (gid_rel > f->cmap_sub_len || f->cmap_sub_len - gid_rel < 2u) return 0;
+    uint32_t gid_off = f->cmap_sub_off + gid_rel;
     uint16_t gid = 0;
     if (!ttf_read_u16(f, gid_off, &gid) || gid == 0) return 0;
     return (uint16_t)((gid + id_delta) & 0xFFFFu);
@@ -226,7 +228,8 @@ static uint16_t cmap_lookup_fmt12(const ttf_font_t *f, uint32_t cp) {
         } else if (cp > ec) {
             lo = mid + 1;
         } else {
-            return (uint16_t)(sg + (cp - sc));
+            uint64_t g = (uint64_t)sg + (uint64_t)(cp - sc);
+            return (g < f->num_glyphs) ? (uint16_t)g : 0;
         }
     }
     return 0;
@@ -242,20 +245,30 @@ uint16_t ttf_glyph_index(const ttf_font_t *f, uint32_t codepoint) {
 static void ttf_hmetrics_raw(const ttf_font_t *f, uint16_t gid, int32_t *out_adv, int32_t *out_lsb) {
     uint16_t adv = 0;
     int16_t lsb = 0;
+    if (gid >= f->num_glyphs) {
+        *out_adv = 0;
+        *out_lsb = 0;
+        return;
+    }
     if (gid < f->num_hmetrics) {
+        uint32_t rel = (uint32_t)gid * 4u;
         uint8_t b[4];
-        if (ttf_read(f, f->hmtx_off + (uint32_t)gid * 4u, b, 4)) {
+        if (rel <= f->hmtx_len && f->hmtx_len - rel >= 4u &&
+            ttf_read(f, f->hmtx_off + rel, b, 4)) {
             adv = be16(b);
             lsb = bes16(b + 2);
         }
     } else {
+        uint32_t last_rel = (uint32_t)(f->num_hmetrics - 1u) * 4u;
         uint8_t b[2];
-        if (ttf_read(f, f->hmtx_off + (uint32_t)(f->num_hmetrics - 1u) * 4u, b, 2)) {
+        if (last_rel <= f->hmtx_len && f->hmtx_len - last_rel >= 2u &&
+            ttf_read(f, f->hmtx_off + last_rel, b, 2)) {
             adv = be16(b);
         }
-        uint32_t lsb_off = f->hmtx_off + (uint32_t)f->num_hmetrics * 4u +
+        uint32_t lsb_rel = (uint32_t)f->num_hmetrics * 4u +
                            (uint32_t)(gid - f->num_hmetrics) * 2u;
-        if (ttf_read(f, lsb_off, b, 2)) {
+        if (lsb_rel <= f->hmtx_len && f->hmtx_len - lsb_rel >= 2u &&
+            ttf_read(f, f->hmtx_off + lsb_rel, b, 2)) {
             lsb = bes16(b);
         }
     }
@@ -291,6 +304,8 @@ int ttf_advance_px(const ttf_font_t *f, int cell_h, uint32_t codepoint) {
 
 static bool glyph_loca_range(const ttf_font_t *f, uint16_t gid, uint32_t *out_off, uint32_t *out_len) {
     if (gid >= f->num_glyphs) return false;
+    uint32_t elem_sz = (f->loca_fmt == 0) ? 2u : 4u;
+    if (((uint32_t)gid + 2u) * elem_sz > f->loca_len) return false;
     uint32_t o0 = 0, o1 = 0;
     if (f->loca_fmt == 0) {
         uint16_t a = 0, b = 0;
@@ -310,7 +325,8 @@ static bool glyph_loca_range(const ttf_font_t *f, uint16_t gid, uint32_t *out_of
 
 /* Decode simple or compound glyph into sc->px/py/on/end_pts in font units. */
 static bool decode_glyph_outline(const ttf_font_t *f, ttf_scratch_t *sc, uint16_t gid,
-                                 int depth, int *io_npts, int *io_ncontours,
+                                 int depth, int *io_components,
+                                 int *io_npts, int *io_ncontours,
                                  int32_t m00, int32_t m01, int32_t m10, int32_t m11,
                                  int32_t dx, int32_t dy) {
     if (depth > 8) return false;
@@ -477,7 +493,9 @@ static bool decode_glyph_outline(const ttf_font_t *f, ttf_scratch_t *sc, uint16_
         int32_t cdx = (int32_t)(((int64_t)m00 * sdx + (int64_t)m01 * sdy) >> 14) + dx;
         int32_t cdy = (int32_t)(((int64_t)m10 * sdx + (int64_t)m11 * sdy) >> 14) + dy;
 
-        if (!decode_glyph_outline(f, sc, sub_gid, depth + 1, io_npts, io_ncontours,
+        if (++(*io_components) > 64) return false;
+        if (!decode_glyph_outline(f, sc, sub_gid, depth + 1, io_components,
+                                  io_npts, io_ncontours,
                                   cm00, cm01, cm10, cm11, cdx, cdy)) {
             return false;
         }
@@ -519,11 +537,13 @@ static void flatten_qbezier(ttf_scratch_t *sc, int *nedges,
 }
 
 static inline int32_t floor_div64(int32_t v) {
-    return (v >= 0) ? (v >> 6) : -(((-v) + 63) >> 6);
+    int64_t x = (int64_t)v;
+    return (x >= 0) ? (int32_t)(x >> 6) : (int32_t)-(((-x) + 63) >> 6);
 }
 
 static inline int32_t ceil_div64(int32_t v) {
-    return (v >= 0) ? ((v + 63) >> 6) : -((-v) >> 6);
+    int64_t x = (int64_t)v;
+    return (x >= 0) ? (int32_t)((x + 63) >> 6) : (int32_t)-((-x) >> 6);
 }
 
 /* Accumulate a single scanline segment (sx0, sy0) -> (sx1, sy1) within
@@ -534,6 +554,14 @@ static void raster_scanline_seg(ttf_scratch_t *sc, int py, int gw,
     if (dy == 0) return;
 
     int row_off = py * gw;
+    int32_t max_x_px = gw << 6;
+    if (sx0 < 0 && sx1 < 0) {
+        sc->cover[row_off] += dy;
+        return;
+    }
+    if (sx0 >= max_x_px && sx1 >= max_x_px) {
+        return;
+    }
     if (sx0 == sx1) {
         int32_t ix = floor_div64(sx0);
         if (ix < 0) {
@@ -598,8 +626,10 @@ bool ttf_rasterize_glyph_id(const ttf_font_t *f, ttf_scratch_t *sc, int cell_h,
     if (adv_px > 255) adv_px = 255;
     out_m->advance = (uint8_t)adv_px;
 
-    int npts = 0, ncontours = 0;
-    if (!decode_glyph_outline(f, sc, gid, 0, &npts, &ncontours,
+    if (cell_h > TTF_MAX_GLYPH_H * 4) return false;
+
+    int npts = 0, ncontours = 0, components = 0;
+    if (!decode_glyph_outline(f, sc, gid, 0, &components, &npts, &ncontours,
                               16384, 0, 0, 16384, 0, 0)) {
         return false;
     }
@@ -608,11 +638,17 @@ bool ttf_rasterize_glyph_id(const ttf_font_t *f, ttf_scratch_t *sc, int cell_h,
     }
 
     /* Scale points to 26.6 fixed-point in cell space (+y down, top = ascent). */
+    const int64_t coord_lim = 32767LL * 64LL;
     int32_t min_x = INT32_MAX, max_x = INT32_MIN;
     int32_t min_y = INT32_MAX, max_y = INT32_MIN;
     for (int i = 0; i < npts; i++) {
-        int32_t sx = (int32_t)(((int64_t)sc->px[i] * cell_h * 64) / span);
-        int32_t sy = (int32_t)(((int64_t)((int32_t)f->ascent - sc->py[i]) * cell_h * 64) / span);
+        int64_t sx64 = ((int64_t)sc->px[i] * cell_h * 64) / span;
+        int64_t sy64 = ((int64_t)((int32_t)f->ascent - sc->py[i]) * cell_h * 64) / span;
+        if (sx64 < -coord_lim || sx64 > coord_lim || sy64 < -coord_lim || sy64 > coord_lim) {
+            return false;
+        }
+        int32_t sx = (int32_t)sx64;
+        int32_t sy = (int32_t)sy64;
         sc->px[i] = sx;
         sc->py[i] = sy;
         if (sx < min_x) min_x = sx;
@@ -625,6 +661,10 @@ bool ttf_rasterize_glyph_id(const ttf_font_t *f, ttf_scratch_t *sc, int cell_h,
     int32_t bx1 = ceil_div64(max_x) + 1;
     int32_t by0 = floor_div64(min_y) - 1;
     int32_t by1 = ceil_div64(max_y) + 1;
+    if ((int64_t)bx1 - bx0 > TTF_MAX_GLYPH_W * 8 ||
+        (int64_t)by1 - by0 > TTF_MAX_GLYPH_H * 8) {
+        return false;
+    }
 
     int gw = (int)(bx1 - bx0);
     int gh = (int)(by1 - by0);
@@ -726,18 +766,30 @@ bool ttf_rasterize_glyph_id(const ttf_font_t *f, ttf_scratch_t *sc, int cell_h,
         int32_t py0 = floor_div64(y0);
         int32_t py1 = floor_div64(y1);
         int ystep = (y1 > y0) ? 1 : -1;
+        int32_t max_y_px = gh << 6;
+        if ((y0 < 0 && y1 < 0) || (y0 >= max_y_px && y1 >= max_y_px)) continue;
         int32_t cy = y0;
         int32_t cx = x0;
+        if (ystep > 0 && cy < 0) {
+            cy = 0;
+            cx = x0 + (int32_t)(((int64_t)(cy - y0) * dx_tot) / dy_tot);
+        } else if (ystep < 0 && cy > max_y_px) {
+            cy = max_y_px;
+            cx = x0 + (int32_t)(((int64_t)(cy - y0) * dx_tot) / dy_tot);
+        }
+        int32_t ey = y1;
+        if (ystep > 0 && ey > max_y_px) ey = max_y_px;
+        else if (ystep < 0 && ey < 0) ey = 0;
 
-        while (cy != y1) {
+        while (cy != ey) {
             int32_t py = floor_div64(cy);
             int32_t next_by;
             if (ystep > 0) {
                 next_by = (py + 1) << 6;
-                if (next_by > y1) next_by = y1;
+                if (next_by > ey) next_by = ey;
             } else {
                 next_by = (cy == (py << 6)) ? ((py - 1) << 6) : (py << 6);
-                if (next_by < y1) next_by = y1;
+                if (next_by < ey) next_by = ey;
                 if (cy == (py << 6)) py--;
             }
             (void)py0;

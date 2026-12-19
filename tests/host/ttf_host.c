@@ -318,10 +318,167 @@ static void test_fuzz(int iters, uint32_t seed) {
     free(sc);
 }
 
+static void test_s7_ot_and_compound(void) {
+    /* Minimal synthetic TTF with 10 glyphs: gid 0..8 compound chain (fanout=2 each) -> empty gid 9.
+     * At depth 8 with 2 components each, 2^9-1 = 511 > 64 component budget -> rejected. */
+    static uint8_t buf[4096];
+    memset(buf, 0, sizeof(buf));
+    const uint16_t num_tables = 7;
+    uint32_t off = 12u + num_tables * 16u;
+    put_be32(buf + 0, 0x00010000u);
+    put_be16(buf + 4, num_tables);
+
+    uint32_t head_off = off; put_be16(buf + head_off + 18, 1000); put_be16(buf + head_off + 50, 1); off += 56;
+    uint32_t hhea_off = off; put_be16(buf + hhea_off + 4, 800); put_be16(buf + hhea_off + 6, (uint16_t)-200);
+    put_be16(buf + hhea_off + 34, 10); off += 36;
+    uint32_t maxp_off = off; put_be16(buf + maxp_off + 4, 10); off += 8;
+    uint32_t hmtx_off = off; for (int i = 0; i < 10; i++) put_be16(buf + hmtx_off + i * 4, 500); off += 40;
+    uint32_t cmap_off = off;
+    put_be16(buf + cmap_off + 2, 1); put_be16(buf + cmap_off + 4, 3); put_be16(buf + cmap_off + 6, 1);
+    put_be32(buf + cmap_off + 8, 12);
+    uint32_t sub = cmap_off + 12;
+    put_be16(buf + sub + 0, 4); put_be16(buf + sub + 2, 32); put_be16(buf + sub + 6, 4);
+    put_be16(buf + sub + 14, 0x0041); put_be16(buf + sub + 16, 0xFFFF);
+    put_be16(buf + sub + 20, 0x0041); put_be16(buf + sub + 22, 0xFFFF);
+    put_be16(buf + sub + 24, (uint16_t)(-0x40)); put_be16(buf + sub + 26, 1);
+    off += 44;
+
+    uint32_t glyf_off = off;
+    uint32_t rels[11];
+    rels[0] = 0;
+    uint32_t gpos = 0;
+    for (int g = 0; g < 9; g++) {
+        rels[g] = gpos;
+        uint32_t p = glyf_off + gpos;
+        put_be16(buf + p + 0, (uint16_t)-1);
+        /* Component 0: MORE_COMPONENTS | ARGS_ARE_XY_VALUES */
+        put_be16(buf + p + 10, 0x0022u);
+        put_be16(buf + p + 12, (uint16_t)(g + 1));
+        /* Component 1: ARGS_ARE_XY_VALUES */
+        put_be16(buf + p + 16, 0x0002u);
+        put_be16(buf + p + 18, (uint16_t)(g + 1));
+        gpos += 22;
+    }
+    rels[9] = gpos;
+    rels[10] = gpos; /* gid 9 empty */
+    off += gpos;
+    uint32_t loca_off = off;
+    for (int i = 0; i <= 10; i++) put_be32(buf + loca_off + i * 4, rels[i]);
+    off += 44;
+
+    struct { const char *tag; uint32_t o, l; } tbls[7] = {
+        { "head", head_off, 54 }, { "hhea", hhea_off, 36 }, { "maxp", maxp_off, 6 },
+        { "hmtx", hmtx_off, 40 }, { "cmap", cmap_off, 44 }, { "glyf", glyf_off, gpos },
+        { "loca", loca_off, 44 },
+    };
+    for (int i = 0; i < 7; i++) {
+        uint32_t d = 12u + (uint32_t)i * 16u;
+        memcpy(buf + d, tbls[i].tag, 4);
+        put_be32(buf + d + 8, tbls[i].o);
+        put_be32(buf + d + 12, tbls[i].l);
+    }
+
+    ttf_font_t font;
+    assert(ttf_open_mem(&font, buf, off));
+    ttf_scratch_t *sc = calloc(1, sizeof(*sc));
+    ttf_glyph_metrics_t m;
+    uint8_t aa[64 * 64];
+    /* Must reject due to component budget (>64) or depth (>8), never hang. */
+    assert(!ttf_rasterize_glyph_id(&font, sc, 24, 0, &m, aa, sizeof(aa)));
+    free(sc);
+
+    /* Craft GSUB with Type 7 self-loop (ext_type=7, ext_off=0) and ext_off=0xFFFFFFFEu. */
+    uint8_t gsub[64];
+    memset(gsub, 0, sizeof(gsub));
+    put_be16(gsub + 4, 10); /* scriptList */
+    put_be16(gsub + 6, 30); /* featureList */
+    put_be16(gsub + 8, 44); /* lookupList */
+    /* ScriptList at 10: 1 script 'DFLT' -> 8 */
+    put_be16(gsub + 10, 1); memcpy(gsub + 12, "DFLT", 4); put_be16(gsub + 16, 8);
+    /* Script at 18: defaultLangSys -> 4 */
+    put_be16(gsub + 18, 4);
+    /* LangSys at 22: req=0xFFFF, fcnt=1, feat[0]=0 */
+    put_be16(gsub + 24, 0xFFFF); put_be16(gsub + 26, 1); put_be16(gsub + 28, 0);
+    /* FeatureList at 30: 1 feat 'liga' -> 8 */
+    put_be16(gsub + 30, 1); memcpy(gsub + 32, "liga", 4); put_be16(gsub + 36, 8);
+    /* Feature at 38: lcnt=1, lookup[0]=0 */
+    put_be16(gsub + 40, 1); put_be16(gsub + 42, 0);
+    /* LookupList at 44: 1 lookup -> 4 */
+    put_be16(gsub + 44, 1); put_be16(gsub + 46, 4);
+    /* Lookup at 48: type=7, scnt=1, sub[0]=8 */
+    put_be16(gsub + 48, 7); put_be16(gsub + 52, 1); put_be16(gsub + 54, 8);
+    /* Subtable at 56: ext_type=7, ext_off=0 (self-loop!) */
+    put_be16(gsub + 56, 1); put_be16(gsub + 58, 7); put_be32(gsub + 60, 0);
+
+    ttf_ot_t ot;
+    memset(&ot, 0, sizeof(ot));
+    ot.gsub = gsub; ot.gsub_len = sizeof(gsub);
+    ot.script_tag = 0x44464C54u;
+    uint32_t cps[1] = { 'A' };
+    uint16_t gids[4];
+    int16_t kerns[4];
+    assert(ttf_ot_shape(&font, &ot, cps, 1, gids, kerns, 4) == 1);
+
+    /* Same GSUB with ext_off = 0xFFFFFFFEu (uint32 overflow attempt). */
+    put_be16(gsub + 58, 1);
+    put_be32(gsub + 60, 0xFFFFFFFEu);
+    assert(ttf_ot_shape(&font, &ot, cps, 1, gids, kerns, 4) == 1);
+
+    /* Craft GPOS with Format 9 self-loop and Format 2 overflow. */
+    uint8_t gpos_buf[80];
+    memset(gpos_buf, 0, sizeof(gpos_buf));
+    memcpy(gpos_buf, gsub, 56);
+    memcpy(gpos_buf + 32, "kern", 4);
+    put_be16(gpos_buf + 48, 9);
+    /* Subtable at 56: fmt=9, ext_type=2, ext_off=0 (self-loop!) */
+    put_be16(gpos_buf + 56, 9); put_be16(gpos_buf + 58, 2); put_be32(gpos_buf + 60, 0);
+    memset(&ot, 0, sizeof(ot));
+    ot.gpos = gpos_buf; ot.gpos_len = sizeof(gpos_buf);
+    ot.script_tag = 0x44464C54u;
+    uint32_t cps2[2] = { 'A', 'A' };
+    assert(ttf_ot_shape(&font, &ot, cps2, 2, gids, kerns, 4) == 2);
+
+    /* Format 2 with huge c1cnt=65535, c2cnt=65535 (must not overflow offset math). */
+    put_be16(gpos_buf + 48, 2);
+    put_be16(gpos_buf + 56, 2); /* fmt=2 */
+    put_be16(gpos_buf + 58, 16); /* cov offset (at 72) */
+    put_be16(gpos_buf + 60, 0x0004); /* vf1 = xAdvance */
+    put_be16(gpos_buf + 62, 0);
+    put_be16(gpos_buf + 64, 0); /* cd1 */
+    put_be16(gpos_buf + 66, 0); /* cd2 */
+    put_be16(gpos_buf + 68, 65535);
+    put_be16(gpos_buf + 70, 65535);
+    put_be16(gpos_buf + 72, 1); put_be16(gpos_buf + 74, 1); put_be16(gpos_buf + 76, 1);
+    assert(ttf_ot_shape(&font, &ot, cps2, 2, gids, kerns, 4) == 2);
+
+    /* GSUB Type 6 chaining self-loop (must terminate fast under call budget). */
+    uint8_t gsub6[96];
+    memset(gsub6, 0, sizeof(gsub6));
+    memcpy(gsub6, gsub, 56);
+    put_be16(gsub6 + 48, 6); /* Type 6 */
+    /* Format 3 at 56: bc=0, ic=1 (cov at 76), lc=0, sc=1 (seq=0, lidx=0 -> self) */
+    put_be16(gsub6 + 56, 3);
+    put_be16(gsub6 + 58, 0);       /* backtrackCount */
+    put_be16(gsub6 + 60, 1);       /* inputCount */
+    put_be16(gsub6 + 62, 20);      /* inputCov[0] rel -> 76 */
+    put_be16(gsub6 + 64, 0);       /* lookaheadCount */
+    put_be16(gsub6 + 66, 1);       /* substCount */
+    put_be16(gsub6 + 68, 0);       /* seqIdx = 0 */
+    put_be16(gsub6 + 70, 0);       /* lookupListIndex = 0 (self!) */
+    /* Coverage fmt 1 at 76 matching gid 1 */
+    put_be16(gsub6 + 76, 1); put_be16(gsub6 + 78, 1); put_be16(gsub6 + 80, 1);
+    memset(&ot, 0, sizeof(ot));
+    ot.gsub = gsub6; ot.gsub_len = sizeof(gsub6);
+    ot.script_tag = 0x44464C54u;
+    assert(ttf_ot_shape(&font, &ot, cps, 1, gids, kerns, 4) == 1);
+    printf("ttf_host: S7 OpenType & compound glyph security tests OK\n");
+}
+
 int main(int argc, char **argv) {
     int iters = (argc > 1) ? atoi(argv[1]) : 1000;
     uint32_t seed = (argc > 2) ? (uint32_t)strtoul(argv[2], NULL, 0) : 0x40c0ffeeu;
     test_synthetic();
+    test_s7_ot_and_compound();
     test_noto_serif_if_present();
     test_jomolhari_if_present();
     test_fuzz(iters, seed);

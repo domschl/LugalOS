@@ -271,12 +271,12 @@ static bool build_argv(user_proc_t *p, int argc, const char *const *argv) {
         const char *a = argv && argv[i] ? argv[i] : "";
         uint32_t len = 0;
         while (a[len]) len++;
-        sp -= (len + 1);
-        if (sp < limit) {
+        if (len + 1u > sp - limit) {
             printk("[ELF Error] Arguments exceed the %d-byte argument area\n",
                    USER_ARGV_MAX_BYTES);
             return false;
         }
+        sp -= (len + 1u);
         memcpy((void *)sp, a, len + 1);
         slots[i] = sp;
     }
@@ -489,6 +489,7 @@ static int parse_headers(const char *path, const uint8_t *hdr, uint32_t hdrlen,
         }
     }
 
+    const uint64_t max_bytes = (uint64_t)USER_IMAGE_MAX_PAGES * (uint64_t)PAGE_SIZE;
     int nseg = 0;
     for (uint32_t i = 0; i < phnum; i++) {
         uint32_t p_type, p_off, p_filesz, p_vaddr, p_memsz, p_flags = 0;
@@ -499,7 +500,6 @@ static int parse_headers(const char *path, const uint8_t *hdr, uint32_t hdrlen,
         } else {
             const elf64_phdr_t *ph = (const elf64_phdr_t *)(hdr + phoff) + i;
             p_type = ph->p_type;
-            uint64_t max_bytes = (uint64_t)USER_IMAGE_MAX_PAGES * (uint64_t)PAGE_SIZE;
             if (ph->p_offset > fsize || ph->p_filesz > fsize ||
                 ph->p_vaddr > max_bytes || ph->p_memsz > max_bytes) {
                 /* Out of range in 64 bits; the checks below would be
@@ -515,6 +515,17 @@ static int parse_headers(const char *path, const uint8_t *hdr, uint32_t hdrlen,
         if (p_type != PT_LOAD) continue;
         if (p_memsz == 0) continue;
 
+        if ((uint64_t)p_vaddr > max_bytes || (uint64_t)p_memsz > max_bytes ||
+            (uint64_t)p_vaddr > max_bytes - (uint64_t)p_memsz) {
+            printk("[ELF Error] '%s': segment %u (0x%x + %u) exceeds image limit\n",
+                   path, i, p_vaddr, p_memsz);
+            return -1;
+        }
+        if ((p_flags & (PF_W | PF_X)) == (PF_W | PF_X)) {
+            printk("[ELF Error] '%s': segment %u violates W^X (both PF_W and PF_X)\n",
+                   path, i);
+            return -1;
+        }
         if (p_off > fsize || (fsize - p_off) < p_filesz) {
             printk("[ELF Error] '%s': segment %u (0x%x + %u) past end of file (%u)\n",
                    path, i, p_off, p_filesz, fsize);
@@ -524,6 +535,19 @@ static int parse_headers(const char *path, const uint8_t *hdr, uint32_t hdrlen,
             printk("[ELF Error] '%s': segment %u has %u file bytes in %u memory bytes\n",
                    path, i, p_filesz, p_memsz);
             return -1;
+        }
+        /* Reject page-level overlap between any two PT_LOAD segments. */
+        uint32_t first_i = p_vaddr / (uint32_t)PAGE_SIZE;
+        uint32_t last_i  = (p_vaddr + p_memsz + (uint32_t)PAGE_SIZE - 1u) / (uint32_t)PAGE_SIZE;
+        for (int j = 0; j < nseg; j++) {
+            uint32_t first_j = segs[j].vaddr / (uint32_t)PAGE_SIZE;
+            uint32_t last_j  = (segs[j].vaddr + segs[j].memsz + (uint32_t)PAGE_SIZE - 1u)
+                               / (uint32_t)PAGE_SIZE;
+            if (first_i < last_j && first_j < last_i) {
+                printk("[ELF Error] '%s': segment %u overlaps segment %d at page level\n",
+                       path, i, j);
+                return -1;
+            }
         }
         if (nseg >= max_segs) {
             printk("[ELF Error] '%s': more than %d loadable segments\n", path, max_segs);
@@ -639,7 +663,8 @@ static void user_program_body(void *arg) {
 /* Applies LREL base-offset relocations from a PT_NOTE ("LREL") section
  * produced by tools/pack_pie_relocs.py for multi-page U-mode binaries. */
 static int apply_pie_relocs(const char *path, int fd, const uint8_t *hdr,
-                            uint32_t fsize, uint8_t *image, uint32_t image_bytes) {
+                            uint32_t fsize, uint8_t *image, uint32_t image_bytes,
+                            bool has_exit_stub) {
     uint8_t elf_class = hdr[4];
     uint32_t phoff = 0, phnum = 0;
     if (elf_class == 1) {
@@ -660,6 +685,7 @@ static int apply_pie_relocs(const char *path, int fd, const uint8_t *hdr,
             p_type = ph->p_type; p_off = ph->p_offset; p_filesz = ph->p_filesz;
         } else {
             const elf64_phdr_t *ph = (const elf64_phdr_t *)(hdr + phoff) + i;
+            if (ph->p_offset > fsize || ph->p_filesz > fsize - ph->p_offset) continue;
             p_type = ph->p_type;
             p_off = (uint32_t)ph->p_offset;
             p_filesz = (uint32_t)ph->p_filesz;
@@ -699,8 +725,14 @@ static int apply_pie_relocs(const char *path, int fd, const uint8_t *hdr,
         }
         for (uint32_t i = 0; i < n; i++) {
             uint32_t off = chunk[i];
-            if (off > image_bytes - ptr_sz) {
+            if (ptr_sz > image_bytes || off > image_bytes - ptr_sz) {
                 printk("[ELF Error] '%s': reloc offset 0x%x out of bounds\n", path, off);
+                return -1;
+            }
+            if (has_exit_stub &&
+                off < (uint32_t)PAGE_SIZE &&
+                off + ptr_sz > (uint32_t)PAGE_SIZE - EXIT_STUB_BYTES) {
+                printk("[ELF Error] '%s': reloc offset 0x%x overlaps exit stub\n", path, off);
                 return -1;
             }
             if (elf_class == 1) {
@@ -781,8 +813,18 @@ static user_proc_t * load_into_slot_locked(const char *path, int argc,
     }
 
     uint32_t entry_limit = has_exit_stub ? USER_TEXT_MAX : (span_pages * (uint32_t)PAGE_SIZE);
-    if (entry_off >= entry_limit) {
-        printk("[ELF Error] '%s': entry point 0x%lx is outside the text range\n",
+    bool entry_in_exec = false;
+    for (int i = 0; i < nseg; i++) {
+        if ((segs[i].flags & PF_X) &&
+            entry_off >= segs[i].vaddr &&
+            entry_off < (uintptr_t)segs[i].vaddr + segs[i].memsz) {
+            entry_in_exec = true;
+            break;
+        }
+    }
+    if (!entry_in_exec || (has_exit_stub && entry_off < (uint32_t)PAGE_SIZE && entry_off >= entry_limit) ||
+        entry_off >= (uintptr_t)span_pages * (uint32_t)PAGE_SIZE) {
+        printk("[ELF Error] '%s': entry point 0x%lx is outside an executable text segment\n",
                path, (unsigned long)entry_off);
         vfs_close(fd);
         return NULL;
@@ -815,7 +857,7 @@ static user_proc_t * load_into_slot_locked(const char *path, int argc,
         }
     }
     if (apply_pie_relocs(path, fd, hdrbuf, fsize, p->image,
-                         image_pages * (uint32_t)PAGE_SIZE) < 0) {
+                         span_pages * (uint32_t)PAGE_SIZE, has_exit_stub) < 0) {
         vfs_close(fd);
         proc_release(p);
         return NULL;

@@ -366,6 +366,7 @@ static int ssh_send_pkt(ssh_session_t *s, const uint8_t *payload, uint32_t plen)
     if (!s->enc_c2s) {
         wr_be32(s->tx, pkt_len);
         memcpy(s->tx + 4u, plain, pkt_len);
+        crypto_wipe(plain, pkt_len);
         s->tx_seq++;
         return io_send_all(s, s->tx, 4u + pkt_len);
     }
@@ -382,11 +383,13 @@ static int ssh_send_pkt(ssh_session_t *s, const uint8_t *payload, uint32_t plen)
     crypto_chacha20_ietf(poly_key, poly_key, sizeof(poly_key), s->c2s_key, nonce, 0);
 
     crypto_chacha20_ietf(s->tx + 4u, plain, pkt_len, s->c2s_key, nonce, 1);
+    crypto_wipe(plain, pkt_len);
 
     crypto_poly1305_ctx pctx;
     crypto_poly1305_init(&pctx, poly_key);
     crypto_poly1305_update(&pctx, s->tx, 4u + pkt_len);
     crypto_poly1305_final(&pctx, s->tx + 4u + pkt_len);
+    crypto_wipe(&pctx, sizeof(pctx));
     crypto_wipe(poly_key, sizeof(poly_key));
 
     s->tx_seq++;
@@ -421,6 +424,7 @@ static int ssh_finish_pkt(ssh_session_t *s, const uint8_t hdr_enc[4], uint32_t *
         crypto_poly1305_update(&pctx, hdr_enc, 4u);
         crypto_poly1305_update(&pctx, s->rx, pkt_len);
         crypto_poly1305_final(&pctx, tag);
+        crypto_wipe(&pctx, sizeof(pctx));
         crypto_wipe(poly_key, sizeof(poly_key));
 
         if (crypto_verify16(tag, s->rx + pkt_len) != 0) return SSH_ERR_CRYPTO;
@@ -444,7 +448,7 @@ static int ssh_recv_pkt_raw(ssh_session_t *s, uint32_t *out_len) {
 }
 
 static int ssh_recv_pkt(ssh_session_t *s, uint32_t *out_len) {
-    for (;;) {
+    for (unsigned skip = 0; skip < 64u; skip++) {
         uint32_t len = 0;
         int rc = ssh_recv_pkt_raw(s, &len);
         if (rc != SSH_OK) return rc;
@@ -466,6 +470,7 @@ static int ssh_recv_pkt(ssh_session_t *s, uint32_t *out_len) {
         *out_len = len;
         return SSH_OK;
     }
+    return SSH_ERR_PROTO;
 }
 
 /* --- Key Exchange & Host Key Verification ----------------------------------- */
@@ -498,6 +503,7 @@ static void derive_key(const uint8_t *k_shared, const uint8_t h[32],
     sha256_update(&ctx, h, 32u);
     sha256_update(&ctx, out, 32u);
     sha256_final(&ctx, out + 32u);
+    crypto_wipe(&ctx, sizeof(ctx));
 }
 
 static bool verify_host_sig(const uint8_t *ks, size_t ks_len,
@@ -587,7 +593,7 @@ static int ssh_kex(ssh_session_t *s, const ssh_cfg_t *cfg) {
     uint32_t pkt_len = 0;
     rc = ssh_recv_pkt(s, &pkt_len);
     if (rc != SSH_OK) return rc;
-    if (s->pkt[0] != SSH_MSG_KEXINIT || pkt_len > sizeof(s->kex_s)) return SSH_ERR_PROTO;
+    if (s->pkt[0] != SSH_MSG_KEXINIT || pkt_len < 17u || pkt_len > sizeof(s->kex_s)) return SSH_ERR_PROTO;
     memcpy(s->kex_s, s->pkt, pkt_len);
     s->kex_s_len = pkt_len;
 
@@ -626,6 +632,7 @@ static int ssh_kex(ssh_session_t *s, const ssh_cfg_t *cfg) {
     uint8_t shared[32];
     if (x25519_shared(shared, eph_priv, qs.p) != CRYPTO_OK) {
         crypto_wipe(eph_priv, sizeof(eph_priv));
+        crypto_wipe(shared, sizeof(shared));
         return SSH_ERR_CRYPTO;
     }
     crypto_wipe(eph_priv, sizeof(eph_priv));
@@ -642,6 +649,7 @@ static int ssh_kex(ssh_session_t *s, const ssh_cfg_t *cfg) {
     sha256_wr_str(&hctx, qs.p, qs.n);
     sha256_wr_mpint(&hctx, shared, sizeof(shared));
     sha256_final(&hctx, h);
+    crypto_wipe(&hctx, sizeof(hctx));
 
     char ktype[32];
     if (!verify_host_sig(ks.p, ks.n, sig.p, sig.n, h, ktype, sizeof(ktype))) {
@@ -684,16 +692,21 @@ static int ssh_kex(ssh_session_t *s, const ssh_cfg_t *cfg) {
 
 static int ssh_userauth(ssh_session_t *s, const ssh_cfg_t *cfg) {
     uint8_t req[512];
+    char pw_buf[128];
+    memset(pw_buf, 0, sizeof(pw_buf));
+    int ret = SSH_ERR_AUTH;
+
     ssh_wr_t w = { req, sizeof(req), 0, false };
     wr_u8(&w, SSH_MSG_SERVICE_REQUEST);
     wr_cstr(&w, "ssh-userauth");
     int rc = ssh_send_pkt(s, req, (uint32_t)w.len);
-    if (rc != SSH_OK) return rc;
+    if (rc != SSH_OK) { ret = rc; goto out; }
 
     uint32_t pkt_len = 0;
     rc = ssh_recv_pkt(s, &pkt_len);
     if (rc != SSH_OK || s->pkt[0] != SSH_MSG_SERVICE_ACCEPT) {
-        return rc != SSH_OK ? rc : SSH_ERR_PROTO;
+        ret = rc != SSH_OK ? rc : SSH_ERR_PROTO;
+        goto out;
     }
 
     /* Try Ed25519 publickey auth if seed provided */
@@ -716,6 +729,7 @@ static int ssh_userauth(ssh_session_t *s, const ssh_cfg_t *cfg) {
         uint8_t sig[64];
         ed25519_sign(sig, secret, to_sign, (uint32_t)sw.len);
         crypto_wipe(secret, sizeof(secret));
+        crypto_wipe(to_sign, sizeof(to_sign));
 
         uint8_t sig_blob[96];
         ssh_wr_t sb = { sig_blob, sizeof(sig_blob), 0, false };
@@ -733,15 +747,14 @@ static int ssh_userauth(ssh_session_t *s, const ssh_cfg_t *cfg) {
         wr_str(&w, sig_blob, sb.len);
         if (!w.err) {
             rc = ssh_send_pkt(s, req, (uint32_t)w.len);
-            if (rc != SSH_OK) return rc;
+            if (rc != SSH_OK) { ret = rc; goto out; }
             rc = ssh_recv_pkt(s, &pkt_len);
-            if (rc != SSH_OK) return rc;
-            if (s->pkt[0] == SSH_MSG_USERAUTH_SUCCESS) return SSH_OK;
+            if (rc != SSH_OK) { ret = rc; goto out; }
+            if (s->pkt[0] == SSH_MSG_USERAUTH_SUCCESS) { ret = SSH_OK; goto out; }
         }
     }
 
     /* Try password auth */
-    char pw_buf[128];
     const char *pw = cfg->password;
     if (!pw && cfg->password_cb) {
         if (cfg->password_cb(cfg->password_ctx, cfg->user, cfg->host, pw_buf, sizeof(pw_buf))) {
@@ -756,16 +769,19 @@ static int ssh_userauth(ssh_session_t *s, const ssh_cfg_t *cfg) {
         wr_cstr(&w, "password");
         wr_u8(&w, 0u);
         wr_cstr(&w, pw);
-        crypto_wipe(pw_buf, sizeof(pw_buf));
-        if (w.err) return SSH_ERR_NOMEM;
+        if (w.err) { ret = SSH_ERR_NOMEM; goto out; }
         rc = ssh_send_pkt(s, req, (uint32_t)w.len);
-        if (rc != SSH_OK) return rc;
+        if (rc != SSH_OK) { ret = rc; goto out; }
         rc = ssh_recv_pkt(s, &pkt_len);
-        if (rc != SSH_OK) return rc;
-        if (s->pkt[0] == SSH_MSG_USERAUTH_SUCCESS) return SSH_OK;
+        if (rc != SSH_OK) { ret = rc; goto out; }
+        if (s->pkt[0] == SSH_MSG_USERAUTH_SUCCESS) { ret = SSH_OK; goto out; }
     }
 
-    return SSH_ERR_AUTH;
+out:
+    crypto_wipe(req, sizeof(req));
+    crypto_wipe(pw_buf, sizeof(pw_buf));
+    crypto_wipe(s->tx, sizeof(s->tx));
+    return ret;
 }
 
 /* --- Public Session API ----------------------------------------------------- */
@@ -889,7 +905,7 @@ static int open_session_channel(ssh_session_t *s) {
 }
 
 static int wait_channel_reply(ssh_session_t *s) {
-    for (;;) {
+    for (unsigned skip = 0; skip < 64u; skip++) {
         uint32_t pkt_len = 0;
         int rc = ssh_recv_pkt(s, &pkt_len);
         if (rc != SSH_OK) return rc;
@@ -902,6 +918,7 @@ static int wait_channel_reply(ssh_session_t *s) {
             if (rd_u32(&sp, &ch) && rd_u32(&sp, &add)) s->remote_win += add;
         }
     }
+    return SSH_ERR_PROTO;
 }
 
 int ssh_open_shell(ssh_session_t *s, uint32_t cols, uint32_t rows) {

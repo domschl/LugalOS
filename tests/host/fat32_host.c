@@ -1009,10 +1009,75 @@ static void large_directory(void) {
            dir_sectors, t_rest, g_failures ? "FAILED" : "ok");
 }
 
+static void s7_security_tests(void) {
+    /* (a) BPB integer overflow: num_fats=2, fat_sz32=0x80000001u must fail to mount. */
+    g_disk_blocks = g_dev.num_blocks = 8192;
+    g_disk = calloc(g_disk_blocks, SECTOR);
+    fat32_fs_t fs;
+    memset(&fs, 0, sizeof(fs));
+    g_disk[11] = 0x00; g_disk[12] = 0x02; /* bytes_per_sec = 512 */
+    g_disk[13] = 1;                        /* sec_per_clus = 1 */
+    g_disk[14] = 32; g_disk[15] = 0;       /* reserved_sec_cnt = 32 */
+    g_disk[16] = 2;                        /* num_fats = 2 */
+    /* fat_sz32 = 0x80000001u at offset 36 */
+    g_disk[36] = 0x01; g_disk[37] = 0x00; g_disk[38] = 0x00; g_disk[39] = 0x80;
+    /* tot_sec32 = 8192 at offset 32 */
+    g_disk[32] = 0x00; g_disk[33] = 0x20; g_disk[34] = 0x00; g_disk[35] = 0x00;
+    /* root_clus = 2 at offset 44 */
+    g_disk[44] = 2;
+    g_disk[66] = 0x29;
+    g_disk[510] = 0x55; g_disk[511] = 0xAA;
+    CHECK(fat32_init_quiet(&fs, &g_dev, true) != 0, "S7 BPB overflow must fail mount");
+
+    /* Format a clean volume for cycle & corrupt-dir tests. */
+    memset(g_disk, 0, (size_t)g_disk_blocks * SECTOR);
+    CHECK(fat32_format_quiet(&g_dev, true) == 0, "S7 format");
+    memset(&fs, 0, sizeof(fs));
+    CHECK(fat32_init_quiet(&fs, &g_dev, true) == 0, "S7 mount");
+    const char *msg = "hello cycle";
+    CHECK(fat32_write_file(&fs, "/cyc.bin", msg, (uint32_t)strlen(msg)) == 0, "S7 write cyc.bin");
+    fat32_dir_entry_t e;
+    fat32_loc_t loc;
+    CHECK(fat32_lookup(&fs, "/cyc.bin", &e, &loc) == 0, "S7 lookup cyc.bin");
+    uint32_t c1 = ((uint32_t)e.fst_clus_hi << 16) | e.fst_clus_lo;
+    uint32_t c2 = c1 + 1u;
+    /* Inject 2-node FAT cycle: c1 -> c2 -> c1, then fail writes during unlink. */
+    uint32_t fat_sec = fs.fat_start_sector + c1 / 128u;
+    uint32_t *w = (uint32_t *)(g_disk + (size_t)fat_sec * SECTOR);
+    w[c1 % 128u] = c2;
+    w[c2 % 128u] = c1;
+    g_fail_write_from = 0;
+    (void)fat32_remove_file(&fs, "/cyc.bin");
+    g_fail_write_from = -1;
+
+    /* (c) Corrupt directory entry with fst_clus = 1 and fst_clus = total_clusters + 50. */
+    uint32_t bad_clusters[2] = { 1u, fs.total_clusters + 50u };
+    for (int i = 0; i < 2; i++) {
+        fat32_dir_entry_t fake = e;
+        fake.fst_clus_hi = (uint16_t)(bad_clusters[i] >> 16);
+        fake.fst_clus_lo = (uint16_t)(bad_clusters[i] & 0xFFFFu);
+        fake.file_size = 512;
+        uint8_t buf[64];
+        CHECK(fat32_read_at(&fs, &fake, buf, sizeof(buf), 0, NULL) == 0,
+              "S7 read_at bad cluster %u must return 0", bad_clusters[i]);
+        /* Write corrupt fst_clus into the directory slot for write_at_loc check. */
+        uint32_t dsec = fs.data_start_sector + (loc.clus - 2u) * fs.bpb.sec_per_clus + loc.idx / 16u;
+        fat32_dir_entry_t *de = (fat32_dir_entry_t *)(g_disk + (size_t)dsec * SECTOR) + (loc.idx % 16u);
+        *de = fake;
+        CHECK(fat32_write_at_loc(&fs, &loc, &fake, buf, sizeof(buf), 0, NULL) == -1,
+              "S7 write_at_loc bad cluster %u must fail", bad_clusters[i]);
+    }
+    free(g_disk);
+    g_disk = NULL;
+    printf("fat32_host: S7 security tests ok\n");
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);   /* in order with sanitizer reports on stderr */
     int iterations = argc > 1 ? atoi(argv[1]) : 2000;
     uint64_t seed = argc > 2 ? strtoull(argv[2], NULL, 0) : 0x40c0ffee;
+    s7_security_tests();
+    if (g_failures) return 1;
     functional();
     if (g_failures) return 1;
     pulled_card();

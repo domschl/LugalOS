@@ -363,8 +363,9 @@ static const uint32_t *fat_sector_words(fat32_fs_t *fs, uint32_t fat_sector, fat
  * read. */
 static bool fat_read_entry(fat32_fs_t *fs, uint32_t cluster, uint32_t *out) {
     if (!fs || !fs->dev || !fs->dev->read_blocks) return false;
-    uint32_t fat_sector = fs->fat_start_sector + (cluster * 4) / 512;
-    uint32_t fat_offset = (cluster * 4) % 512;
+    if (cluster < 2 || cluster >= fs->total_clusters + 2) return false;
+    uint32_t fat_sector = fs->fat_start_sector + cluster / 128u;
+    uint32_t fat_offset = (cluster % 128u) * 4u;
     fat32_sector_t tmp;
     const uint32_t *w = fat_sector_words(fs, fat_sector, &tmp);
     if (!w) return false;
@@ -383,8 +384,9 @@ static uint32_t fat_get_entry(fat32_fs_t *fs, uint32_t cluster) {
 /* Write a 32-bit FAT entry for the given cluster (both FAT1 and FAT2) */
 static void fat_set_entry(fat32_fs_t *fs, uint32_t cluster, uint32_t value) {
     if (!fs || !fs->dev || !fs->dev->write_blocks) return;
-    uint32_t fat_sector = fs->fat_start_sector + (cluster * 4) / 512;
-    uint32_t fat_offset = (cluster * 4) % 512;
+    if (cluster < 2 || cluster >= fs->total_clusters + 2) return;
+    uint32_t fat_sector = fs->fat_start_sector + cluster / 128u;
+    uint32_t fat_offset = (cluster % 128u) * 4u;
     fat_will_change(fs);
     fat32_sector_t fat_sec;
     const uint32_t *w = fat_sector_words(fs, fat_sector, &fat_sec);
@@ -417,8 +419,9 @@ static void fat_set_entry(fat32_fs_t *fs, uint32_t cluster, uint32_t value) {
  * self-referential chain looping forever. */
 static void fat32_free_chain(fat32_fs_t *fs, uint32_t first_cluster) {
     uint32_t clus = first_cluster;
+    uint32_t steps = 0;
     fs->gen++;   /* every cursor on this volume may now point into freed space */
-    while (clus >= 2 && clus < fs->total_clusters + 2) {
+    while (clus >= 2 && clus < fs->total_clusters + 2 && steps++ < fs->total_clusters) {
         uint32_t next = fat_get_entry(fs, clus);
         if (next == 0) break;   /* already free: the rest is not ours to count */
         fat_set_entry(fs, clus, 0x00000000);
@@ -606,13 +609,13 @@ static bool walk_flush(slot_walk_t *w) {
  * chain, or on a device error (then w->io_error is set). */
 static fat32_dir_entry_t *walk_next(slot_walk_t *w, fat32_loc_t *at) {
     fat32_fs_t *fs = w->fs;
+    if (w->clus < 2 || w->clus >= fs->total_clusters + 2) return NULL;
     if (w->idx >= w->per_clus) {
         uint32_t next = fat_get_entry(fs, w->clus);
         if (next < 2 || next >= fs->total_clusters + 2 || ++w->steps > fs->total_clusters) return NULL;
         w->clus = next;
         w->idx = 0;
     }
-    if (w->clus < 2 || w->clus >= fs->total_clusters + 2) return NULL;
     uint32_t lba = cluster_to_lba(fs, w->clus) + w->idx / SLOTS_PER_SEC;
     if (lba != w->sec_lba) {
         if (!walk_flush(w)) return NULL;
@@ -634,9 +637,11 @@ static fat32_dir_entry_t *walk_next(slot_walk_t *w, fat32_loc_t *at) {
  * end mark every one of them is free. */
 static uint32_t walk_slots_left(slot_walk_t *w) {
     uint32_t n = w->per_clus - w->idx, c = w->clus;
-    while (n < DIR_MAX_SLOTS) {
+    uint32_t hops = 0;
+    if (c < 2 || c >= w->fs->total_clusters + 2) return 0;
+    while (n < DIR_MAX_SLOTS && hops++ < w->fs->total_clusters) {
         uint32_t next = fat_get_entry(w->fs, c);
-        if (next < 2 || next >= w->fs->total_clusters + 2) break;
+        if (next < 2 || next >= w->fs->total_clusters + 2 || next == c) break;
         n += w->per_clus;
         c = next;
     }
@@ -885,12 +890,14 @@ static void dir_find(fat32_fs_t *fs, uint32_t dir_clus, dir_find_t *f) {
  * never be linked to (the allocator could hand it out again), so only a
  * chain that ends in a proper end-of-chain mark is extended. */
 static int dir_grow(fat32_fs_t *fs, uint32_t dir_clus, dir_find_t *f) {
+    if (dir_clus < 2 || dir_clus >= fs->total_clusters + 2) return -1;
     uint32_t last = dir_clus;
     bool found_end = false;
     for (uint32_t guard = 0; guard < DIR_MAX_SLOTS; guard++) {
-        uint32_t next = fat_get_entry(fs, last);
+        uint32_t next = 0;
+        if (!fat_read_entry(fs, last, &next)) break;
         if (next >= 0x0FFFFFF8) { found_end = true; break; }
-        if (next < 2 || next >= fs->total_clusters + 2) break;
+        if (next < 2 || next >= fs->total_clusters + 2 || next == last) break;
         last = next;
     }
     const char *dn = fs->dev->name ? fs->dev->name : "unknown";
@@ -1085,6 +1092,7 @@ static uint32_t path_parent(fat32_fs_t *fs, const char *path, const char **name,
             dir_find(fs, clus, &f);
             if (!f.found || !(f.entry.attr & FAT32_ATTR_DIRECTORY)) return 0;
             uint32_t c = entry_first_cluster(&f.entry);
+            if (c != 0 && (c < 2 || c >= fs->total_clusters + 2)) return 0;
             clus = c ? c : fs->root_dir_cluster;
         }
         p = s + 1;
@@ -1362,8 +1370,15 @@ int fat32_init_quiet(fat32_fs_t *fs, block_dev_t *dev, bool quiet) {
         return -1;
     }
 
+    uint64_t total_sec = fs->bpb.tot_sec32 ? fs->bpb.tot_sec32 : fs->bpb.tot_sec16;
+    uint64_t fat_secs = (uint64_t)fs->bpb.num_fats * (uint64_t)fs->bpb.fat_sz32;
+    uint64_t fat_area = (uint64_t)fs->bpb.reserved_sec_cnt + fat_secs;
+    uint64_t vol_end = (uint64_t)partition_lba + total_sec;
+    uint64_t fat_entries = (uint64_t)fs->bpb.fat_sz32 * 128ull;
+
     fs->fat_start_sector = partition_lba + fs->bpb.reserved_sec_cnt;
-    fs->data_start_sector = fs->fat_start_sector + (fs->bpb.num_fats * fs->bpb.fat_sz32);
+    fs->data_start_sector = (fat_area <= 0xFFFFFFFFull && (uint64_t)fs->fat_start_sector + fat_secs <= 0xFFFFFFFFull)
+                          ? (uint32_t)((uint64_t)fs->fat_start_sector + fat_secs) : 0;
     fs->root_dir_cluster = fs->bpb.root_clus;
     fs->bytes_per_cluster = fs->bpb.sec_per_clus * fs->bpb.bytes_per_sec;
 
@@ -1371,30 +1386,27 @@ int fat32_init_quiet(fat32_fs_t *fs, block_dev_t *dev, bool quiet) {
      * on the same struct) must not keep anything from the old volume, but it
      * keeps the cache buffer itself -- that belongs to the mount, not to the
      * volume -- and the lock, which nobody can hold during a mount. */
-    uint32_t total_sec = fs->bpb.tot_sec32 ? fs->bpb.tot_sec32 : fs->bpb.tot_sec16;
-    uint32_t fat_area_sec = fs->bpb.reserved_sec_cnt + (uint32_t)fs->bpb.num_fats * fs->bpb.fat_sz32;
-    fs->total_clusters = (fs->bpb.sec_per_clus && total_sec > fat_area_sec)
-                       ? (total_sec - fat_area_sec) / fs->bpb.sec_per_clus : 0;
-    /* A FAT holds fat_sz32 * 128 entries, two of them reserved. A volume
-     * that claims more clusters than its FAT can describe is damaged; never
-     * let the allocator index past the FAT on its say-so. */
-    uint32_t fat_entries = fs->bpb.fat_sz32 * 128u;
-    if (fat_entries >= 2 && fs->total_clusters > fat_entries - 2) fs->total_clusters = fat_entries - 2;
+    uint64_t data_clusters = (fs->bpb.sec_per_clus && total_sec > fat_area)
+                           ? (total_sec - fat_area) / fs->bpb.sec_per_clus : 0;
+    /* A FAT holds fat_sz32 * 128 entries, two of them reserved, capped at the
+     * FAT32 architectural maximum (0x0FFFFFF5 data clusters). */
+    if (fat_entries >= 2 && data_clusters > fat_entries - 2) data_clusters = fat_entries - 2;
+    if (data_clusters > 0x0FFFFFF5ull) data_clusters = 0x0FFFFFF5ull;
+    fs->total_clusters = (uint32_t)data_clusters;
 
-    /* A boot sector this driver cannot use is refused, with the reason
-     *. Everything here assumes 512-byte sectors and walks
-     * the FAT from fat_sz32, so a card with 4 KB sectors, or a FAT16 volume,
-     * used to mount and then read the wrong bytes everywhere; a cluster size
-     * of 0, no FAT, or a root directory outside the volume mounted a
-     * filesystem on which nothing worked. tests/host/fat32_host.c mounts
-     * corrupted images to keep this honest. */
+    /* A boot sector this driver cannot use is refused, with the reason. */
     const char *why = NULL;
     uint8_t spc = fs->bpb.sec_per_clus;
     if (fs->bpb.bytes_per_sec != 512)              why = "sector size is not 512 bytes";
     else if (spc == 0 || (spc & (spc - 1)) != 0)   why = "cluster size is not a power of two";
-    else if (fs->bpb.fat_sz32 == 0)                why = "not FAT32 (FAT12/16, or no FAT size)";
+    else if (fs->bpb.fat_sz16 != 0 || fs->bpb.root_ent_cnt != 0 || fs->bpb.fat_sz32 == 0)
+                                                   why = "not FAT32 (FAT12/16, or no FAT size)";
     else if (fs->bpb.num_fats == 0)                why = "no FAT copy";
     else if (fs->bpb.reserved_sec_cnt == 0)        why = "no reserved sectors";
+    else if (fat_area >= total_sec || vol_end > 0xFFFFFFFFull)
+                                                   why = "volume geometry overflows or exceeds total sectors";
+    else if (dev->num_blocks && vol_end > dev->num_blocks)
+                                                   why = "volume exceeds device size";
     else if (fs->total_clusters == 0)              why = "no data clusters";
     else if (fs->root_dir_cluster < 2 || fs->root_dir_cluster >= fs->total_clusters + 2)
                                                    why = "root directory cluster outside the volume";
@@ -1477,9 +1489,10 @@ int fat32_find_file(fat32_fs_t *fs, const char *path, fat32_dir_entry_t *out_ent
  * without, an early end returns 0. Updates `cur` to the result. */
 static uint32_t chain_seek(fat32_fs_t *fs, uint32_t first, uint32_t target,
                            fat32_cursor_t *cur, bool extend) {
+    if (first < 2 || first >= fs->total_clusters + 2 || target >= fs->total_clusters) return 0;
     uint32_t cluster = first, index = 0;
     if (cur && cur->first == first && cur->gen == fs->gen &&
-        cur->cluster >= 2 && cur->index <= target) {
+        cur->cluster >= 2 && cur->cluster < fs->total_clusters + 2 && cur->index <= target) {
         cluster = cur->cluster;
         index = cur->index;
     }
@@ -1497,7 +1510,7 @@ static uint32_t chain_seek(fat32_fs_t *fs, uint32_t first, uint32_t target,
             }
             next = new_clus;
         }
-        if (next < 2) return 0;   /* a free or reserved entry inside a chain: damaged */
+        if (next < 2 || next >= fs->total_clusters + 2 || next == cluster) return 0;
         cluster = next;
         index++;
     }
@@ -1652,7 +1665,7 @@ static int fat32_write_file_nolock(fat32_fs_t *fs, const char *path, const void 
      * first write. */
     uint32_t bpc = fs->bytes_per_cluster ? fs->bytes_per_cluster : 512;
     uint32_t sec_per_clus = fs->bpb.sec_per_clus ? fs->bpb.sec_per_clus : 1;
-    uint32_t clusters_needed = (size + bpc - 1) / bpc;
+    uint32_t clusters_needed = size ? (size - 1u) / bpc + 1u : 0u;
     uint32_t first_cluster = 0, cur_clus = 0;
     bool io_error = false;
 
@@ -1748,6 +1761,7 @@ int fat32_write_at_loc(fat32_fs_t *fs, const fat32_loc_t *loc, fat32_dir_entry_t
                        const void *buf, uint32_t count, uint64_t offset, fat32_cursor_t *cur) {
     if (!fs || !loc || !entry || !buf || !fs->dev || !fs->dev->read_blocks || !fs->dev->write_blocks) return -1;
     if (count == 0) return 0;
+    if (offset >= 0xFFFFFFFFull || (uint64_t)count > 0xFFFFFFFFull - offset) return -1;
     fat32_cursor_t local = {0};
     if (!cur) cur = &local;
 
@@ -1761,6 +1775,10 @@ int fat32_write_at_loc(fat32_fs_t *fs, const fat32_loc_t *loc, fat32_dir_entry_t
         return -1;
     }
     uint32_t first_cluster = entry_first_cluster(&now);
+    if (first_cluster != 0 && (first_cluster < 2 || first_cluster >= fs->total_clusters + 2)) {
+        ylock_release(&fs->lock);
+        return -1;
+    }
     uint32_t bpc = fs->bytes_per_cluster ? fs->bytes_per_cluster : 512;
     bool new_first = false;
     if (first_cluster == 0) {
@@ -1831,8 +1849,9 @@ int fat32_write_at_loc(fat32_fs_t *fs, const fat32_loc_t *loc, fat32_dir_entry_t
                 if (new_clus == 0) break;   /* out of space; keep whatever was written */
                 fat_set_entry(fs, cluster, new_clus);
                 next = new_clus;
-            } else if (next < 2) {
-                break;   /* damaged chain */
+            } else if (next < 2 || next >= fs->total_clusters + 2 || next == cluster ||
+                       index + 1u >= fs->total_clusters) {
+                break;   /* damaged chain or cycle */
             }
             cluster = next;
             index++;
@@ -2240,7 +2259,7 @@ static bool check_dir_cb(fat32_fs_t *fs, uint32_t sector_lba, fat32_dir_entry_t 
             else c->out->skipped++;
         } else {
             c->out->files++;
-            uint32_t need = (e->file_size + bpc - 1u) / bpc;
+            uint32_t need = e->file_size ? (e->file_size - 1u) / bpc + 1u : 0u;
             uint32_t have = first ? check_chain(fs, c, first, e->name) : 0u;
             if (have != need && !(first == 0 && need == 0)) {
                 c->out->size++;

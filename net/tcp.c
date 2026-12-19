@@ -5,6 +5,7 @@
 #include "fs/9p.h"
 #include "kernel/palloc.h"
 #include "kernel/printk.h"
+#include "kernel/random.h"
 #include "kernel/time.h"
 #include <string.h>
 
@@ -192,12 +193,21 @@ static uint32_t g_num_listeners;
 static uint16_t g_stream_ports[TCP_MAX_LISTENERS];
 static uint32_t g_num_stream_listeners;
 static uint32_t g_accepted_total, g_reset_total;
-/* Not a secure ISN. A LAN-local server behind a pre-shared-key auth gate
- * (§1's threat model) does not defend against an off-path attacker
- * guessing sequence numbers; saying so is better than implying otherwise
- * with a hash nobody audited. */
+/* Hardware-TRNG-seeded ISN when random_is_hardware() is true; falls back to
+ * a monotonic counter + uptime ms on targets without physical entropy. */
 static uint32_t g_iss_counter = 0x1000;
 static uint32_t g_ephemeral;
+
+static uint32_t tcp_next_isn(void) {
+    uint32_t ms = (uint32_t)time_get_ms();
+    g_iss_counter += 0x10000u + ms;
+    if (random_is_hardware()) {
+        uint32_t r = 0;
+        random_bytes(&r, sizeof(r));
+        return r + (ms << 8);
+    }
+    return g_iss_counter;
+}
 
 static int ensure_bufs(void);
 
@@ -625,9 +635,9 @@ static void accept_syn(const uint8_t src[IPV4_LEN], const uint8_t *seg,
     if (c->peer_mss > TCP_OUR_MSS) c->peer_mss = TCP_OUR_MSS;
 
     c->rcv_nxt = rd32(seg + 4) + 1;              /* the SYN itself consumes one */
-    c->snd_una = g_iss_counter;
-    c->snd_nxt = g_iss_counter;
-    g_iss_counter += 0x10000u + (uint32_t)time_get_ms();
+    uint32_t iss = tcp_next_isn();
+    c->snd_una = iss;
+    c->snd_nxt = iss;
     c->snd_wnd = rd16(seg + 14);
 
     if (stream) {
@@ -686,9 +696,9 @@ static tcp_conn_t *conn_dial(const uint8_t ip[IPV4_LEN], uint16_t port) {
     c->rx = g_bufs + (uint32_t)(c - g_conns) * (P9_MAX_MSIZE * 2u);
     c->tx = c->rx + P9_MAX_MSIZE;
     c->peer_mss = TCP_DEFAULT_MSS;
-    c->snd_una = g_iss_counter;
-    c->snd_nxt = g_iss_counter;
-    g_iss_counter += 0x10000u + (uint32_t)time_get_ms();
+    uint32_t iss = tcp_next_isn();
+    c->snd_una = iss;
+    c->snd_nxt = iss;
     c->snd_wnd = TCP_OUR_MSS;      /* until the peer tells us otherwise */
     return c;
 }
