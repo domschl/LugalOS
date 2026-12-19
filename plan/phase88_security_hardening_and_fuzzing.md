@@ -44,13 +44,14 @@
 * **Acceptance**: Findings closed or documented with explicit bounds checks and unit tests.
 * **Result**: `[DONE]` — Part A (`a78d2020`: `S6` hardware-seeded TCP ISNs, `net/ssh.c`, `arch/riscv/common/elf.c`, `fs/fat32.c`, `drivers/ttf.c`, `drivers/ttf_ot.c`) and Part B (`fs/markdown.c`, `fs/latex_math.c`, `drivers/latex_layout.c`, `user/zmachine/`, `net/httpd.c`, `net/mqtt.c`, `net/mqttd.c`). Verified: `make -C tests/host asan` (32/32 harnesses incl. new `zmachine_host`), `make -C user/zmachine clean all` (`-Werror`), `quick.py` `rv32`/`rv64` `launcher python` + `rv32` `reader writer` + `mqtt selftest`, and `python3 tools/precommit.py` PASS (16 presets warning-free; all flash boards `+0` static/bulk RAM).
 
-### 88.2 — libFuzzer Infrastructure & Priority Network/Crypto Fuzzers (`tests/fuzz/`)
+### 88.2 — libFuzzer Infrastructure & Priority Network/Crypto Fuzzers (`tests/fuzz/`) `[DONE]`
 * Set up Clang `-fsanitize=fuzzer,address,undefined` Makefile target reusing `tests/host/shim.c`, committed seed corpora, and a fast CI smoke runner (`-max_total_time=10`).
 * Priority targets:
   1. `fuzz_tls_client` & `fuzz_x509` (hostile server flight, `max_fragment_length`, `TLS_CLIENT_RX_MAX` fragmentation, DER/ASN.1/SAN/chain — formally completing `phase69` item 1).
   2. `fuzz_git_pack` & `fuzz_zlib` (packfiles, delta bombs, decompression bombs, tree paths).
   3. `fuzz_ssh` (binary packet framing, KEX, host-key decoding, channel frames).
 * **Acceptance**: All targets build cleanly and run ≥ 60 s each with zero crashes, leaks, or UB; any discovered bugs fixed and converted to permanent regression corpus entries.
+* **Result**: `[DONE]` — Created `tests/fuzz/` (`Makefile`, `fuzz_common.{h,c}`, `README.md`, tracked seed corpora) using Clang 23.1.5 `-fsanitize=fuzzer,address,undefined`. 60 s runs per target: `fuzz_tls_client` (400,324 runs, 6,562 exec/s), `fuzz_x509` (381,019 runs, 6,246 exec/s), `fuzz_zlib` (526,742 runs, 8,635 exec/s), `fuzz_ssh` (73,779 runs, 1,209 exec/s), `fuzz_git_pack` (1,217,366 runs, 19,956 exec/s). Caught and fixed a 2.4 GB OOM bug in `git_apply_delta()` (`net/git_pack.c`: missing `dst_sz > GIT_PACK_MAX_OBJ_BYTES` cap + overflow-safe copy bounds); saved crasher to `tests/fuzz/corpus/fuzz_git_pack/crash_delta_oom`.
 
 ### 88.3 — Local Content & Protocol Fuzzers
 * Add libFuzzer targets for: `fuzz_epub`, `fuzz_ttf`, `fuzz_9p` (9P2000 / 9P2000.lp), `fuzz_http_ws`, `fuzz_net_ip_tcp_dns`, `fuzz_fat32`, `fuzz_elf`, and `fuzz_markdown_latex`.

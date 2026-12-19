@@ -12,6 +12,9 @@
 
 #include <string.h>
 
+#define GIT_PACK_MAX_OBJS      65536u
+#define GIT_PACK_MAX_OBJ_BYTES (16u * 1024u * 1024u)
+
 static inline uint32_t rd_be32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
            ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
@@ -47,6 +50,7 @@ int git_apply_delta(const uint8_t *base, size_t base_len,
         return GIT_ERR_CORRUPT;
     }
     if (src_sz != base_len) return GIT_ERR_CORRUPT;
+    if (dst_sz > GIT_PACK_MAX_OBJ_BYTES) return GIT_ERR_CORRUPT;
 
     uint8_t *out = (uint8_t *)git_alloc(dst_sz + 1u);
     if (!out) return GIT_ERR_NOMEM;
@@ -64,7 +68,8 @@ int git_apply_delta(const uint8_t *base, size_t base_len,
             if (cmd & 0x20u) { if (pos >= delta_len) goto bad; cp_len |= (uint32_t)delta[pos++] << 8; }
             if (cmd & 0x40u) { if (pos >= delta_len) goto bad; cp_len |= (uint32_t)delta[pos++] << 16; }
             if (cp_len == 0) cp_len = 0x10000u;
-            if ((size_t)cp_off + cp_len > base_len || opos + cp_len > dst_sz) goto bad;
+            if ((size_t)cp_off > base_len || (size_t)cp_len > base_len - (size_t)cp_off ||
+                (size_t)cp_len > dst_sz - opos) goto bad;
             memcpy(out + opos, base + cp_off, cp_len);
             opos += cp_len;
         } else if (cmd > 0) {
@@ -103,9 +108,6 @@ int git_unpack_packfile(const char *repo_dir, const uint8_t *pack, size_t pack_l
     if (memcmp(expect_sha1, pack + pack_len - GIT_SHA1_LEN, GIT_SHA1_LEN) != 0) {
         return GIT_ERR_CORRUPT;
     }
-
-#define GIT_PACK_MAX_OBJS      65536u
-#define GIT_PACK_MAX_OBJ_BYTES (16u * 1024u * 1024u)
 
     uint32_t num_objs = rd_be32(pack + 8u);
     size_t body_end = pack_len - GIT_SHA1_LEN;
