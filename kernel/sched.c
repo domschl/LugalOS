@@ -880,8 +880,7 @@ static void sched_check_incoming(int prev, int next) {
      * reached the log was a fatal trap whose epc was ASCII, several frames
      * after the scheduler state that explained it -- and taken on the
      * handed-off g_sched_lock, so the machine was wedged as well as
-     * confused. (Which object it landed in was never established; see
-     * plan/open_issues.md for why the obvious answer was the wrong one.)
+     * confused.
      *
      * The window is exact rather than defensive: every caller of ctx_switch()
      * is in this file, task_trampoline is in switch.S's .text, and the linker

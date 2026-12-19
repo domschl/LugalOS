@@ -4652,7 +4652,7 @@ static void cmd_mqttcfg(const char *arg) {
 }
 
 /* --- `otakey`: the release key update images are signed with ---------------
- * A factory setting (plan/phase52_remote_admin.md 52.7): a privileged command,
+ * A factory setting: a privileged command,
  * so it runs for a person at the console and never for an agent's tool call. */
 static bool otakey_hex(const char *s, uint8_t *out, uint32_t len) {
     for (uint32_t i = 0; i < len; i++) {

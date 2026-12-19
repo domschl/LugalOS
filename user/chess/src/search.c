@@ -33,14 +33,9 @@
  *     see §1.3 of , and that function's own
  *     comment in chess_ui.c for why sharing one scratch between the engine
  *     and the UI cannot race.
- *   - search_pv_movelists/search_q_movelists (~65 KB combined) were plain
- *     `static` arrays until J0: permanent
- *     .bss on every board with chess enabled (the default), whether or not
- *     it was ever played -- dropped RP2350's managed heap from 78 to 48
- *     pages (H4's own finding, phase9). search_pools_init() now allocates
- *     them from palloc_pages() on first use instead, matching cc/ed's own
- *     on-demand-pool precedent (phase8) rather than reinventing a different
- *     lifetime policy. Every existing `search_pv_movelists[i]` /
+ *   - search_pv_movelists/search_q_movelists (~65 KB combined) are allocated
+ *     on first use from palloc_pages() by search_pools_init(), matching
+ *     cc/ed's on-demand-pool policy. Every existing `search_pv_movelists[i]` /
  *     `search_q_movelists[i]` access below is unchanged -- pointer indexing
  *     reads identically to array indexing in C, so this is a declaration-only
  *     change plus the init call.
@@ -325,15 +320,8 @@ void search_pools_free(void) {
              * search_state_init() next session; hart 0 was carrying the
              * previous session's move ordering into the next one.
              *
-             * That is the whole of "chess searches are not independent across
-             * sessions" (plan/open_issues.md, found by 34.14): two identical
-             * single-core benchmarks in one boot returned 122 612 and 210 136
-             * nodes and two *different* best moves, because the second one
-             * searched with the first one's history. Zeroing here rather than
-             * in search_position() keeps history doing its job within a game
-             * -- it is meant to accumulate across the moves of one session --
-             * and makes a session leave the state it found, which is the rule
-             * the pools above already follow. */
+             * Zeroing here keeps searches independent across sessions while
+             * letting history accumulate across the moves of one game. */
             memset(st, 0, sizeof(*st));
         }
     }

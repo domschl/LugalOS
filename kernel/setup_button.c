@@ -1,4 +1,4 @@
-/* A button as a trigger for setup mode and the owner reset (plan/phase52 1.4): hold it
+/* A button as a trigger for setup mode and the owner reset: hold it
  * SETUP_BUTTON_SETUP_MS to open a setup window, SETUP_BUTTON_RESET_MS to wipe the owner part.
  * Compiled only for a board that names a button (CONFIG_SETUP_BUTTON_GPIO or _BOOTSEL).
  *

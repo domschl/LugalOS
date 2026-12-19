@@ -343,7 +343,7 @@ void flash_rp2350_qmi_report(void) {
  * tick, and on the clock persona a ~0.7 ms preemption landed inside it a
  * third of the time -- on whichever side it hit, "after" read 20 % slower
  * than "before" and the verdict said NOT RESTORED with all 17 registers
- * identical (6 of 20 runs, the same on the firmware before phase31 §7).
+ * identical (6 of 20 runs).
  * A preemption only ever adds time, and a mode left slow is slow on every
  * pass, so the minimum measures the flash and not the scheduler. */
 static uint32_t timed_flash_read_us(void) {

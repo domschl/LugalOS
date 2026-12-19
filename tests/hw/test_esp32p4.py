@@ -1926,6 +1926,48 @@ def test_ribbon_hotkeys(b: Board) -> tuple[str, bool, str]:
     return name, True, "2 windows, focus 1 -> 0 -> 1, closed back to 1"
 
 
+def test_writer_and_vault(b: Board) -> tuple[str, bool, str]:
+    """Open a Markdown file and a vault directory in writer on the ribbon."""
+    name = "writer: file and vault open/list/close on ribbon"
+    n0, _ = _ribbon(b)
+    if n0 < 0:
+        return name, True, "SKIPPED (no ribbon on this board)"
+    out_f = b.console_session.cmd("writer /sd0/help/shell.md", deadline=8.0)
+    if "not found" in out_f.lower() or "unknown command" in out_f.lower():
+        return name, True, "SKIPPED (writer not built on this board)"
+    if "writer: opened '/sd0/help/shell.md'" not in out_f:
+        return name, False, f"writer file failed: {out_f.strip()}"
+    wlist1 = b.console_session.cmd("writer list", deadline=5.0)
+    _raw(b, b"\x1b[113;9u", 2.0)
+    out_v = b.console_session.cmd("writer /sd0/help", deadline=8.0)
+    wlist2 = b.console_session.cmd("writer list", deadline=5.0)
+    _raw(b, b"\x1b[113;9u", 2.0)
+    if "'shell.md'" not in wlist1:
+        return name, False, f"writer list missing shell.md:\n{wlist1}"
+    if "writer: opened '/sd0/help'" not in out_v or "(/sd0/help/" not in wlist2:
+        return name, False, f"writer vault failed:\n{out_v}\n{wlist2}"
+    return name, True, "writer file and vault opened, listed, and closed cleanly"
+
+
+def test_git_local_workflow(b: Board) -> tuple[str, bool, str]:
+    """Local Git init/add/commit/status/log roundtrip on /sd0."""
+    name = "git: local init/add/commit/status/log smoke"
+    repo = "/sd0/tmp_p4_git"
+    b.console_session.cmd(f"rm -rf {repo}", deadline=8.0)
+    out_init = b.console_session.cmd(f"git init {repo}", deadline=10.0)
+    if "unknown command" in out_init.lower():
+        return name, True, "SKIPPED (git not built on this board)"
+    b.console_session.cmd(f"write {repo}/hello.txt p4_git_ok", deadline=8.0)
+    b.console_session.cmd(f"git -C {repo} add hello.txt", deadline=8.0)
+    out_commit = b.console_session.cmd(f'git -C {repo} commit -m "p4smoke"', deadline=10.0)
+    out_status = b.console_session.cmd(f"git -C {repo} status", deadline=8.0)
+    out_log = b.console_session.cmd(f"git -C {repo} log", deadline=8.0)
+    b.console_session.cmd(f"rm -rf {repo}", deadline=8.0)
+    if "hello.txt" not in out_status or "p4smoke" not in out_log:
+        return name, False, f"commit={out_commit!r}\nstatus={out_status!r}\nlog={out_log!r}"
+    return name, True, "init, add, commit, status, and log verified on /sd0"
+
+
 def test_gemtext_reader_window(b: Board) -> tuple[str, bool, str]:
     """53.6: Dedicated Ribbon Reader window with proportional typography."""
     name = "gemtext: Ribbon Reader window opening and ribbon split (53.6)"
@@ -2526,6 +2568,8 @@ TESTS = [
     test_ribbon_hotkeys,
     test_gemtext_reader_window,
     test_reader_anti_aliased_typography,
+    test_writer_and_vault,
+    test_git_local_workflow,
     test_touch_launcher,
     dev_only(test_close_protocol),
     dev_only(test_close_game),

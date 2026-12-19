@@ -64,7 +64,7 @@ typedef struct {
 
 _Static_assert(sizeof(ota_image_header_t) == OTA_HEADER_LEN, "the header is 256 bytes on the wire");
 
-/* ## Signatures (plan/phase52_remote_admin.md 52.7)
+/* ## Signatures
  *
  * The signature lives in what version 1 left reserved, and the version stays
  * 1: the C6's permanent loader links ota_header_valid() and is never

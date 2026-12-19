@@ -301,12 +301,9 @@ typedef struct {
                                         * outside every region this task's
                                         * domain grants. */
     /* The iSerialNumber string descriptor, "LUGALOS-" and the chip's 64-bit
-     * OTP CHIPID in hex. It lived in .usbtext.rodata as a constant
-     * "LUGALOS-0001" until 38.1, so every board enumerated with the same
-     * serial and /dev/serial/by-id named whichever board came last
-     * (plan/open_issues.md). Here because the U-mode serve loop sends it and
-     * this region is all it can read and write besides its text; the region
-     * had ~1.4 KB of padding, so it costs no RAM. */
+     * OTP CHIPID in hex, so every board enumerates with a unique serial under
+     * /dev/serial/by-id. Kept here because the U-mode serve loop sends it and
+     * this region is all it can read and write besides its text. */
     uint8_t        str_serial[USB_STR_SERIAL_BYTES];
 
     /* EP2 (ACM0 console, /dev/ttyACM0) */

@@ -1,7 +1,7 @@
 #ifndef FS_P9_PROTECT_H
 #define FS_P9_PROTECT_H
 
-/* Integrity-protected 9P sessions (plan/phase52_remote_admin.md, 52.11b; doc/dev/protocols).
+/* Integrity-protected 9P sessions (doc/dev/protocols/protected_9p.md).
  *
  * A network link without TLS is read by anyone on the LAN and written by anyone who can inject
  * a packet. The auth gate (Tauth, a HMAC over a nonce) proves who attached but protects nothing

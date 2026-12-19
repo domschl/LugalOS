@@ -22,6 +22,7 @@
 
 ## 2. Supported Hardware Platforms
 
+* **StarFive VisionFive 2 v1.3B** (`visionfive2`): 4x SiFive U74 RV64GC @ 1.5 GHz (Sv39 MMU), 8 GiB LPDDR4, HDMI up to 3440x1440 (DC8200), M.2 NVMe (`/nvme0`), SDIO1 (`/sd0`), Gigabit Ethernet, VIA VL805 USB 3.0 xHCI host.
 * **Raspberry Pi Pico 2 & RP2350-LCD-7** (`rp2350-terminal`, `rp2350`): Dual Hazard3 RISC-V cores @ 150 MHz, dual CDC-ACM USB (console + 9P), 8 MB PSRAM, 7" 800x480 RGB LCD.
 * **Waveshare ESP32-P4-WIFI6-Touch-LCD-7B** (`esp32p4-lcd7b`): Dual-core RV32 @ 400 MHz (rev v3.2), 32 MB DDR PSRAM, 7" 1024x600 MIPI-DSI, GT911 touch, DWC2 USB host, SDIO link to C6 Wi-Fi 6 co-processor.
 * **M5Stack Tab5** (`esp32p4-tab5`): Dual-core RV32 @ 400 MHz (rev v1.3), 32 MB PSRAM, 5" 720x1280 portrait IPS with ST7121 TDDI, BMI270 IMU, INA226 fuel gauge, dual-orientation compositor.
@@ -34,9 +35,12 @@
 ## 3. On-Device Applications & Tools
 
 * **Interactive Shell (`lsh`)**: Pipelines, I/O redirection, procfs/devfs navigation, background job control.
-* **Text Editors**: Full-screen Emacs-style editor (`e`) and teletype line editor (`ed`).
-* **Ribbon Reader (`reader`)**: Anti-aliased proportional serif document reader for Markdown and Gemtext.
-* **Chess Computer (`chess`)**: Interactive chess engine with Lazy SMP parallel search, opening book, and board display.
+* **Text Editors & Markdown Writer**: Full-screen Emacs-style editor (`e`), teletype line editor (`ed`), and Obsidian-style live-preview Markdown Writer & Vault (`writer`) with a reusable Macintosh-style File Dialog.
+* **Ribbon Reader (`reader`)**: Anti-aliased proportional serif document reader for Markdown, Gemtext, and EPUB with TrueType shaping and LaTeX math.
+* **Launcher & Settings**: Shortcuts/Files launcher and live system Settings app (backlight, paper warmth, text size, input, power, network, storage).
+* **MicroPython (`mpy` / `python`)**: Isolated U-mode MicroPython v1.24.1 runtime with soft-float math, `uasyncio`, `urequests` (TLS 1.3), and `lugal.*` bindings.
+* **SSH-2 & Git Clients (`ssh`, `ssh-keygen`, `git`)**: Ed25519 keys, interactive PTY sessions, and Git over local repos, HTTP(S), and SSH.
+* **Games**: Chess computer (`chess`, Lazy SMP), Z-Machine v3 (`zork`), **Moonbase Lambda** (`moonbase` isometric colony sim), and **Ceres Alpha** (`ceres` subterranean arcade scroller).
 * **Spartan & Gemini Client (`gem`)**: Hypertext browsing over the Spartan protocol and local `.gmi` files.
 
 ---

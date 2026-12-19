@@ -1233,10 +1233,10 @@ void trap_handler(trap_frame_t *frame) {
                      * the boundary has to be named rather than inherited. The
                      * comment above measured what it is worth: 353/363 with
                      * the sync on printk(), 361/363 with it here. */
-                    /* Under console_lock(), as every console writer is
-                     * (phase31 §7 R4): the LCD's output batch is shared by
-                     * all terminals' writers on the strength of it, and an
-                     * unlocked append can step past its flush check. */
+                    /* Under console_lock(), as every console writer is:
+                     * the LCD's output batch is shared by all terminals'
+                     * writers on the strength of it, and an unlocked append
+                     * can step past its flush check. */
                     console_lock();
                     console_sync();
                     console_puts(kbuf);
@@ -1773,13 +1773,11 @@ void trap_handler(trap_frame_t *frame) {
          * two bare numbers and leaving the arithmetic to whoever reads the
          * log.
          *
-         * This is not a convenience. The `exec` wild jump (plan/open_issues.md)
-         * spent two sessions being attributed to the wrong object because the
-         * only way to place an epc was to subtract it from a symbol in a build
-         * that had since moved: nm's "nearest preceding symbol" lands on
-         * whatever global happens to sit below, and .rodata's string literals
-         * have no symbols at all, so a jump into a string is reported as a
-         * jump into the unrelated array in front of it. A log that says
+         * This is not a convenience: without it, an epc in .rodata or outside
+         * .text is hard to place because nm's "nearest preceding symbol" lands
+         * on whatever global happens to sit below, and .rodata's string literals
+         * have no symbols at all, so a jump into a string looks like a jump
+         * into the unrelated array in front of it. A log that says
          * OUTSIDE-TEXT at the moment it happens cannot drift away from its
          * build. */
         {

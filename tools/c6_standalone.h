@@ -1,7 +1,7 @@
 /*
  * USB-Serial/JTAG console, system timer and cycle counter for the standalone
  * ESP32-C6 tools (tools/minimal_esp32c6.c, tools/umode_probe_esp32c6.c).
- * 45.1/45.3, plan/phase45_esp32c6.md. Header-only and static on purpose: these
+ * Header-only and static on purpose: these
  * are single-file programs delivered by `esptool load-ram`, not kernel code.
  *
  * See minimal_esp32c6.c for why every wait here is bounded.

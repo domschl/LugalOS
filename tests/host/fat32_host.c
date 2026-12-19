@@ -65,7 +65,7 @@ static int dev_write(block_dev_t *d, const void *buf, uint32_t lba, uint32_t n) 
     return 0;
 }
 
-static block_dev_t g_dev = { "hostdisk", SECTOR, 0, dev_read, dev_write };
+static block_dev_t g_dev = { .name = "hostdisk", .block_size = SECTOR, .num_blocks = 0, .read_blocks = dev_read, .write_blocks = dev_write };
 
 static int g_failures;
 #define CHECK(cond, ...) do { if (!(cond)) { g_failures++; \
@@ -502,7 +502,7 @@ static int big_write(block_dev_t *d, const void *buf, uint32_t lba, uint32_t n) 
 static void mkfs_card(void) {
     g_big_blocks = 72u * 2048u;                     /* 72 MB: FAT32 needs ~36 MB at least */
     g_big = calloc(g_big_blocks, SECTOR);
-    block_dev_t dev = { "card", SECTOR, g_big_blocks, big_read, big_write };
+    block_dev_t dev = { .name = "card", .block_size = SECTOR, .num_blocks = g_big_blocks, .read_blocks = big_read, .write_blocks = big_write };
     memset(g_big, 0xA5, (size_t)g_big_blocks * SECTOR);   /* an old format's leftovers */
     CHECK(fat32_mkfs(&dev, "testcard", 0x12345678u, NULL) == 0, "mkfs");
     fat32_fs_t fs;
@@ -937,7 +937,7 @@ static void large_directory(void) {
         if (g_big_fd >= 0) close(g_big_fd);
         return;
     }
-    block_dev_t dev = { "big", SECTOR, (uint32_t)(256ull * 1000 * 1000 * 1000 / SECTOR), bigdev_read, bigdev_write };
+    block_dev_t dev = { .name = "big", .block_size = SECTOR, .num_blocks = (uint32_t)(256ull * 1000 * 1000 * 1000 / SECTOR), .read_blocks = bigdev_read, .write_blocks = bigdev_write };
     CHECK(fat32_mkfs(&dev, "BIG", 0x1234, NULL) == 0, "mkfs 256 GB");
     fat32_fs_t fs;
     memset(&fs, 0, sizeof fs);

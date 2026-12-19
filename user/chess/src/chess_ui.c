@@ -373,21 +373,10 @@ static bool chess_ensure_init(void) {
     return true;
 }
 
-/* Releases the ~100 KB (25 pages) chess_ensure_init() acquires from the
- * page allocator -- the transposition table (32 KB; 512 KB of PSRAM on the
- * LCD-7, 38.7 -- tt.c's own
- * pre-existing free_tt(), simply never called before this) and J0's
- * on-demand move-list pools (68 KB, search_pools_free()) -- back to
- * "exactly as before", matching cc/ed's own acquire-per-use precedent
- * (phase8) instead of J0's original "never freed for the process
- * lifetime" choice.
- *
- * That choice was correct when J0 made it: no chess entry point had a
- * session boundary to free at yet. J1 added one (chess_console_run()'s
- * `quit`), which is what makes this callable at all now -- heap is
- * LugalOS's scarcest resource (RP2350: 512 KB total), and a program that
- * quits back to the shell should leave the heap exactly as it found it,
- * the same rule cc/ed already follow.
+/* Releases the transposition table and move-list pools acquired by
+ * chess_ensure_init() back to the page allocator at session end, matching
+ * cc/ed's acquire-per-use policy so returning to the shell leaves the heap
+ * as it was found.
  *
  * Does NOT touch bitboard.c's attack/mask tables or zobrist.c's hash
  * tables -- both are plain static `.bss` (~2.1 KB and ~6.6 KB measured
@@ -396,7 +385,7 @@ static bool chess_ensure_init(void) {
  * `CONFIG_ENABLE_CHESS=ON` at *link* time, present in RAM from boot
  * regardless of whether chess ever runs. There is no runtime allocation
  * there for "on demand" to mean anything -- the lever for that ~9 KB is
- * the build-time flag itself (phase8), not a session boundary. */
+ * the build-time flag itself, not a session boundary. */
 static void chess_session_end(void) {
     if (!g_chess_ready) return;
     /* A helper that a join gave up on may still be searching on the other

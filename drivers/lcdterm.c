@@ -309,8 +309,7 @@ void lcdterm_screen_putc_vterm(int vid, char c) {
     if (!g_vt_ready) return;
     /* The batch below is shared by every terminal's writers, and only
      * console_lock() makes that safe: an unlocked append preempted between
-     * the increment and the flush test lets the next one run off the end
-     * (phase31 §7 T5). Named once rather than assumed. */
+     * the increment and the flush test lets the next one run off the end. */
     static bool s_unlocked_reported;   /* accepted: a report-once flag */
     if (!s_unlocked_reported && !console_lock_held()) {
         s_unlocked_reported = true;

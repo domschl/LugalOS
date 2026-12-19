@@ -1615,7 +1615,7 @@ void emac_link_updown_test(void) {
  *
  * So: loss here means the fault is ours, in the RMII path or the PHY. A clean
  * run of thousands means the ~1% the wire loses happens beyond the PHY --
- * cable, or peer. See plan/open_issues.md.
+ * cable, or peer.
  *
  * Two details that make the difference between measuring this and measuring
  * nothing. The MAC runs in **normal** mode (emac_start(false)), because the

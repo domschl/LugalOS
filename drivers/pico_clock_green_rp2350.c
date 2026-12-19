@@ -16,14 +16,12 @@
  * real SPI/I2C peripheral. Protocol (row-scan cadence, SM16106 bit order,
  * SM5166P row addressing, LDR-threshold dimming) reverse-engineered from
  * the vendor firmware at ~/gith/Pico-Clock-Green (Pico-Clock-Green.c
- * send_data()/display_char()/repeating_timer_callback_ms()/_us(), ziku.h) --
- *'s L0 section for exact citations.
+ * send_data()/display_char()/repeating_timer_callback_ms()/_us(), ziku.h).
  *
  * ADC register facts (base address, CS/RESULT layout, RESETS bit) verified
  * against ~/gith/pico/pico-sdk/src/rp2350/hardware_regs/include/hardware/
  * regs/{adc,resets}.h rather than assumed from RP2040 memory -- RP2350
- * moved several peripheral base addresses (see phase9 H0's own note on
- * this file for the SPI0/SPI1 precedent).
+ * moved several peripheral base addresses relative to RP2040).
  *
  * Font glyphs (7 rows tall, 4-5 columns wide depending on glyph) are
  * transcribed directly from ~/gith/Pico-Clock-Green/ziku.h's first, clean

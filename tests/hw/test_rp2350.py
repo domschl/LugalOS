@@ -204,6 +204,62 @@ def test_user_elf(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
         return (name, False, str(e))
 
 
+def test_writer_1bpp_smoke(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
+    """Open and close writer on 1-bpp RP2350-LCD-7 (skips on headless/chess)."""
+    name = "writer: 1-bpp file open/list/close smoke"
+    try:
+        with serial.Serial(ports.console, 115200, timeout=2) as ser:
+            ser.dtr = True
+            time.sleep(0.3)
+            ser.reset_input_buffer()
+            ser.write(b"writer /sd0/help/shell.md\n")
+            ser.flush()
+            out_open = rp2350.drain(ser, quiet=1.0, deadline=10.0).decode("utf-8", "replace")
+            if "unknown command" in out_open.lower() or "not available" in out_open.lower() or "no ribbon" in out_open.lower():
+                return (name, True, "SKIPPED (writer not built on this RP2350 persona)")
+            ser.write(b"writer list\n")
+            ser.flush()
+            out_list = rp2350.drain(ser, quiet=1.0, deadline=10.0).decode("utf-8", "replace")
+            ser.write(b"key cmd-q\n")
+            ser.flush()
+            rp2350.drain(ser, quiet=0.8, deadline=5.0)
+        if "writer: opened '/sd0/help/shell.md'" not in out_open or "'shell.md'" not in out_list:
+            return (name, False, f"open={out_open[-300:]!r}\nlist={out_list[-300:]!r}")
+        return (name, True, "writer opened, listed, and closed on 1-bpp LCD-7")
+    except Exception as e:
+        return (name, False, str(e))
+
+
+def test_git_local_smoke(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
+    """Local Git init/add/commit/status/log smoke on PSRAM RP2350 builds."""
+    name = "git: local init/add/commit/status/log smoke"
+    repo = "/sd0/tmp_rp_git"
+    try:
+        with serial.Serial(ports.console, 115200, timeout=2) as ser:
+            ser.dtr = True
+            time.sleep(0.3)
+            ser.reset_input_buffer()
+            def run(line: str, deadline: float = 15.0) -> str:
+                ser.write((line + "\n").encode())
+                ser.flush()
+                return rp2350.drain(ser, quiet=1.0, deadline=deadline).decode("utf-8", "replace")
+            run(f"rm -rf {repo}")
+            out_init = run(f"git init {repo}")
+            if "unknown command" in out_init.lower() or "not built" in out_init.lower():
+                return (name, True, "SKIPPED (git not built on this RP2350 persona)")
+            run(f"write {repo}/hello.txt rp_git_ok")
+            run(f"git -C {repo} add hello.txt")
+            out_commit = run(f'git -C {repo} commit -m "rpsmoke"')
+            out_status = run(f"git -C {repo} status")
+            out_log = run(f"git -C {repo} log")
+            run(f"rm -rf {repo}")
+        if "hello.txt" not in out_status or "rpsmoke" not in out_log:
+            return (name, False, f"commit={out_commit[-200:]!r}\nstatus={out_status[-200:]!r}\nlog={out_log[-200:]!r}")
+        return (name, True, "init, add, commit, status, and log verified on /sd0")
+    except Exception as e:
+        return (name, False, str(e))
+
+
 def test_micropython(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     """MicroPython U-mode ELF: soft-float arithmetic and lugal.sensor."""
     name = "MicroPython U-mode (mpy.elf)"
@@ -2543,7 +2599,7 @@ def main() -> int:
     # umode_isolation/test_user_elf/test_process_abi each load their own
     # program before that point too); a heap-budget re-analysis is tracked as
     # M5 follow-up work rather than fixed here.
-    tests = [test_firmware_freshness, test_pmp_probe, test_flash_path_restores_qspi, test_psram, dev_only(test_bulk_zone), dev_only(test_ram0_in_psram), dev_only(test_editor_in_psram), test_canvas_store, test_lcd_terminal_status, test_chess_hot_path, dev_only(test_priostress), test_uart_task, test_blk_task, test_long_names, test_hello_ugui, test_stacks_fullscreen, test_titlebar_menu, test_settings_app, test_launcher_faces, test_i2c_task, test_st7735_task, test_tm1638_task, test_heap_on_demand, dev_only(test_umode_isolation), test_user_elf, test_micropython, test_usb_cdc_net_link, test_usb_cdc_net_resync, test_uart_demux_shared_wire, test_i2c_repeated_start]
+    tests = [test_firmware_freshness, test_pmp_probe, test_flash_path_restores_qspi, test_psram, dev_only(test_bulk_zone), dev_only(test_ram0_in_psram), dev_only(test_editor_in_psram), test_canvas_store, test_lcd_terminal_status, test_chess_hot_path, dev_only(test_priostress), test_uart_task, test_blk_task, test_long_names, test_hello_ugui, test_stacks_fullscreen, test_titlebar_menu, test_settings_app, test_launcher_faces, test_writer_1bpp_smoke, test_git_local_smoke, test_i2c_task, test_st7735_task, test_tm1638_task, test_heap_on_demand, dev_only(test_umode_isolation), test_user_elf, test_micropython, test_usb_cdc_net_link, test_usb_cdc_net_resync, test_uart_demux_shared_wire, test_i2c_repeated_start]
     if not args.skip_qemu_bridge:
         tests.append(test_qemu_bridge)
     tests.append(test_process_abi)

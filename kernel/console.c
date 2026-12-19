@@ -1897,7 +1897,7 @@ static int console_chan_handler(void *ctx, const uint8_t *req, uint32_t req_len,
     /* `req` is endpoint-owned memory that chan_call() copied into -- never
      * the caller's buffer. Rule 1 (§5.1), and the reason a remote node can
      * drive this endpoint over 9P without the console knowing the difference. */
-    /* One request, one locked write (phase31 §7 R4), like cprintf(). */
+    /* One request, one locked write, like cprintf(). */
     console_lock();
     for (uint32_t i = 0; i < req_len; i++) console_putc((char)req[i]);
     console_unlock();
@@ -1982,9 +1982,8 @@ static uint32_t g_pb_tail;   /* next slot to read */
 /* Single producer (console_pump(), under g_input_lock) and single consumer
  * (vterm 0's reader), so the indices are published, not locked: the byte is
  * written before the head that covers it is released, and read only after
- * that head is acquired (phase31 §7 T9). irq_save() alone ordered nothing
- * between two harts -- the reader on one could see the head move before
- * the byte it covers. */
+ * that head is acquired. irq_save() alone orders nothing between two harts
+ * -- the reader on one could see the head move before the byte it covers. */
 static bool pushback_full(void) {
     uint32_t head = __atomic_load_n(&g_pb_head, __ATOMIC_RELAXED);
     uint32_t tail = __atomic_load_n(&g_pb_tail, __ATOMIC_ACQUIRE);

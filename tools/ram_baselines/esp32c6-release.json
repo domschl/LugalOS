@@ -48,7 +48,7 @@
     "drivers/radio/radio_netif.c": 4,
     "drivers/ramdisk.c": 36,
     "drivers/ramscreen.c": 28,
-    "drivers/reader_view.c": 3997,
+    "drivers/reader_view.c": 4381,
     "drivers/rm3100.c": 68,
     "drivers/scd4x.c": 84,
     "drivers/sensor_hub.c": 6857,
@@ -129,7 +129,7 @@
     "9p": 28745,
     "agent": 987,
     "crypto": 33,
-    "display": 4029,
+    "display": 4413,
     "drivers": 360,
     "fs": 232,
     "httpd": 70,
@@ -150,5 +150,5 @@
     "vfs": 3215
   },
   "ram_code": 11634,
-  "total": 157321
+  "total": 157705
 }

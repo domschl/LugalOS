@@ -63,7 +63,7 @@ static ylock_t g_hist_lock;
  * two escape sequences of a single redraw. That is a spliced echo, and it is
  * the path a typed command is echoed on, which is why the suite saw it as
  * `identity provision` echoing wrong or not at all rather than as a console
- * bug. See plan/open_issues.md.
+ * bug.
  *
  * Held across the writes and nothing else -- never across console_getc(),
  * which waits for a human. A ylock is the right primitive precisely because
@@ -679,7 +679,7 @@ static int line_key(line_state_t *st, key_event_t k, const char *prompt,
                  * and nothing for a key that found no room, or the screen
                  * would show a line the buffer does not hold. */
                 if (st->len > before) {
-                    /* Locked like a redraw (phase31 §7 R4): the echo goes
+                    /* Locked like a redraw: the echo goes
                      * into the LCD batch every terminal's writers share. */
                     console_lock();
                     for (int i = 0; i < n; i++) console_putc(enc[i]);

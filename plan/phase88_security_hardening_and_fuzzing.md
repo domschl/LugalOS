@@ -1,0 +1,66 @@
+# Phase 88 — Security Hardening, Fuzzing & Static Analysis
+
+**Status: PLANNED**  
+**Milestone scheme**: `88.0`, `88.1`, `88.2`, `88.3`, `88.4`, `88.5`  
+**Supersedes**: [`plan/phase69_security_review.md`](phase69_security_review.md) (v0.19.0 placeholder absorbed by Phase 86.4 and expanded here).  
+**Input Report**: [`doc/dev/security_assessment.md`](../doc/dev/security_assessment.md) (commit `87ae236c`, findings `S1`–`S7`).  
+**Goal**: Remediate all P0/P1 findings with deterministic negative regression tests, deploy coverage-guided libFuzzer harnesses over all network/file/crypto parsers under ASan/UBSan, enable compiler static-analysis checks, and harden kernel privilege boundaries across all boards.
+
+---
+
+## 1. Milestones
+
+### 88.0 — P0 / P1 Surgical Hardening Fixes & Negative Regression Tests
+1. **`S1` [P0] Git Path Traversal & Packfile Bounds (`net/git.c`, `net/git_pack.c`)**:
+   * Reject tree entry names containing `..`, leading `/`, embedded `/`, or case-insensitive `.git` in `checkout_tree_rec()`.
+   * Reject `..` and invalid ref characters in `git_checkout_ref()`.
+   * Add recursion depth cap to `checkout_tree_rec()` and overflow-safe cap on `num_objs` in `git_unpack_packfile()` (`net/git_pack.c:109`).
+   * Add adversarial test cases to `tests/host/git_host.c`.
+2. **`S2` [P1] X.509 Chain `basicConstraints` & Validity Enforcement (`kernel/x509.c`)**:
+   * Enforce `notBefore` / `notAfter` against `time_get_unix()` when system time is set.
+   * Enforce `basicConstraints` (`cA == TRUE`) and `keyUsage` (`keyCertSign`) on intermediate certificates in `tls_cert_check_chain()`.
+   * Add expired/not-yet-valid and leaf-as-CA negative tests to `tests/host/der_host.c` and `tls_host.c`.
+3. **`S3` [P1] EPUB ZIP Integer Wrap & Stored-Size Check (`fs/epub.c`)**:
+   * Replace `e->uncomp_size + e->comp_size > scratch_cap` with overflow-safe subtraction (`e->uncomp_size > scratch_cap || e->comp_size > scratch_cap - e->uncomp_size`).
+   * Enforce `e->uncomp_size == e->comp_size` on `method == 0` (stored) entries before reading.
+   * Add wrap-around and mismatched-size test cases to `tests/host/epub_host.c`.
+4. **`S4` [P1] `shell_exec_untrusted()` & Protected Path Closure (`kernel/shell.c`, `kernel/privilege.c`)**:
+   * Add `peek`, `provision`, `p9auth`, `p9share`, `ssh`, `ssh-keygen`, `git`, `format`, `reboot`, and `cpufreq` to `g_privileged[]`.
+   * Normalize leading whitespace and match tab (`\t`) as well as space delimiters in `privileged_cmd_refused()`.
+   * Extend `privileged_path_refused()` to protect `/.ssh/*`, `/dev/ota`, `/dev/setup`, `/dev/owner`, `/dev/tls*`, and `/dev/idstore`.
+   * Expand `privselftest` to assert every newly blocked command, whitespace variant, and path.
+5. **`S5` [P1] RV32 Trap Stack Floor Guard & `launcher`→`python` Root Cause (`arch/riscv/common/entry.S`, `trap.c`)**:
+   * Add an assembly `sp` floor guard in `trap_vector_entry` so nested traps halt cleanly instead of wrapping into flash MMIO and overwriting `.text`.
+   * Reproduce and fix the intermittent `tests/quick.py ... launcher python` crash observed on `rv32` in Milestone `86.1` (run 50× loop check after fix).
+* **Acceptance**: All new negative unit tests pass under ASan/UBSan; `privselftest` passes on QEMU and hardware; `rv32` `launcher`→`python` passes 50/50 iterations.
+
+### 88.1 — Transport, Crypto & Remaining Parser Audits (`S6`, `S7`)
+* **`S6` Hardware-Seeded TCP ISNs (`net/tcp.c`)**: Mix `random_bytes()` (RFC 6528 style) into initial sequence numbers when hardware entropy is available.
+* **`S7` Deep Audit & Fixes**:
+  * Verify `net/ssh.c` wipes session keys, KEX shared secrets, and auth buffers on every error/disconnect path.
+  * Audit `arch/riscv/common/elf.c` for segment overlap, integer overflow, and strict W^X enforcement.
+  * Audit `fs/fat32.c` (BPB/cluster-loop termination), `drivers/ttf.c` (`GSUB` recursion/cycle bounds), `fs/markdown.c` & `fs/latex_math.c` (nesting depth caps), `user/zmachine/` (story bounds), `net/httpd.c`, and `net/mqtt*.c`.
+* **Acceptance**: Findings closed or documented with explicit bounds checks and unit tests.
+
+### 88.2 — libFuzzer Infrastructure & Priority Network/Crypto Fuzzers (`tests/fuzz/`)
+* Set up Clang `-fsanitize=fuzzer,address,undefined` Makefile target reusing `tests/host/shim.c`, committed seed corpora, and a fast CI smoke runner (`-max_total_time=10`).
+* Priority targets:
+  1. `fuzz_tls_client` & `fuzz_x509` (hostile server flight, `max_fragment_length`, `TLS_CLIENT_RX_MAX` fragmentation, DER/ASN.1/SAN/chain — formally completing `phase69` item 1).
+  2. `fuzz_git_pack` & `fuzz_zlib` (packfiles, delta bombs, decompression bombs, tree paths).
+  3. `fuzz_ssh` (binary packet framing, KEX, host-key decoding, channel frames).
+* **Acceptance**: All targets build cleanly and run ≥ 60 s each with zero crashes, leaks, or UB; any discovered bugs fixed and converted to permanent regression corpus entries.
+
+### 88.3 — Local Content & Protocol Fuzzers
+* Add libFuzzer targets for: `fuzz_epub`, `fuzz_ttf`, `fuzz_9p` (9P2000 / 9P2000.lp), `fuzz_http_ws`, `fuzz_net_ip_tcp_dns`, `fuzz_fat32`, `fuzz_elf`, and `fuzz_markdown_latex`.
+* **Acceptance**: All targets run cleanly under ASan/UBSan with committed seed corpora and zero unhandled crashes/UB.
+
+### 88.4 — Static Analysis & Compiler Hardening Gate
+* Enable `-Wformat-security` across all presets (fix any flagged call sites).
+* Run GCC `-fanalyzer` / `cppcheck` sweeps over `net/`, `fs/`, and `kernel/x509.c`; triage and fix real defects.
+* Integrate fast `tests/fuzz/` smoke pass (where Clang is present) and extended `privselftest` into `tests/runner.py`.
+* **Acceptance**: `python3 tools/precommit.py` passes with `-Wformat-security` enabled across all presets; clean static-analysis triage recorded.
+
+### 88.5 — Closing Security Re-Assessment & Tier-3 Verification Gate
+* Update `doc/dev/security_assessment.md` marking every finding `FIXED` / `VERIFIED` / `ACCEPTED` with commit references.
+* Run full Tier-3 verification: `python3 tools/precommit.py`, `make -C tests/host asan`, `make -C host/ui test`, `python3 tests/runner.py`, and all connected board suites (`test_visionfive2.py`, `test_esp32p4.py --board tab5`, `test_rp2350.py`, `test_esp32c6.py --board sensor`).
+* **Acceptance**: Zero open P0/P1 findings; Tier-3 suite green.

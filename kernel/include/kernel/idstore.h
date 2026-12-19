@@ -137,7 +137,7 @@ typedef enum {
                                     * (tools/provision.py). Never served, never written from
                                     * the network. */
     IDSTORE_FIELD_MFG_CERT  = 15, /* device scope (factory): reserved for a manufacturer's
-                                    * certificate (plan/phase52 §3 Q6). Carried, never read. */
+                                    * certificate. Carried, never read. */
     IDSTORE_FIELD_TLS_KEY   = 16, /* instance scope (owner), secret: the HTTPS server's P-256 key,
                                     * private scalar (32 bytes) then public X, Y (64), generated on
                                     * the node (kernel/tls_cert.c). Never served, never written from
@@ -149,7 +149,7 @@ typedef enum {
                                     * to a broker, 66.3b): the owner's LugalOS CA. Public. */
 } idstore_field_type_t;
 
-/* Who may change a field (plan/phase52_remote_admin.md §1.3). The record is
+/* Who may change a field (see doc/history/adr/006_remote_admin_trust_model.md). The record is
  * one record; this is a write policy over it, not a second format.
  *
  *   FACTORY   the device itself: uid, device key, release key, setup secret,

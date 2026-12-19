@@ -398,6 +398,6 @@ int main(void) {
     test_structure_catalog_and_placement();
     test_resource_simulation_and_day_night();
     test_ui_inspection_and_gameplay_loop();
-    printf("[test] All Milestone 64.2 through 64.6 tests passed cleanly.\n");
+    printf("[test] All fixed-blitter tests passed cleanly.\n");
     return 0;
 }

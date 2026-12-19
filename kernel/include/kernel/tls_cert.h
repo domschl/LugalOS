@@ -4,7 +4,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* The node's HTTPS identity (plan/phase52 52.14): a P-256 key the node makes itself and never gives
+/* The node's HTTPS identity (doc/admin/tls.md): a P-256 key the node makes itself and never gives
  * out, a certificate request for it, and the certificate the owner's CA issues (host/ca). Three
  * files under /dev:
  *

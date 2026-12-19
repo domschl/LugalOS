@@ -2142,11 +2142,9 @@ int fat32_statfs(fat32_fs_t *fs, uint32_t *total_blocks, uint32_t *free_blocks) 
     uint32_t blocks_per_sec = fs->bpb.bytes_per_sec / 512u;
     if (total_blocks) *total_blocks = total_sec * blocks_per_sec;
 
-    /* The full scan is now the fallback, run at most once per mount: a
-     * 128 GB card's FAT is ~15 MB, and reading all of it over SPI is what
-     * made `df` take 42 s (plan/open_issues.md, 2026-09-30). It also used to
-     * count from entry 0 -- the two reserved entries -- and so missed the
-     * volume's last two clusters. */
+    /* Full FAT scan fallback, run at most once per mount (a 128 GB card's
+     * FAT is ~15 MB over SPI). Starts at entry 2, skipping the two reserved
+     * entries so the volume's last two clusters are counted. */
     if (fs->free_count == FAT32_FREE_UNKNOWN) {
         uint32_t free_clusters = 0;
         uint32_t end = fs->total_clusters + 2;   /* entries 2 .. end-1 */

@@ -91,7 +91,7 @@ void console_frame_lock(void);
 void console_frame_unlock(void);
 void console_unlock(void);
 /* Whether the calling context holds console_lock() -- for a writer that
- * relies on it to check that it is really there (phase31 §7 R4). */
+ * relies on it to check that it is really there. */
 bool console_lock_held(void);
 
 /* Ends a write: pushes whatever the UART driver has batched.

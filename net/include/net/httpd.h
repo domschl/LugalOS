@@ -1,7 +1,7 @@
 #ifndef NET_HTTPD_H
 #define NET_HTTPD_H
 
-/* The admin web server (plan/phase52_remote_admin.md 1.2, 52.11): plain HTTP on one port.
+/* The admin web server: plain HTTP on one port.
  *
  *   GET /, /index.html   the admin page: the image's own gzip copy (tools/sd_root/www/admin.html, built
  *                        in), so it always matches the firmware; a client that does not take gzip gets

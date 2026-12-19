@@ -51,6 +51,8 @@ SELFTESTS: dict[str, tuple[str, str, str, float]] = {
                       r"vterm selftest: (PASSED|FAILED)[^\n]*\n", "vterm selftest: PASSED", 10.0),
     "ribbonselftest": ("Ribbon Window Geometry Manager (44.2 ribbonselftest)",
                        r"ribbon geometry selftest: (PASSED|FAILED)[^\n]*\n", "ribbon geometry selftest: PASSED", 10.0),
+    "kobjselftest": ("Kernel Objects: Mutex, Semaphore, Queue, Events, Timers (kobjselftest)",
+                     r"KOBJSELFTEST_(OK|FAIL)[^\n]*\n", "KOBJSELFTEST_OK", 15.0),
 }
 
 
@@ -457,3 +459,73 @@ def python_lugal_and_asyncio(session):
 
 GROUPS["python"] = ("MicroPython U-mode ELF, frozen stdlib, VFS, GC, lugal.* (user/mpy/)",
                     [python_smoke_and_repl, python_vfs_import_and_gc, python_lugal_and_asyncio])
+
+
+def cas_smoke(session: Session) -> Result:
+    name = "CAS: simplify derivative and exact rational arithmetic"
+    ok, log = session.send_and_expect('(load "/sd0/cas/simplify.lisp")', r"lsh> ", timeout=15.0)
+    if not ok:
+        return name, False, f"load simplify.lisp:\n{log}"
+    ok, log = session.send_and_expect("(simplify '(+ (/ 1 2) (/ 1 3)))", r"5/6", timeout=15.0)
+    if not ok:
+        return name, False, f"rational add:\n{log}"
+    ok, log = session.send_and_expect("(simplify '(diff (* x (sin x)) x))", r"cos|sin", timeout=15.0)
+    if not ok:
+        return name, False, f"diff:\n{log}"
+    return name, True, ""
+
+
+def fs_smoke(session: Session) -> Result:
+    name = "FS: df and VFS write/read/stat/rm roundtrip on /sd0"
+    ok, log = session.send_and_expect("df", r"/sd0", timeout=10.0)
+    if not ok:
+        return name, False, f"df:\n{log}"
+    ok, log = session.send_and_expect("write /sd0/tmp_qfs.txt hello_qfs", r"lsh> ", timeout=10.0)
+    if not ok:
+        return name, False, f"write:\n{log}"
+    ok, log = session.send_and_expect("cat /sd0/tmp_qfs.txt", r"hello_qfs", timeout=10.0)
+    if not ok:
+        return name, False, f"cat:\n{log}"
+    ok, log = session.send_and_expect("rm /sd0/tmp_qfs.txt", r"lsh> ", timeout=10.0)
+    if not ok:
+        return name, False, f"rm:\n{log}"
+    return name, True, ""
+
+
+def git_local_smoke(session: Session) -> Result:
+    name = "Git: local init, add, commit, status, and log on /sd0"
+    repo = "/sd0/tmp_qgit"
+    steps = [
+        (f"rm -rf {repo}", r"lsh> "),
+        (f"git init {repo}", r"Initialized empty Git repository|lsh> "),
+        (f"write {repo}/a.txt hi", r"lsh> "),
+        (f"git -C {repo} add a.txt", r"lsh> "),
+        (f'git -C {repo} commit -m "qtest"', r"\[[^\]]+\]|commit|qtest"),
+        (f"git -C {repo} status", r"a\.txt"),
+        (f"git -C {repo} log", r"qtest"),
+        (f"rm -rf {repo}", r"lsh> "),
+    ]
+    ok, log = _steps(session, steps)
+    return name, ok, log
+
+
+def chibicc_smoke(session: Session) -> Result:
+    name = "chibicc: compile /sd0/hello.c and execute ELF in U-mode"
+    ok, log = session.send_and_expect("cc /sd0/hello.c /sd0/tmp_qcc.elf", r"ELF|wrote|bytes|lsh> ", timeout=20.0)
+    if not ok:
+        return name, False, f"cc:\n{log}"
+    ok, log = session.send_and_expect("exec /sd0/tmp_qcc.elf", r"[Hh]ello", timeout=15.0)
+    if not ok:
+        return name, False, f"exec:\n{log}"
+    session.send_and_expect("rm /sd0/tmp_qcc.elf", r"lsh> ", timeout=10.0)
+    return name, True, ""
+
+
+GROUPS["cas"] = ("Lisp CAS exact arithmetic and symbolic differentiation (cas/, user/lisp/)",
+                 [cas_smoke])
+GROUPS["fs"] = ("VFS, FAT32 roundtrip, and kernel objects (fs/fat32.c, fs/vfs_server.c, kernel/kobj.c)",
+                [fs_smoke] + _selftests("kobjselftest"))
+GROUPS["git"] = ("local Git init/add/commit/status/log workflow (net/git.c, net/git_cli.c, kernel/zlib.c)",
+                 [git_local_smoke])
+GROUPS["chibicc"] = ("on-device C11 compilation and U-mode ELF execution (user/chibicc/, arch/riscv/common/elf.c)",
+                     [chibicc_smoke])

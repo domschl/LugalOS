@@ -2,7 +2,7 @@
 #define NET_WEBSOCKET_H
 
 /* WebSocket (RFC 6455) framing and the opening handshake's key. Bytes in, bytes out: no
- * connection, no allocation, so a server (net/httpd.c) and a client (phase 62.12) share it.
+ * connection, no allocation, so a server (net/httpd.c) and a client share it.
  *
  * A frame is parsed in two steps, because a TCP stream delivers it in pieces: ws_parse_header()
  * says how long the header is and what follows, and the caller waits for that many payload

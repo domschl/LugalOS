@@ -309,7 +309,7 @@ bool node_orient_auto(bool *on);
  * kernel/ota.c). True and the key when one is stored. Setting it is a factory
  * operation: the console's `otakey`, or tools/provision.py, never the network.
  * NULL clears it. The caller checks the key is a valid P-256 point. */
-/* The setup secret (the factory part's, plan/phase52_remote_admin.md 1.3): the setup access
+/* The setup secret (factory field): the setup access
  * point's WPA2 key, printable ASCII; WPA2's own bounds are 8 and 63. */
 #define NODE_SETUP_SECRET_MIN 8u
 #define NODE_SETUP_SECRET_MAX 32u

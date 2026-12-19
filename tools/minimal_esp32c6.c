@@ -1,7 +1,7 @@
 /*
  * Standalone Minimal Hardware Test for ESP32-C6 (Waveshare ESP32-C6-Zero)
  *
- * 45.1, plan/phase45_esp32c6.md. The counterpart of tools/minimal_esp32p4.c,
+ * The counterpart of tools/minimal_esp32p4.c,
  * for the same reason: the smallest thing that proves the board is alive, so
  * every later failure has a known-good to be compared against.
  *

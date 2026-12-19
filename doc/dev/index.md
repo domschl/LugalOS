@@ -25,7 +25,11 @@ doc/dev/
 |   |-- ui_framework.md    # Views, window events, input routing, ugui, apps/icons/settings
 |   \-- porting.md         # Board bringup: linker scripts, clock trees, XIP flash
 |-- protocols/          # Part D: Interconnect & Wire Protocols
-|   \-- llp.md             # LugalOS Link Protocol (LLP): framing, flow control, 9P/Ethernet mux
+|   |-- llp.md             # LugalOS Link Protocol (LLP): framing, flow control, 9P/Ethernet mux
+|   |-- protected_9p.md    # Integrity-protected 9P2000.lp sessions
+|   \-- web_admin.md       # 9P over WebSocket on HTTP/HTTPS, TLS 1.3 profile
+|-- visionfive2_acceleration.md # VisionFive 2 DC8200, 4-core GEMM, HDMI/xHCI/NVMe tuning
+|-- security_assessment.md # Step-1 threat model, findings (S1-S7), fuzzing & hardening strategy
 |-- releasing.md        # Part C: Making a release (version, tag, GitHub release)
 \-- testing.md          # Part C: Testing Framework & QA
     |-- Unit tests & pure algorithmic verifiers
@@ -49,7 +53,9 @@ doc/dev/
 * **[Concurrency: Shared State, Locks and Waits](kernel/concurrency.md)**: The ownership comment on every shared static and `racescan.py`, spinlocks vs ylocks and the learned lock order, `chan_call_wait()` and timed polls, and the stress harness.
 * **[Tokenized Kernel Logging Macro System](kernel/logging.md)**: Zero-overhead logging capturing format-string addresses in `.rodata` and vararg binary blobs in the ring buffer, expanded on drain by `klogd`.
 * **[Driver Framework & Fault Isolation](kernel/drivers.md)**: The four parts of a driver, where drivers run per board (U-mode domains on the RP2350, kernel-mode tasks elsewhere), folding a driver into its callers per preset, interrupts, and calling a driver.
-* **[UI Framework: Views, Window Events, Input and `ugui`](kernel/ui_framework.md)**: How a view is written (its ops, its window, the views task), what every window is told (`win_event_t`, claims, system events), where touch, mouse and keys go, the on-screen keyboard as a service, and the `ugui` toolkit, the app registry, icons and settings.
+* **[UI Framework: Views, Window Events, Input and `ugui`](kernel/ui_framework.md)**: How a view is written (its ops, its window, the views task), what every window is told (`win_event_t`, claims, system events), where touch, mouse and keys go, the on-screen keyboard as a service, `md_render`, `writer`, the reusable `file_dialog`, the `ugui` toolkit, the app registry, icons, settings, and the Linux SDL3 host runner (`host/ui/`).
+* **[VisionFive 2 Acceleration](visionfive2_acceleration.md)**: VeriSilicon DC8200 scanout, multicore INT8 GEMM across 4x U74 cores, and HDMI/xHCI/NVMe tuning.
+* **[Security Assessment & Strategy](security_assessment.md)**: Threat model, per-board isolation matrix, severity-ranked findings (`S1`-`S7`), and fuzzing/hardening roadmap.
 * **[Board Porting Guide](kernel/porting.md)**: Step-by-step instructions for porting LugalOS to new RISC-V microcontrollers, clock trees, and XIP memory layouts.
 
 ---

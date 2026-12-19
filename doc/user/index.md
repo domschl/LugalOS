@@ -47,12 +47,15 @@ Welcome to the **LugalOS User Manual**. This guide covers interactive usage, dai
 11. **[Graphics & Algorithm Demos](demos.md)**
     * Ready-to-run interactive simulations: Rule 30/90/110 cellular automata and 3D Lorenz strange attractor.
 12. **[Ceres Alpha: Subterranean Arcade Scroller](ceres.md)**
-    * Fast-paced 2D arcade horizontal scroller on ESP32-P4 displays (M5Stack Tab5 and LCD-7B).
+    * Fast-paced 2D arcade horizontal scroller on VisionFive 2 HDMI and ESP32-P4 displays (M5Stack Tab5 and LCD-7B).
     * Procedural caverns, search & rescue operations, 6-sector campaign, laser barriers, reactor meltdown, chiptune audio, and high-score persistence.
-13. **[SSH-2 & Git Clients](ssh_and_git.md)**
+13. **[Moonbase Lambda: Isometric Lunar Colony Sim](moonbase.md)**
+    * Freestanding 2D isometric colony simulation and city-builder on VisionFive 2 HDMI, M5Stack Tab5, ESP32-P4-LCD-7B, and Linux SDL3 host.
+    * Fixed-point simulation, day/night solar/battery grid, life support, regolith quarrying, Act I survival and Act II trade/Starship progression.
+14. **[SSH-2 & Git Clients](ssh_and_git.md)**
     * Generating Ed25519 keys (`ssh-keygen`), TOFU `known_hosts`, interactive `xterm-256color` SSH sessions and remote `exec`.
     * Local and remote Git workflows (`init`, `clone`, `add`, `commit`, `status`, `diff`, `log`, `checkout`, `fetch`, `pull`, `push`) over HTTP(S) and SSH.
-14. **[MicroPython (`mpy` / `python`)](python.md)**
+15. **[MicroPython (`mpy` / `python`)](python.md)**
     * Interactive REPL, running `.py` scripts and `-m` modules, soft-float `math`/`json`, `uasyncio`, `urequests` (TLS 1.3 HTTPS), and `mip` package installation.
 
 ---

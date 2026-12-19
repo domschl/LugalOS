@@ -22,10 +22,20 @@
 | ![ESP32-P4 7" Touch LCD Station](doc/assets/images/esp32-p4-terminal.jpg) | ![ESP32-C6-Zero Sensor Node](doc/assets/images/esp32-c6-sensor.jpg) |
 | *400 MHz dual-core RV32, 1024x600 MIPI-DSI, GT911 touch, 32 MB PSRAM, USB host.* | *160 MHz RV32IMAC, 512 KB SRAM, 802.11ax Wi-Fi 6, BME280 & TSL2591 telemetry.* |
 
-| Waveshare Pico-Clock-Green Radio Clock | Z-Machine & Canvas Auto-Mapper |
+| Waveshare Pico-Clock-Green Radio Clock | Writer Live Preview (1920x1080 VF2 Profile) |
 | :---: | :---: |
-| ![Waveshare Pico-Clock-Green](doc/assets/images/pico-clock-green.jpg) | ![Z-Machine Auto-Mapper](doc/assets/screenshots/zmachine_automap.png) |
-| *RP2350 with SM16106 LED matrix, DCF77 longwave radio receiver, and hardware RTC.* | *Infocom Version 3 interpreter with real-time directed graph room mapper on the window ribbon.* |
+| ![Waveshare Pico-Clock-Green](doc/assets/images/pico-clock-green.jpg) | ![Writer Live Preview](doc/assets/screenshots/writer_live_vf2.png) |
+| *RP2350 with SM16106 LED matrix, DCF77 longwave radio receiver, and hardware RTC.* | *Obsidian-style WYSIWYG Markdown Writer (`writer`) with live-preview active block, tables, and Knuth Appendix G math.* |
+
+| Writer Note Vault & File Dialog (Tab5 HiDPI) | HiDPI Reader & Proportional Typography |
+| :---: | :---: |
+| ![Writer File Dialog](doc/assets/screenshots/writer_file_dialog.png) | ![HiDPI Reader](doc/assets/screenshots/reader_tab5_hidpi.png) |
+| *Reusable Macintosh-style Open/Save As File Dialog and collapsible directory-tree vault sidebar.* | *Typographic Reader (`reader`) supporting Markdown, Gemtext, EPUB, TrueType shaping, and math typesetting.* |
+
+| Moonbase Lambda (Isometric Colony Sim) | Z-Machine & Canvas Auto-Mapper |
+| :---: | :---: |
+| ![Moonbase Lambda](doc/assets/screenshots/moonbase_lambda.png) | ![Z-Machine Auto-Mapper](doc/assets/screenshots/zmachine_automap.png) |
+| *2D isometric lunar colony simulation running on ESP32-P4, VisionFive 2 HDMI, and Linux SDL3 host.* | *Infocom Version 3 interpreter with real-time directed graph room mapper on the window ribbon.* |
 
 </div>
 
@@ -40,6 +50,7 @@
 * **MicroPython v1.24.1 (`mpy` / `python`)**: Isolated U-mode Python runtime using software 32-bit floating-point (`-mabi=ilp32`/`lp64`), `uasyncio`, `urequests` (TLS 1.3 HTTPS verified against an 82-root CA store), `mip`, and native `lugal.sensor`, `lugal.canvas`, `lugal.ui`, `machine`, and `socket` bindings.
 * **Plan 9 IPC, 9P2000 & SSH-2/Git**: Copy-always channels (`chan_t`) as the core IPC primitive. Serves and consumes 9P2000 filesystems over USB CDC-ACM, SLIP, TCP, and WebSockets (`tools/p9sync.py`), plus native `ssh`, `ssh-keygen`, and `git` over HTTP(S) and SSH.
 * **On-Device C11 Compilation & Binary Execution**: Native `chibicc` C11 compiler generates RISC-V ELF binaries directly on the microcontroller or workstation, executed as confined U-mode tasks.
+* **Obsidian-Style Writer, EPUB/TTF Reader & Games**: Shared `md_render` typography engine powers both the typographic `reader` (Markdown, Gemtext, EPUB, TrueType shaping, LaTeX math) and the live-preview `writer` note vault with a reusable Macintosh-style File Dialog, plus **Moonbase Lambda**, **Ceres Alpha**, **Chess**, and **Z-Machine** -- and a native Linux SDL3 host runner (`host/ui/`) for `reader` and `writer` under ASan/UBSan/LSan.
 * **Zero Floating-Point in Kernel / M-Mode**: Boot code enforces `mstatus.FS = 0`. Kernel math, sensor scaling, and graphical coordinates use pure fixed-point or exact integer math (with soft-float isolated to U-mode `mpy.elf`).
 * **Zero SRAM Builtin Footprint**: Symbols, primitives, and standard library catalogs reside in Flash `.rodata` tables sorted for $O(\log N)$ binary search, keeping SRAM free for applications.
 
@@ -148,12 +159,13 @@ LugalOS maintains structured documentation under [`doc/`](doc/), split between t
 * **[About LugalOS](doc/about.md)**: Architectural overview, hardware specifications, and system concepts.
 * **[User Manual](doc/user/index.md)**:
   * [Shell & Command Environment](doc/user/shell.md)
-  * [Text Editors: Full-Screen & Line Editors](doc/user/editors.md)
+  * [Text Editors: Full-Screen & Line Editors](doc/user/editors.md) and [Markdown Writer & Note Vault (`writer`)](doc/user/writer.md)
   * [Window Ribbon & Terminal System](doc/user/ribbon.md) and [The Launcher](doc/user/launcher.md)
-  * [LugalOS Chess Computer](doc/user/chess.md)
+  * [LugalOS Chess Computer](doc/user/chess.md), [Z-Machine](doc/user/zmachine.md), [Ceres Alpha](doc/user/ceres.md), and [Moonbase Lambda](doc/user/moonbase.md)
   * [Computer Algebra System (CAS)](doc/user/cas.md)
   * [Environmental Sensors & MQTT Telemetry](doc/user/sensors.md)
   * [Ribbon Reader & Typographic Viewer](doc/user/reader.md) and [Spartan / Gemtext](doc/user/spartan.md)
+  * [Embedded Assistant (`ea`)](doc/user/ea.md)
   * [SSH-2 & Git Clients](doc/user/ssh_and_git.md)
   * [MicroPython (`mpy` / `python`)](doc/user/python.md)
 * **[Administrator Manual](doc/admin/index.md)**:
@@ -181,7 +193,7 @@ LugalOS maintains structured documentation under [`doc/`](doc/), split between t
 
 ---
 
-## How this was build
+## How this was built
 
 This project was implemented with the help of AI agents:
 

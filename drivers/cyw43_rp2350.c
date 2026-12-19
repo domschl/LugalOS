@@ -1,18 +1,12 @@
 /*
- * Infineon/Cypress CYW43439 wireless chip -- R5 milestone 1,
- * . See drivers/include/drivers/cyw43.h
- * for what this is and where it sits.
+ * Infineon/Cypress CYW43439 wireless chip driver for RP2350 (Pico 2 W).
+ * See drivers/include/drivers/cyw43.h for the public interface.
  *
- * This file is the bus layer only: RP2350's PIO0 block, programmed by hand
- * (no PIO exists anywhere else in this tree yet, so there is no assembler
- * to lean on -- the six-instruction gSPI program below is the same
- * `spi_gap01_sample0` program the Pico SDK's own cyw43 driver uses,
- * hand-assembled into the raw 16-bit PIO instruction words one at a time)
- * plus the gSPI command framing (georgerobotics/cyw43-driver's
- * src/cyw43_spi.c, the driver the Pico SDK itself vendors). Firmware
- * download, the ioctl layer, and the netif_t seam are later milestones,
- * not built here -- this milestone only proves the bus: can PIO0 clock a
- * command out over one bidirectional wire and read a known pattern back.
+ * The bus layer programs RP2350's PIO0 block directly with the six-instruction
+ * `spi_gap01_sample0` gSPI program (hand-assembled into raw 16-bit PIO words)
+ * and gSPI command framing mirroring georgerobotics/cyw43-driver's
+ * src/cyw43_spi.c. Higher layers in this file handle firmware download,
+ * ioctls, join/scan, and the netif_t Ethernet frame seam.
  *
  * gSPI has one data pin (WL_D) that flips direction mid-transfer -- out
  * for the command word (and any write data), in for whatever the chip

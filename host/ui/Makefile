@@ -114,8 +114,14 @@ test: all
 		--screenshot $(OBJ_DIR)/wshot_vault_rp2350.ppm \
 		$(ROOT)/doc/user
 	@test -s $(OBJ_DIR)/wshot_vault_rp2350.ppm
+	@echo "=== Testing lugal-writer --smoke-dialog (tab5, file_dialog draw) ==="
+	@SDL_VIDEO_DRIVER=dummy ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 \
+		./bin/lugal-writer --profile tab5 --test-frames 2 --smoke-dialog \
+		--screenshot $(OBJ_DIR)/wshot_dialog_tab5.ppm \
+		$(OBJ_DIR)/tmp_vault || exit 1
+	@test -s $(OBJ_DIR)/wshot_dialog_tab5.ppm || exit 1
 	@rm -rf $(OBJ_DIR)/tmp_vault
-	@echo "PASS: all 4 profiles rendered reader + writer + vault with ASan/UBSan/LSan"
+	@echo "PASS: all 4 profiles rendered reader + writer + vault + file_dialog with ASan/UBSan/LSan"
 
 clean:
 	rm -rf $(OBJ_DIR) bin

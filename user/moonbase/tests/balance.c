@@ -1,6 +1,6 @@
 /* Headless balance runs: scripted players against the real game input path.
  * `bin/balance` prints a per-day table for each strategy; `bin/balance check`
- * (part of `make test`) asserts the targets recorded in plan/phase64. */
+ * (part of `make test`) asserts the gameplay balance targets. */
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>

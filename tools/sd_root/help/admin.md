@@ -11,10 +11,10 @@ The **LugalOS Administrator Manual** provides complete instructions for system p
 ## Manual Chapters
 
 1. **[Hardware Presets & Capabilities Matrix](presets.md)**
-   * Complete catalog of all supported hardware presets: RP2350 (Pico 2, LCD-7, Chess, Clock, Gateway), ESP32-P4 (LCD-7B, NANO), ESP32-C6 (Zero), and QEMU (RV32, RV64, RV64-SMP).
+   * Complete catalog of all supported hardware presets: StarFive VisionFive 2 (`visionfive2`), RP2350 (Pico 2, LCD-7, Chess, Clock, Gateway, Wi-Fi), ESP32-P4 (Tab5, LCD-7B, NANO), ESP32-C6 (Zero, release, MINI), and QEMU (RV32, RV64, RV64-SMP).
 2. **[Firmware Flashing & Toolchains](flashing.md)**
-   * Toolchain prerequisites (`riscv32-unknown-elf-gcc`, `picotool`, `p4flash.py`, `c6flash.py`).
-   * Bootloader stages, XIP flash layout, and UF2 generation.
+   * Toolchain prerequisites (`riscv32-unknown-elf-gcc`, `riscv64-unknown-elf-gcc`, `picotool`, `p4flash.py`, `c6flash.py`, `vf2run.py`).
+   * Bootloader stages, XIP flash layout, UF2 generation, and VisionFive 2 SD/YMODEM booting.
 3. **[Consoles, Ports & Modem Control](consoles.md)**
    * Host serial topology: dual-CDC-ACM USB ports, CP2102, CH343P.
    * Identifying interfaces via `/dev/serial/by-id/`.
@@ -39,7 +39,7 @@ The **LugalOS Administrator Manual** provides complete instructions for system p
    * `host/ca`: a root key on your computer; a node's own key, its request and its certificate.
    * Installing the root certificate on Linux, Chrome, Firefox, Windows, macOS, Android and iOS.
 9. **[Target Hardware & Board Reference Guides](boards.md)**
-   * Deep dive operational guides, hardware pinouts, power sequencing, and errata for [ESP32-P4-LCD-7B](esp32p4_lcd7b.md), [M5Stack Tab5](esp32p4_tab5.md), [ESP32-C6](esp32c6.md), and [RP2350](rp2350.md).
+   * Deep dive operational guides, hardware pinouts, power sequencing, and errata for [StarFive VisionFive 2](visionfive2.md), [ESP32-P4-LCD-7B](esp32p4_lcd7b.md), [M5Stack Tab5](esp32p4_tab5.md), [ESP32-C6](esp32c6.md), and [RP2350](rp2350.md).
 
 ---
 

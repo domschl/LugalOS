@@ -21,7 +21,7 @@ void pico_clock_green_init(void);
 
 /* ---------------------------------------------------------- buttons ---- */
 /*
- * The baseboard's three buttons (phase17 C1). Polled from inside the row-scan
+ * The baseboard's three buttons. Polled from inside the row-scan
  * loop rather than by a task of their own -- see the driver -- and delivered
  * as events rather than levels, because every consumer wants "SET was pressed
  * briefly", not "SET is down right now".

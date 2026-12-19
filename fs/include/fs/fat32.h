@@ -93,11 +93,9 @@ typedef struct {
     uint32_t root_dir_cluster;
     uint32_t bytes_per_cluster;
 
-    /* 38.0, plan/open_issues.md "FAT32 file access is quadratic". Every
-     * public call takes `lock`, so the cached state below is never seen
-     * half-updated -- before it existed each call read the FAT into its own
-     * stack buffer and there was nothing shared to tear. Re-entrant, because
-     * the public calls use each other (write_at -> find_file). */
+    /* Every public call takes `lock`, so the cached state below is never seen
+     * half-updated. Re-entrant, because public calls invoke each other
+     * (write_at -> find_file). */
     ylock_t  lock;
     uint32_t total_clusters;   /* data clusters, numbered 2 .. total_clusters + 1 */
     uint32_t free_count;       /* FAT32_FREE_UNKNOWN until counted or read from FSInfo */

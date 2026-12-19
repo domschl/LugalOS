@@ -2625,6 +2625,6 @@ int main(void) {
     test_earth_moon_trade_and_act2_victory();
     test_dynamic_cybernetic_voice();
     test_west_coast_wavefolding();
-    printf("[test] All Milestone 64.9-64.12, 64.17 - 64.21 tests passed cleanly.\n");
+    printf("[test] All game-logic tests passed cleanly.\n");
     return 0;
 }

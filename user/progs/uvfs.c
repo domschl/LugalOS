@@ -1,6 +1,6 @@
 #include "liblugal.h"
 
-/* U-mode test for Milestone 80.1:
+/* U-mode test:
  * - POSIX-style VFS syscalls (open, write, lseek, read, fstat, stat, readdir, unlink)
  * - /srv/canvas and /srv/sensor channel endpoints via liblugal.h */
 

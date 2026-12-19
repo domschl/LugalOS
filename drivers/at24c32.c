@@ -10,14 +10,9 @@ static bool g_at24c32_detected = false;
 
 /* --- Bus access ---------------------------------
  *
- * Every transfer goes through i2c_xfer(), the one generic operation the
- * shared bus offers. This file used to carry **its own copy of the RP2350
- * controller registers** -- IC_DATA_CMD, IC_TAR, IC_ENABLE, IC_STATUS -- for
- * the same peripheral drivers/i2c_rtc.c already drove, which is two
- * implementations of one controller in two files, and the older of them is
- * the one that still puts a STOP where a repeated START belongs
- * (plan/open_issues.md). Deleting it is the point: a fix to the transfer
- * shape now lands once.
+ * Every transfer goes through i2c_xfer(), the single generic operation the
+ * shared bus offers, so repeated-START handling and controller fixes live in
+ * one place (drivers/i2c_bus.c / drivers/i2c_rtc.c).
  *
  * The synthetic buffer stays for targets with no controller at all -- QEMU,
  * where /dev/eeprom, the eeprom-read/write primitives and the identity store

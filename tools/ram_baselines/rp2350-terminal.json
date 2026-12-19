@@ -78,7 +78,7 @@
     "drivers/uart_net.c": 10644,
     "drivers/uart_rp2350.c": 1381,
     "drivers/usb_cdc.c": 16700,
-    "drivers/usbkbd_host.c": 109,
+    "drivers/usbkbd_host.c": 113,
     "drivers/usbkbd_rp2350.c": 3076,
     "drivers/view.c": 28,
     "drivers/winclose.c": 4,
@@ -186,9 +186,9 @@
     "sensors": 8739,
     "shell": 13248,
     "storage": 3152,
-    "usb": 20933,
+    "usb": 20937,
     "vfs": 3727
   },
   "ram_code": 24484,
-  "total": 195914
+  "total": 195918
 }

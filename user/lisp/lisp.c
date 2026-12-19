@@ -1025,9 +1025,7 @@ static bool gc_headroom_low(void) {
  * command that ran the pool dry still failed, and only the one after it got
  * a collected heap. Every shell command is a Lisp form (kernel/shell.c
  * translates it to an S-expression), so that made roughly one shell command
- * in sixty fail outright once the pool filled -- measured on the ESP32-P4 as
- * write 61 of a 120-write soak dying on `[Lisp Error] String pool exhausted!`
- * with the filesystem entirely innocent (plan/open_issues.md). Collecting
+ * in sixty fail outright once the pool filled. Collecting
  * while there is still headroom means the form that would have failed never
  * runs short in the first place.
  *
@@ -2914,7 +2912,7 @@ static lisp_val_t *prim_max(lisp_val_t *args, lisp_val_t *env) {
     return best;
 }
 
-/* --- Milestone 43.1: Engine Mathematical Foundations --- */
+/* --- Engine Mathematical Foundations --- */
 
 static lisp_val_t *num_expt_pos(lisp_val_t *base, long p) {
     if (p == 0) return make_int(1);
@@ -4420,7 +4418,7 @@ static lisp_val_t *prim_poke(lisp_val_t *args, lisp_val_t *env) {
     return &true_val;
 }
 
-/* --- Milestone 48.4b Vector Primitives --- */
+/* --- Vector Primitives --- */
 static lisp_val_t *prim_vector_p(lisp_val_t *args, lisp_val_t *env) {
     (void)env;
     lisp_val_t *v = lisp_list_ref(args, 0);
@@ -4524,7 +4522,7 @@ static lisp_val_t *prim_list_to_vector(lisp_val_t *args, lisp_val_t *env) {
     return v;
 }
 
-/* --- Milestone 48.2b–d GPIO, ADC, Timers & RTC Primitives --- */
+/* --- GPIO, ADC, Timers & RTC Primitives --- */
 static lisp_val_t *prim_gpio_mode(lisp_val_t *args, lisp_val_t *env) {
     (void)env;
     long pin = arg_int(args, 0, -1);
@@ -5444,7 +5442,7 @@ static lisp_val_t *prim_clock_light(lisp_val_t *args, lisp_val_t *env) {
  * is there a signal here at all", which has to be true before a frame
  * decoder is worth writing. Run from the shell, where the LED matrix is not
  * scanning, this is also the quiet-reference measurement for the
- * interference work (phase17 D5 step 1). */
+ * interference work. */
 static lisp_val_t *prim_dcf_raw(lisp_val_t *args, lisp_val_t *env) {
     (void)env;
     long secs = arg_int(args, 0, 30);
@@ -7806,7 +7804,7 @@ static lisp_val_t *prim_lcd_mirror(lisp_val_t *args, lisp_val_t *env) {
     return lcd2004_mirror_active() ? &true_val : &false_val;
 }
 
-/* `(sensor-list)` -- Milestone 46.9: lists all detected sensor device names as symbols. */
+/* `(sensor-list)`: lists all detected sensor device names as symbols. */
 static lisp_val_t *prim_sensor_list(lisp_val_t *args, lisp_val_t *env) {
     (void)args; (void)env;
     uint32_t count = sensor_hub_device_count();
@@ -7877,7 +7875,7 @@ static lisp_val_t *make_fused_alist(void) {
     return alist;
 }
 
-/* `(sensor-read [chan | dev | 'hw | 'inferred | 'fused] [chan | age | filtered])` -- Milestone 46.9 & 46.18:
+/* `(sensor-read [chan | dev | 'hw | 'inferred | 'fused] [chan | age | filtered])`:
  * Reads cached sensor metrics in a hierarchical tiered layout without bus blocking. */
 static lisp_val_t *prim_sensor_read(lisp_val_t *args, lisp_val_t *env) {
     (void)env;
@@ -7980,7 +7978,7 @@ static lisp_val_t *prim_sensor_read(lisp_val_t *args, lisp_val_t *env) {
     return make_int((long)val);
 }
 
-/* `(sensor-origin chan)` -- Milestone 46.18:
+/* `(sensor-origin chan)`:
  * Returns origin, provenance tier, and mathematical model for a given channel. */
 static lisp_val_t *prim_sensor_origin(lisp_val_t *args, lisp_val_t *env) {
     (void)env;

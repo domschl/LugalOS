@@ -15,8 +15,10 @@ All large session, compression, and packfile buffers are allocated dynamically f
 Generate an Ed25519 keypair before authenticating with public-key auth:
 
 ```sh
-ssh-keygen [-f PATH] [-C COMMENT]
+ssh-keygen [-f PATH] [-C COMMENT] [-y]
 ```
+
+* **`-y`**: Read the existing private key at `PATH` and print its OpenSSH public key and `SHA256:` fingerprint without generating a new key.
 
 * **Default key path**: `/nvme0/.ssh/id_ed25519` when NVMe is mounted, otherwise `/sd0/.ssh/id_ed25519`.
 * **Files written**:
@@ -32,8 +34,13 @@ ssh-keygen [-f PATH] [-C COMMENT]
 Connect to remote SSH-2 servers for interactive terminal sessions or single-command execution:
 
 ```sh
-ssh [-p PORT] [-i KEY] [-P PASS] USER@HOST [CMD...]
+ssh [-p PORT] [-i KEY] [-y] [USER@]HOST [CMD...]
 ```
+
+* **`-p PORT`**: Remote TCP port (default `22`).
+* **`-i KEY`**: Path to the raw 32-byte Ed25519 private key seed.
+* **`-y`**: Automatically accept unknown host keys (skip interactive TOFU prompt).
+* Default `USER` is `root` when omitted.
 
 ### Supported Algorithms
 * **Key Exchange**: `curve25519-sha256`

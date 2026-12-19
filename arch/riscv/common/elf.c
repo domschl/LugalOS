@@ -952,8 +952,8 @@ int elf_load_and_run_argv(const char *path, int argc, const char *const *argv) {
      * below spins two million times, far past any test's timeout, so from
      * outside it is indistinguishable from a hung kernel -- which is exactly
      * how it has presented. Three hung guests were caught in a 12-run soak
-     * (plan/open_issues.md) showing `Created task #7 'uprog'` and then nothing
-     * at all: no output, no fault, no exit.
+     * showing `Created task #7 'uprog'` and then nothing at all: no output,
+     * no fault, no exit.
      *
      * The three facts below are chosen to separate the candidate causes on
      * sight, because the failure is not reproducible in isolation and a report

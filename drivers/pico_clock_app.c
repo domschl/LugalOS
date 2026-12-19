@@ -401,7 +401,7 @@ void clock_app_run(void) {
              *
              * "Init" rather than dashes or a blank because the panel is
              * flickering through the radio's firmware upload at this point
-             * anyway (plan/open_issues.md), so a word that says "starting" is
+             * anyway, so a word that says "starting" is
              * what a person is actually looking at.
              *
              * Overridden here rather than in clock_ui_screen(): the state

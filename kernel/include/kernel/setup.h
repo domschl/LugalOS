@@ -2,7 +2,7 @@
 #define KERNEL_SETUP_H
 
 /* Claiming a node, and changing its owner part over the network (kernel/setup.c;
- * plan/phase52_remote_admin.md 1.3, 1.4 and 52.10).
+ * doc/history/adr/006_remote_admin_trust_model.md).
  *
  * The identity record has a factory part (uid, device key, release key, setup secret) that only
  * the console and tools/provision.py write, and an owner part (name, WLAN, IP, grants, ...) that

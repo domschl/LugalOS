@@ -1,5 +1,5 @@
 /*
- * U-mode feasibility probe for the ESP32-C6 -- 45.3, plan/phase45_esp32c6.md.
+ * U-mode feasibility probe for the ESP32-C6.
  *
  * The question: can the Espressif Wi-Fi blob (and the chip-ROM code it calls)
  * run in U-mode under a PMP domain, instead of in M-mode beside the kernel?

@@ -1,7 +1,7 @@
 #ifndef NET_DHCPD_H
 #define NET_DHCPD_H
 
-/* A DHCP server and a catch-all DNS responder for the setup access point (plan/phase52, 52.12).
+/* A DHCP server and a catch-all DNS responder for the setup access point.
  *
  * A phone that joins the setup network needs an address and a way to find the setup page without
  * typing one: dhcpd leases it one of four addresses from a /24 and names this node as router, DNS

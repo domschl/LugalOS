@@ -1,9 +1,6 @@
 # Phase 69 — Security review
 
-**Status: placeholder. Written 2026-11-04. Not scheduled.** To be taken up once the local
-infrastructure is upgraded: a proper certificate authority for the nodes (replacing the test CA the
-C6-Zero carries since 66.3b), and TLS on the MQTT broker on nalanda.
-Milestone scheme: `69.1`, `69.2`, …
+**Status: SUPERSEDED (2026-12-19).** Absorbed into Phase 86 Milestone `86.4` ([`doc/dev/security_assessment.md`](../doc/dev/security_assessment.md)) and scheduled for implementation in [`plan/phase88_security_hardening_and_fuzzing.md`](phase88_security_hardening_and_fuzzing.md). Kept only for historical numbering continuity.
 
 ---
 

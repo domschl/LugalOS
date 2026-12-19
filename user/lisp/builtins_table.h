@@ -1,5 +1,5 @@
 /* Auto-generated pre-sorted builtins table for binary search. */
-/* Milestone 42.2 & 42.6: Flash-resident .rodata table with zero SRAM overhead. */
+/* Flash-resident .rodata table with zero SRAM overhead. */
 
 #ifndef LISP_BUILTINS_TABLE_H
 #define LISP_BUILTINS_TABLE_H

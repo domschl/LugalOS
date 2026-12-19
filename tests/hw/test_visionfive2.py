@@ -661,6 +661,54 @@ def test_ribbon_workstation_composition(ser: serial.Serial) -> tuple[str, bool, 
     return (name, True, "ribbon desktop active on 1080p display with geometry selftest passed")
 
 
+def test_writer_and_reader(ser: serial.Serial) -> tuple[str, bool, str]:
+    name = "apps: writer (file + vault) and reader (Markdown) on ribbon"
+    out_wfile = run_cmd(ser, "writer /sd0/help/shell.md", timeout_s=10.0)
+    out_wlist1 = run_cmd(ser, "writer list", timeout_s=10.0)
+    run_cmd(ser, "key cmd-q", timeout_s=5.0)
+    out_wvault = run_cmd(ser, "writer /sd0/help", timeout_s=10.0)
+    out_wlist2 = run_cmd(ser, "writer list", timeout_s=10.0)
+    run_cmd(ser, "key cmd-q", timeout_s=5.0)
+    out_rfile = run_cmd(ser, "reader /sd0/help/shell.md", timeout_s=10.0)
+    out_rlist = run_cmd(ser, "reader list", timeout_s=10.0)
+    run_cmd(ser, "key cmd-q", timeout_s=5.0)
+    checks = [
+        ("writer file opened", "writer: opened '/sd0/help/shell.md'" in out_wfile),
+        ("writer list file", "'shell.md'" in out_wlist1),
+        ("writer vault opened", "writer: opened '/sd0/help'" in out_wvault),
+        ("writer list vault", "(/sd0/help/" in out_wlist2),
+        ("reader file opened", "opened '/sd0/help/shell.md'" in out_rfile),
+        ("reader list", "shell.md" in out_rlist),
+    ]
+    failed = [label for label, ok in checks if not ok]
+    if failed:
+        return (name, False, f"failed: {', '.join(failed)}")
+    return (name, True, "writer file/vault and reader Markdown opened and closed cleanly")
+
+
+def test_git_local_workflow(ser: serial.Serial) -> tuple[str, bool, str]:
+    name = "git: local init/add/commit/status/log smoke"
+    repo = "/sd0/tmp_vf2_git"
+    run_cmd(ser, f"rm -rf {repo}", timeout_s=10.0)
+    out_init = run_cmd(ser, f"git init {repo}", timeout_s=10.0)
+    run_cmd(ser, f"write {repo}/hello.txt vf2_git_ok", timeout_s=10.0)
+    run_cmd(ser, f"git -C {repo} add hello.txt", timeout_s=10.0)
+    out_commit = run_cmd(ser, f'git -C {repo} commit -m "vf2smoke"', timeout_s=10.0)
+    out_status = run_cmd(ser, f"git -C {repo} status", timeout_s=10.0)
+    out_log = run_cmd(ser, f"git -C {repo} log", timeout_s=10.0)
+    run_cmd(ser, f"rm -rf {repo}", timeout_s=10.0)
+    checks = [
+        ("git init", "Initialized empty Git repository" in out_init or "git:" in out_init or repo in out_init),
+        ("git commit", "vf2smoke" in out_commit or "commit" in out_commit.lower() or "[" in out_commit),
+        ("git status", "hello.txt" in out_status),
+        ("git log", "vf2smoke" in out_log),
+    ]
+    failed = [label for label, ok in checks if not ok]
+    if failed:
+        return (name, False, f"failed: {', '.join(failed)}")
+    return (name, True, "init, add, commit, status, and log verified on /sd0")
+
+
 def test_games_ceres_and_moonbase(ser: serial.Serial) -> tuple[str, bool, str]:
     name = "games: ceres --frames=60, moonbase micro, and closetest game on DC8200 HDMI"
     out_ceres = run_cmd(ser, "ceres --frames=60", timeout_s=20.0)
@@ -758,6 +806,8 @@ def main() -> int:
             ("test_settings_app", lambda: test_settings_app(ser)),
             ("test_launcher_faces", lambda: test_launcher_faces(ser)),
             ("test_ribbon_workstation_composition", lambda: test_ribbon_workstation_composition(ser)),
+            ("test_writer_and_reader", lambda: test_writer_and_reader(ser)),
+            ("test_git_local_workflow", lambda: test_git_local_workflow(ser)),
             ("test_games_ceres_and_moonbase", lambda: test_games_ceres_and_moonbase(ser)),
             ("test_stress", lambda: test_stress(ser)),
             ("test_pmic_cold_reboot", lambda: test_pmic_cold_reboot(ser)),

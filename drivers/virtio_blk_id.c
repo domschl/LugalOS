@@ -119,10 +119,6 @@ static uint16_t g_id_last_used_idx = 0;
  * "no valid record". So `identity provision` stops refusing a populated store,
  * and a rename silently rewrites the record without its uid, key or grants.
  *
- * Caught 2026-09-14 by the diagnostic added to identity_store_write(): the I3
- * flake, ~3.5% of suite runs for four soaks, at t=0.122 s. See
- * plan/open_issues.md.
- *
  * A ylock rather than a spinlock because the section contains a yield, which
  * is precisely what a spinlock may not span. Re-entrant for its owner, which
  * costs nothing here -- this function never calls itself. */

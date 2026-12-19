@@ -31,9 +31,15 @@ What a change in an area needs at tiers 1 and 2. `tests/quick.py --list` shows t
 | `ugui`, views (`drivers/ugui.c`, `view.c`, `lispui_view.c`) | `screen`, `settings`, `launcher` | P4: `view_and_mouse`, `touch_launcher`; RP2350: `hello_ugui` |
 | The launcher, shortcuts (`drivers/launcher_view.c`, `drivers/shortcuts.c`, `fs/vfs_server.c`'s `vfs_root_at()`) | `launcher` | `launcher` on the P4s, `launcher_faces` on the RP2350 and the VF2 |
 | Settings, paper warmth, the Settings app (`kernel/settings.c`, `drivers/paper.c`, `settings_view.c`) | `settings` | `settings` on the P4s, `settings_app` on the RP2350 and the VF2 |
-| Reader, text sizes, Markdown (`drivers/reader_view.c`, `font_serif_faces.c`, `fs/markdown.c`) | `reader` | P4: `reader` |
+| Reader, text sizes, Markdown (`drivers/reader_view.c`, `md_render.c`, `font_serif_faces.c`, `fs/markdown.c`) | `reader` | P4: `reader`; VF2: `writer_and_reader` |
+| Writer, vault, file dialog (`drivers/writer_view.c`, `writer_doc.c`, `writer_vault.c`, `file_dialog.c`) | `writer` | P4: `writer_and_vault`; VF2: `writer_and_reader`; RP2350: `writer_1bpp_smoke` |
 | Keys, USB input (`kernel/keyseq.c`, `drivers/usb*.c`, `kernel/console.c` input) | `input`, `screen` | the board whose input changed |
 | Editor, printk (`kernel/editor*.c`, `kernel/printk.c`) | `editor` | -- |
+| MicroPython (`user/mpy/`) | `python` | VF2, P4, RP2350: `micropython` |
+| Lisp CAS (`cas/`, `user/lisp/`) | `cas` | VF2: `sdmmc_and_cas`, `nvme_filesystem_and_cas` |
+| VFS, FAT32, kernel objects (`fs/fat32.c`, `fs/vfs_server.c`, `kernel/kobj.c`) | `fs` | VF2, P4, RP2350: `long_names` |
+| Git client (`net/git.c`, `net/git_cli.c`, `kernel/zlib.c`) | `git` | VF2, P4: `git_local_workflow`; RP2350: `git_local_smoke` |
+| On-device C11 compiler (`user/chibicc/`, `arch/riscv/common/elf.c`) | `chibicc` | P4: `chibicc_compiles` |
 | A panel driver (`drivers/dsi_esp32p4.c`, `lcd7_rp2350.c`, `dc8200_jh7110.c`) | `screen` | that board: `settings` / `settings_app` (colours), its panel tests |
 | Anything else | the closest group, and `--run` its self-test | the boards it runs on |
 
@@ -260,3 +266,14 @@ On the Tab5 and the LCD-7B the shots come back over the console's own wire at 92
   * `ESC [ 1 ; 9 C` / `ESC [ 1 ; 9 D`: Cmd+Right / Cmd+Left (`;13` adds Ctrl).
   * `ESC [ <codepoint> ; 9 u`: Cmd+character (e.g. Cmd+1 is `ESC [ 49 ; 9 u`, from `kernel/keyseq.h`).
 * **Serial Disambiguation:** When an ESP32-P4-NANO is connected simultaneously, run `test_rp2350.py --no-uart` to prevent its CP2102 adapter from being mistaken for an RP2350 UART dongle.
+
+### On-Device Kernel & Driver Self-Test Commands
+
+Internal diagnostic commands are kept here rather than in `doc/user/shell.md` so on-device `/sd0/help/shell.md` remains concise:
+
+| Area | Commands |
+| :--- | :--- |
+| Memory, traps, scheduling | `memselftest`, `trapselftest`, `preempttest`, `priotest`, `lockselftest`, `smptest`, `smpstart`, `zonetest`, `kobjselftest`, `kobjutest`, `ballocdemo`, `taskdemo`, `sizedtaskdemo` |
+| Formatting, time, identity | `fmtselftest`, `timeselftest`, `tzselftest`, `disciplineselftest`, `idstoreselftest`, `p9authselftest`, `flashtest` |
+| Terminal, UI, editor | `vtselftest`, `vtermselftest`, `ribbonselftest`, `uguiselftest`, `keyselftest`, `editselftest`, `clockuiselftest` |
+| Driver isolation & stats | `uartisotest`, `uartstats`, `blkisotest`, `blkstats`, `i2cisotest`, `i2cstats`, `st7735isotest`, `st7735stats`, `tm1638isotest`, `tm1638stats`, `lcdtermisotest`, `heartbeatisotest`, `clockisotest`, `clockstats`, `usbisotest`, `usbselftest`, `usbkbdselftest`, `chanechotest`, `dcf77selftest`, `edgecapselftest` |

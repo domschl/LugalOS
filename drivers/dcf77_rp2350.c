@@ -10,7 +10,7 @@
  * Same SIO/PADS/IO_BANK0 bit-banging shape as drivers/pico_clock_green_
  * rp2350.c and drivers/tm1638_rp2350.c -- plain GPIO, no peripheral
  * involved. The two pins are the ones farthest from the LED matrix's
- * GP10-13, which is the loudest interferer on this board (phase17 section 3).
+ * GP10-13, which is the loudest interferer on this board.
  *
  * What this file deliberately does NOT contain: the DCF-77 frame decoder.
  * That is target-independent (it consumes timestamped samples, not
@@ -165,7 +165,7 @@ void dcf77_init(void) {
      * required for an open-collector one -- and which of those this module
      * is, is another thing only the hardware knows. If it turns out to be
      * open-collector on a long lead, the ~50k internal pull-up is too weak
-     * to be quiet and wants an external 10k (phase17 section 2). */
+     * to be quiet and wants an external 10k pull-up. */
     REG(IO_BANK0_CTRL(OUT_PIN)) = 5; /* GPIO_FUNC_SIO */
     REG(PADS_BANK0_PAD(OUT_PIN)) = PAD_SIO_DEFAULT;
     REG(SIO_GPIO_OE_CLR) = OUT_MASK;
@@ -1573,7 +1573,7 @@ void dcf77_probe(unsigned secs) {
             OUT_PIN);
 #endif
     cprintf("Ctrl-C aborts. The display is not scanning while you are in the shell,\n"
-            "so this reading is the quiet-reference one (phase17 D5 step 1).\n\n");
+            "so this reading is the quiet-reference one.\n\n");
 
     /* --- 1. PON polarity: try the board file's belief, then the other --- */
     unsigned edges = 0, high_permille = 0;

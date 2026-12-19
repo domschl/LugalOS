@@ -15,7 +15,7 @@ static void usage(const char *prog) {
     fprintf(stderr,
         "Usage: %s [--profile rp2350|lcd7b|tab5|vf2] [--root DIR]\n"
         "          [--mode live|raw|preview] [--screenshot OUT.ppm]\n"
-        "          [--test-frames N] [--smoke-edit] [--smoke-vault] FILE|DIR\n",
+        "          [--test-frames N] [--smoke-edit] [--smoke-vault] [--smoke-dialog] FILE|DIR\n",
         prog);
 }
 
@@ -108,6 +108,19 @@ static void run_smoke_vault(void) {
     g_writer_view.event(0, &esc);
 }
 
+static void run_smoke_dialog(void) {
+    const host_profile_info_t *prof = host_profile();
+    g_writer_view.resize(0, prof->width, prof->height);
+
+    /* Leave the Macintosh-style Open File Dialog visible so host_ui_run renders it */
+    win_event_t alto = { .type = WIN_EV_KEY_DOWN, .mods = KMOD_ALT, .key = 'o' };
+    win_event_t down = { .type = WIN_EV_KEY_DOWN, .key = KEY_DOWN };
+    win_event_t up = { .type = WIN_EV_KEY_DOWN, .key = KEY_UP };
+    g_writer_view.event(0, &alto);
+    g_writer_view.event(0, &down);
+    g_writer_view.event(0, &up);
+}
+
 int main(int argc, char **argv) {
     const char *profile = "tab5";
     const char *sd_root = NULL;
@@ -117,6 +130,7 @@ int main(int argc, char **argv) {
     int test_frames = 0;
     bool smoke_edit = false;
     bool smoke_vault = false;
+    bool smoke_dialog = false;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--profile") == 0 && i + 1 < argc) {
@@ -140,6 +154,8 @@ int main(int argc, char **argv) {
             smoke_edit = true;
         } else if (strcmp(argv[i], "--smoke-vault") == 0) {
             smoke_vault = true;
+        } else if (strcmp(argv[i], "--smoke-dialog") == 0) {
+            smoke_dialog = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             usage(argv[0]);
             return 0;
@@ -174,6 +190,9 @@ int main(int argc, char **argv) {
     }
     if (smoke_vault) {
         run_smoke_vault();
+    }
+    if (smoke_dialog) {
+        run_smoke_dialog();
     }
 
     char title[256];

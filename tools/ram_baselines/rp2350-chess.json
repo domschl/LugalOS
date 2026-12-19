@@ -34,7 +34,7 @@
     "drivers/pico_clock_ui.c": 136,
     "drivers/ramdisk.c": 36,
     "drivers/ramscreen.c": 28,
-    "drivers/reader_view.c": 3997,
+    "drivers/reader_view.c": 4381,
     "drivers/rm3100.c": 68,
     "drivers/scd4x.c": 84,
     "drivers/sensor_hub.c": 6857,
@@ -133,7 +133,7 @@
     "chess": 21424,
     "clock-app": 459,
     "crypto": 38,
-    "display": 7707,
+    "display": 8091,
     "drivers": 2920,
     "fs": 260,
     "httpd": 53,
@@ -152,5 +152,5 @@
     "vfs": 3727
   },
   "ram_code": 434,
-  "total": 197387
+  "total": 197771
 }

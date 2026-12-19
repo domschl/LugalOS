@@ -105,8 +105,7 @@ typedef struct {
  * .ramfunc), so `nm` types it `t` and tools/sizereport.py -- which counts
  * only `b` and `d` -- does not see it at all. Writing S2's two locks that way
  * made the RP2350 budget report a 24-byte *saving* for memory that had merely
- * become invisible. Left zero, they stay in .bss and stay counted. See
- * plan/open_issues.md. */
+ * become invisible. Left zero, they stay in .bss and stay counted. */
 void ylock_init(ylock_t *l);
 
 /* Takes `l`, yielding the CPU while another task holds it.

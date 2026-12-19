@@ -17,14 +17,12 @@ void mem_domain_init(mem_domain_t *d) {
  * another hart writes, and a plain object read and written by two harts is a
  * data race in C's model even when every hart owns its own index.
  *
- * **This is hygiene, not a bug fix, and specifically not the cause of the X2
- * failure** it would be tempting to blame (plan/open_issues.md). Three things
- * rule that out: each hart touches only its own slot, so no update can be
- * lost; the increments happen inside context switches that take and release
+ * **This is hygiene, not a bug fix.** Three things rule out a data race:
+ * each hart touches only its own slot, so no update can be lost; the
+ * increments happen inside context switches that take and release
  * g_sched_lock, so they are fenced; and the read happens seconds later, so
- * staleness cannot explain a zero. That failure is a scheduling outcome the
- * test assumed -- the counter moves only for a task that *has* a domain, and
- * the only unpinned one is deliberately left for the scheduler to place. */
+ * staleness cannot explain a zero. The counter moves only for a task that
+ * *has* a domain, and an unpinned task is left for the scheduler to place. */
 volatile uint32_t g_domain_activations[MAX_HARTS];   /* single task: per hart, its own switch */
 
 uint32_t mem_domain_activations(unsigned hart) {

@@ -1,5 +1,5 @@
 /*
- * Flash-mapping probe for the ESP32-C6 -- 45.4.2, plan/phase45_esp32c6.md.
+ * Flash-mapping probe for the ESP32-C6.
  *
  * Can a program loaded to SRAM by `esptool load-ram` map flash into the CPU's
  * address space and execute/read it? The kernel is 540 KB and the SRAM is 496,

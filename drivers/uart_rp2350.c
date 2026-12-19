@@ -88,7 +88,7 @@
 /* The onboard-LED pin is optional: on the clock persona (a Pico 2 W) there is
  * no such pin to name -- the user LED is on the wireless module and GP25 is
  * its chip select -- so that board file omits the key and the heartbeat is
- * GP9 alone (phase17 C1). */
+ * GP9 alone. */
 #ifdef CONFIG_LED_ONBOARD_GPIO
 #define LED_MASK  ((1u << CONFIG_LED_ONBOARD_GPIO) | (1u << CONFIG_LED_EXT_GPIO))
 #elif defined(CONFIG_LED_EXT_GPIO)

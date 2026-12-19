@@ -619,11 +619,9 @@ static int identity_store_write(const identity_patch_t *patch) {
      * the device returned.
      *
      * All three collapsed into NODE_ID_ERR_WRITE_FAILED and the shell printed
-     * "the device write failed" for every one of them, which is how the I3
-     * flake (plan/open_issues.md) stayed unexplained across four soaks: the
-     * one message could mean a full record, a short heap, or a device that
-     * refused the write, and nothing distinguished them. scratch_acquire()
-     * above already names its own failure; these two did not.
+     * "the device write failed" for every one of them, hiding whether the
+     * record was full, the heap was short, or the device refused the write.
+     * scratch_acquire() above already names its own failure; these two did not.
      *
      * printk() and not printk_critical(): this is a diagnostic on an error
      * path in task context, and printk() is a non-blocking ring append since
@@ -1110,7 +1108,7 @@ node_id_result_t node_identity_clear_ipv4(void) {
     return NODE_ID_OK;
 }
 
-/* --- The setup secret and the owner reset (plan/phase52_remote_admin.md 52.10) ----- */
+/* --- The setup secret and the owner reset --- */
 
 bool node_setup_secret(char *out, uint32_t cap) {
     block_dev_t *dev = identity_store_device();

@@ -1460,13 +1460,13 @@ static int vfs_generate_proc_content_raw(const char *rel, char *buf, uint32_t ca
 #endif
 #ifdef CONFIG_LED_ONBOARD_GPIO
         /* Optional: the clock persona has no onboard LED to name (its GP25 is
-         * the wireless module's chip select, phase17 C1), so the key is simply
-         * absent there rather than carrying a wrong number. */
+         * the wireless module's chip select), so the key is simply absent
+         * there rather than carrying a wrong number. */
         used += (uint32_t)ksnprintf(buf + used, cap - used,
             "LED_ONBOARD_GPIO=%d\n", CONFIG_LED_ONBOARD_GPIO);
 #endif
 #ifdef CONFIG_LED_EXT_GPIO
-        /* Optional too since 36.0: the RP2350-LCD-7 has no user LED at all. */
+        /* Optional: the RP2350-LCD-7 has no user LED. */
         used += (uint32_t)ksnprintf(buf + used, cap - used,
             "LED_EXT_GPIO=%d\n", CONFIG_LED_EXT_GPIO);
 #endif

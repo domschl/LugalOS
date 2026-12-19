@@ -26,13 +26,15 @@ doc/
 Guides for operating LugalOS interactively via terminals and serial consoles:
 
 * **[Shell & Commands](user/shell.md)**: Interactive `lsh` shell, file manipulation, pipeline & redirection model, procfs/devfs navigation, job control.
-* **[Text Editors](user/editors.md)**: Full-screen Emacs editor (`e`), teletype line editor (`ed`), keybindings, and buffer management.
-* **[Window Ribbon & Terminal](user/ribbon.md)**: Horizontal tiling window manager, touch gestures (tap, swipe), keyboard navigation (`Cmd+Left/Right`), split canvases, screenshots.
+* **[Text Editors](user/editors.md)** and **[Markdown Writer & Note Vault](user/writer.md)**: Full-screen Emacs editor (`e`), teletype line editor (`ed`), and Obsidian-style live-preview Markdown editor (`writer`).
+* **[Window Ribbon & Terminal](user/ribbon.md)** and **[The Launcher](user/launcher.md)**: Horizontal tiling window manager, touch gestures, keyboard navigation (`Cmd+Left/Right`), Shortcuts/Files launcher, Settings app, split canvases, and screenshots.
 * **[Chess Computer](user/chess.md)**: Operating the chess engine on RP2350 and display terminals, Lazy SMP dual-core search, TM1638 keypad controls, and game history.
 * **[Computer Algebra System (CAS)](user/cas.md)**: Exact symbolic mathematics, canonical polynomial simplification, equation solving, series expansion, and plotting.
 * **[Environmental Sensors & Telemetry](user/sensors.md)**: Autonomous sensor node operation, I2C environmental telemetry (BME280/BMP280), and MQTT 3.1.1 publishing.
 * **[Z-Machine & Interactive Fiction](user/zmachine.md)**: Playing Infocom and v3 stories, split-screen canvas auto-mapper, and save slot persistence.
-* **[Ribbon Reader](user/reader.md)** & **[Spartan / Gemtext](user/spartan.md)**: Typographic Markdown/Gemtext viewer and `spartand` hypermedia server.
+* **[Moonbase Lambda](user/moonbase.md)** & **[Ceres Alpha](user/ceres.md)**: 2D isometric lunar colony simulator and subterranean arcade scroller for ESP32-P4, VisionFive 2 HDMI, and Linux SDL3 host.
+* **[Embedded Assistant (`ea`)](user/ea.md)**: Autonomous ReAct reasoning agent with on-device tool access (`lisp`, `sh`, `cc`, `help`).
+* **[Ribbon Reader](user/reader.md)** & **[Spartan / Gemtext](user/spartan.md)**: Typographic Markdown/Gemtext/EPUB viewer and `spartand` hypermedia server.
 * **[SSH-2 & Git Clients](user/ssh_and_git.md)**: Ed25519 keys, interactive SSH sessions, and Git over HTTP(S)/SSH.
 * **[MicroPython (`mpy` / `python`)](user/python.md)**: Interactive REPL, soft-float `math`/`json`, `uasyncio`, `urequests` (HTTPS), `mip`, and `lugal.*` demos.
 
@@ -65,9 +67,11 @@ Guides for developing user-space applications and extending the LugalOS kernel:
 
 ### Part B: Kernel & Driver Architecture
 * **[Microkernel Architecture](dev/kernel/architecture.md)**: Capability-style memory domains (PMP on NOMMU, Sv39 page tables on MMU), copy-always message channels (`chan_t`), and U-mode task isolation.
-* **[Scheduler & SMP Multicore](dev/kernel/scheduler.md)**: Priority tiers, preemptive timer scheduling, cross-hart scheduler lock hand-off, and atomic primitives (`spinlock_t`, `ylock_t`).
+* **[Scheduler & SMP Multicore](dev/kernel/scheduler.md)** & **[Concurrency](dev/kernel/concurrency.md)**: Priority tiers, preemptive timer scheduling, cross-hart scheduler lock hand-off, ownership comments, `racescan.py`, and atomic primitives (`spinlock_t`, `ylock_t`).
 * **[Tokenized Kernel Logging](dev/kernel/logging.md)**: High-efficiency dictionary logging, `.rodata` format string pointers, varargs capturing in `klog_emit_tok()`, and deferred expansion via `klogd`.
-* **[Driver Framework](dev/kernel/drivers.md)**: Confined U-mode driver tasks, hardware register window grants, IRQ dispatch, and fault containment.
+* **[Driver Framework](dev/kernel/drivers.md)** & **[UI Framework](dev/kernel/ui_framework.md)**: Confined U-mode driver tasks, views, window events, input routing, `ugui`, `md_render`, `writer`, `file_dialog`, and `host/ui/` SDL3 runner.
+* **[VisionFive 2 Acceleration](dev/visionfive2_acceleration.md)**: DC8200 scanout, 4-core GEMM, HDMI/xHCI/NVMe tuning.
+* **[Security Assessment & Strategy](dev/security_assessment.md)**: Threat model, per-board isolation matrix, findings (`S1`-`S7`), and fuzzing/hardening roadmap.
 * **[Board Porting Guide](dev/kernel/porting.md)**: Adding new SoCs and boards, linker layouts, clock trees, stage 2 bootloaders, and XIP flash mapping.
 
 ### Part C: Testing Framework & QA
@@ -89,6 +93,9 @@ Formal records documenting critical architectural choices, trade-offs, and histo
 * **[ADR 003: Tokenized Dictionary Logging in Kernel Ring](history/adr/003_tokenized_kernel_logging.md)**
 * **[ADR 004: Copy-Always Message Channels for IPC](history/adr/004_copy_always_channels.md)**
 * **[ADR 005: Zero SRAM Builtins in Flash .rodata](history/adr/005_zero_sram_builtins.md)**
+* **[ADR 006: Remote Administration Trust Model](history/adr/006_remote_admin_trust_model.md)**
+* **[ADR 007: Confining U-mode on the ESP32-C6 with the APM](history/adr/007_c6_peripheral_confinement.md)**
+* **[ADR 008: Folded Endpoints: a Driver Served in Its Callers' Context](history/adr/008_folded_endpoints.md)**
 
 ---
 

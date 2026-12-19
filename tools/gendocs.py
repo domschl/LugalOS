@@ -274,6 +274,9 @@ DOC_MAPPINGS: dict[str, str] = {
     "doc/user/sensors.md": "tools/sd_root/help/sensors.gmi",
     "doc/user/zmachine.md": "tools/sd_root/help/zmachine.gmi",
     "doc/user/reader.md": "tools/sd_root/help/reader.gmi",
+    "doc/user/writer.md": "tools/sd_root/help/writer.gmi",
+    "doc/user/ceres.md": "tools/sd_root/help/ceres.gmi",
+    "doc/user/moonbase.md": "tools/sd_root/help/moonbase.gmi",
     "doc/user/spartan.md": "tools/sd_root/help/spartan.gmi",
     "doc/user/ssh_and_git.md": "tools/sd_root/help/ssh_and_git.gmi",
     "doc/user/python.md": "tools/sd_root/help/python.gmi",
@@ -359,6 +362,20 @@ def validate_markdown_no_html(src_rel: str, src_text: str) -> bool:
     return True
 
 
+def check_all_manual_chapters_mapped(repo_root: Path) -> bool:
+    """Verifies every doc/user/*.md and doc/admin/**/*.md chapter is mapped in DOC_MAPPINGS."""
+    unmapped = []
+    for pattern in ("doc/user/*.md", "doc/admin/**/*.md"):
+        for p in sorted(repo_root.glob(pattern)):
+            rel = str(p.relative_to(repo_root)).replace("\\", "/")
+            if rel not in DOC_MAPPINGS:
+                unmapped.append(rel)
+    if unmapped:
+        print(f"[UNMAPPED DOCS] Add these chapters to tools/gendocs.py DOC_MAPPINGS: {unmapped}")
+        return False
+    return True
+
+
 def check_relative_markdown_links(repo_root: Path) -> bool:
     """Verifies that all relative markdown links in doc/ resolve to existing files."""
     md_files = list(repo_root.glob("doc/**/*.md")) + [repo_root / "README.md", repo_root / "AGENTS.md"]
@@ -408,6 +425,10 @@ def check_embedded_font_characters(repo_root: Path) -> bool:
 def generate_all(repo_root: Path, check_only: bool = False) -> bool:
     """Generates all configured help files. If check_only=True, verifies parity without writing."""
     all_ok = True
+
+    # 0. All user/admin manual chapters must be mapped
+    if not check_all_manual_chapters_mapped(repo_root):
+        all_ok = False
 
     # 1. Link integrity check
     if not check_relative_markdown_links(repo_root):

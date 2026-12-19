@@ -25,7 +25,7 @@
 bool dsi_lcd_init(void);
 bool dsi_lcd_is_up(void);
 
-/* 47.5: the frame buffer in PSRAM (NULL until `lcd fb` starts it), one byte
+/* The frame buffer in PSRAM (NULL until `lcd fb` starts it), one byte
  * per pixel (GRAY8) or two (RGB565), stride DSI_LCD_H_RES pixels; and the
  * write-back of rows [y0, y1) that makes a drawing visible to the DMA. */
 uint8_t *dsi_lcd_fb(void);
@@ -33,16 +33,16 @@ uint8_t *dsi_lcd_fb_front(void);
 uint8_t *dsi_lcd_fb_back(void);
 void dsi_lcd_fb_flush(unsigned y0, unsigned y1);
 
-/* Phase 55: tear-free double-buffering control and flipping. */
+/* Tear-free double-buffering control and flipping. */
 void dsi_lcd_flip(bool wait_vsync);
 bool dsi_lcd_is_double_buffered(void);
 
-/* 47.7: the panel, a GRAY8 frame and the terminal (drivers/lcdterm.h) on
+/* The panel, a GRAY8 frame and the terminal (drivers/lcdterm.h) on
  * it, at boot. 0, or -1 if any of it is missing (the board then keeps its
  * serial console and RAM screen). */
 int dsi_lcd_term_start(void);
 
-/* 47.7: after sched_init(): the task that converts the terminal at most once
+/* After sched_init(): the task that converts the terminal at most once
  * per frame. Until it runs, every flush converts. */
 int dsi_lcd_term_task_start(void);
 

@@ -298,12 +298,8 @@ static int vprintk_src(putc_fn pc, puts_fn ps, void *ctx,
         }
 
         p++; // Skip '%'
-        /* Flags. '-' (left-justify) used to be missing entirely, which is
-         * worse than unsupported: an unrecognised flag left the '-' sitting
-         * where the conversion character was expected, so `%-4s` fell through
-         * to the default branch and printed itself literally. Found by a
-         * column-aligned diagnostic printing "%-4s %-6s" instead of its own
-         * data (phase17 C1). */
+        /* Flags. '-' (left-justify) is handled explicitly so `%-4s` does not
+         * fall through to the default branch and print literally. */
         bool left_pad = false;
         bool zero_pad = false;
         for (;;) {

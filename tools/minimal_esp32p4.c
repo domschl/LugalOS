@@ -1,10 +1,9 @@
 /*
  * Standalone Minimal Hardware Test for ESP32-P4 (Waveshare ESP32-P4-NANO)
  *
- * E1, plan/phase27_esp32p4_bringup.md. The direct counterpart of
- * tools/minimal_rp2350.c, and it exists for the same reason: to be the
- * smallest thing that can prove the board is alive, so that every later
- * failure has something known-good to be compared against.
+ * The direct counterpart of tools/minimal_rp2350.c, and it exists for the same
+ * reason: to be the smallest thing that can prove the board is alive, so that
+ * every later failure has something known-good to be compared against.
  *
  * Actions:
  *   1. Writes a banner to UART0
@@ -54,9 +53,7 @@
  * sits so that it misses both (47.0).
  *
  * Register offsets below are confirmed against BOTH the TRM (§45, registers
- * 45.1 and 45.21) and IDF's soc/esp32p4/register/hw_ver1/soc/uart_reg.h,
- * per §3.2 of the plan -- this tree has gotten register layouts wrong before
- * by trusting prose, and phase 24 paid for it.
+ * 45.1 and 45.21) and IDF's soc/esp32p4/register/hw_ver1/soc/uart_reg.h.
  */
 
 #include <stdint.h>
@@ -130,9 +127,8 @@ static void uart_puthex(uint32_t v) {
  * resets the C6; GPIO14-19 are its SDIO. GPIO20-23 are the clean ones, all
  * four on P1, connected to the P4 and the header and nothing besides.
  *
- * Every offset below is from the TRM, chapter 10 "GPIO Matrix and IO MUX",
- * not from inference -- §3.2 of the plan, and phase 24's 0x88888888 bug,
- * are why. GPIO Matrix at 0x500E_0000 and IO MUX at 0x500E_1000 are from
+ * Every offset below is from the TRM, chapter 10 "GPIO Matrix and IO MUX".
+ * GPIO Matrix at 0x500E_0000 and IO MUX at 0x500E_1000 are from
  * the TRM's own peripheral address table. */
 #define GPIO_BASE               0x500E0000UL
 #define GPIO_OUT_W1TS_REG       (GPIO_BASE + 0x0008)   /* Register 10.2 */
@@ -187,7 +183,7 @@ static bool gpio_read(unsigned pin) {
     return (REG(GPIO_IN_REG) >> pin) & 1u;
 }
 
-/* Between a write and the read-back. 47.2, plan/phase47_esp32p4_lcd7b_ribbon.md:
+/* Between a write and the read-back:
  * on the v3.2 LCD-7B "drive 1 reads 0" with the read issued straight after
  * the write, while the same pad, driven from the kernel's shell with
  * milliseconds between poke and peek, followed perfectly -- and the
@@ -252,8 +248,7 @@ void minimal_main(void) {
      * silicon agree or disagree, which is worth more than the echo test.
      *
      *   misa    -- expect bit 20 (U) set, bit 18 (S) clear: M+U, no S-mode.
-     *              U-mode is the assumption phase 12's whole driver model
-     *              rests on (plan §3.5).
+     *              U-mode is what the isolated driver model relies on.
      *   mtvec   -- expect low two bits = 0b11: CLIC mode 3, which the TRM
      *              says is the only available mode (plan §3.4). The factory
      *              firmware's crash dump showed 0x4ff00003, so this should

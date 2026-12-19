@@ -285,7 +285,7 @@ static void uart_hw_putc_blocking(char c) {
         if (sched_has_task() && arch_lock_try_acquire(&g_tx_claim)) {
             /* Prepared, and looped on the condition: on two harts the ISR
              * can run on the other one and wake this task before it has
-             * blocked (phase31 §7 T11; sched.h's task_prepare_block()). */
+             * blocked (see sched.h's task_prepare_block()). */
             int me = sched_current_pid();
             do {
                 task_prepare_block();

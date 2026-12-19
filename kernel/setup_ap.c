@@ -1,4 +1,4 @@
-/* The setup access point (plan/phase52, 52.12): while an unclaimed node's setup window is open, the Pico 2 W's
+/* The setup access point: while an unclaimed node's setup window is open, the Pico 2 W's
  * radio is a WPA2 access point whose passphrase is the node's setup secret (the label, the QR code), serving
  * the setup page to whoever joins. A claim, a timeout or `setup stop` ends it, and the radio goes back to
  * being a station -- joining the network the owner just entered.

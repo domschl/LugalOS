@@ -5,9 +5,8 @@
 #include <stdbool.h>
 
 /*
- * The primitives remote administration needs (plan/phase52_remote_admin.md
- * 52.6): signed update images, TLS 1.3, WebSocket handshakes and
- * integrity-protected 9P sessions.
+ * Cryptographic primitives for signed update images, TLS 1.3, WebSocket
+ * handshakes, and integrity-protected 9P sessions.
  *
  *   SHA-1               WebSocket's Sec-WebSocket-Accept. Not for security.
  *   HKDF-SHA-256        TLS 1.3's key schedule, 9P session keys (RFC 5869).
