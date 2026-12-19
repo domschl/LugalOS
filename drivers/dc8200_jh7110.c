@@ -1,5 +1,6 @@
 #include "drivers/dc8200_jh7110.h"
 #include "drivers/include/drivers/lcdterm.h"
+#include "drivers/paper.h"
 #include "drivers/screen.h"
 #include "drivers/view.h"
 #include "drivers/xhci.h"
@@ -509,28 +510,11 @@ static bool dc8200_hw_overlay_show(int ox0, int oy0, int ox1, int oy1) {
 /* The pair the LUT maps to (drivers/paper.h). guarded by: g_dc_lock */
 static uint16_t g_fg = 0x0000, g_bg = 0xFFFF;
 
-static unsigned dc8200_ch8(uint16_t c, unsigned shift, unsigned bits) {
-    unsigned v = (c >> shift) & ((1u << bits) - 1u);
-    return bits == 5u ? (v << 3) | (v >> 2) : (v << 2) | (v >> 4);
-}
-
 static void dc8200_build_lut(uint16_t fg, uint16_t bg) {
     g_fg = fg;
     g_bg = bg;
-    for (unsigned v = 0; v < 256u; v++) {
-        for (unsigned bit = 0; bit < 8u; bit++) {
-            g_lut565[v][bit] = ((v >> bit) & 1u) ? fg : bg;
-        }
-    }
-    unsigned ir = dc8200_ch8(fg, 11, 5), ig = dc8200_ch8(fg, 5, 6), ib = dc8200_ch8(fg, 0, 5);
-    unsigned pr = dc8200_ch8(bg, 11, 5), pg = dc8200_ch8(bg, 5, 6), pb = dc8200_ch8(bg, 0, 5);
-    if (ir + ig + ib > pr + pg + pb) { ir = ig = ib = 0; pr = pg = pb = 255; }
-    for (unsigned g = 0; g < 256u; g++) {
-        unsigned r = (ir * (255u - g) + pr * g) / 255u;
-        unsigned gr = (ig * (255u - g) + pg * g) / 255u;
-        unsigned b = (ib * (255u - g) + pb * g) / 255u;
-        g_gray565[g] = (uint16_t)(((r >> 3) << 11) | ((gr >> 2) << 5) | (b >> 3));
-    }
+    paper_build_1bpp_lut(fg, bg, g_lut565);
+    paper_build_gray565_lut(fg, bg, g_gray565);
 }
 
 static void dc8200_calc_timings(hdmi_resolution_t res,

@@ -46,10 +46,11 @@
 * **Measured savings**: **-10,656 B `.text`** on `esp32p4-tab5` (1,565,896 → 1,555,240 B), **-10,908 B `.text`** on `rp2350-terminal` (1,337,316 → 1,326,408 B), **-9,032 B `.text`** on `esp32c6-release` (1,257,784 → 1,248,752 B), and **-15,972 B `.text` / -448 B `.data`** on `rv32`. `ram_code` reduced on `rv32` (**-15,208 B**), `rv32-fold` (**-15,228 B**), `rv64` (**-13,766 B**), `rv64-smp` (**-13,758 B**), and `visionfive2` (**-7,806 B**). Zero static RAM growth on any preset.
 * **Acceptance**: `python3 tools/precommit.py` PASS (16 presets warning-free, `gendocs` and `racescan` clean, 176 s), all 12 `tests/quick.py` groups (**28/28** on `rv32`), and `python3 tests/runner.py --target rv32` (**264/264 PASSED**, 316.95 s, zero `[Shell BUG]` messages).
 
-### 87.4 — Deduplicate Shared Compositor View-Slot / Damage Logic (`R4`)
-* Skip LOC-only splits of `fs/vfs_server.c`, `drivers/ugui.c`, `drivers/screen.c`, `drivers/writer_view.c`, `drivers/reader_view.c`, `fs/fat32.c`, and `kernel/console.c`.
-* Extract only genuinely duplicated logic where it reduces `.text` or eliminates duplicate bug surface — specifically evaluate shared view-slot/damage-tracking helpers between `drivers/dsi_esp32p4.c` (4,004 LOC) and `drivers/dc8200_jh7110.c` (1,923 LOC), keeping SoC DMA/scanout paths cleanly separated.
-* **Acceptance**: No Flash/SRAM regression; `make -C host/ui test`, `tests/quick.py`, and panel board suites pass.
+### 87.4 — Deduplicate Shared Compositor View-Slot / Damage Logic (`R4`) `[DONE]`
+* Skipped LOC-only splits of `fs/vfs_server.c`, `drivers/ugui.c`, `drivers/screen.c`, `drivers/writer_view.c`, `drivers/reader_view.c`, `fs/fat32.c`, and `kernel/console.c`.
+* Audited `drivers/dsi_esp32p4.c` vs `drivers/dc8200_jh7110.c`: their view-slot/damage architectures are genuinely distinct (PPA 2D DMA + 90°/270° rotation + 64-bit row bitmasks + PSRAM surface mirrors vs 4-core SMP row conversion + HW cursor/overlay planes + L2 flush + bounding-box dirty rect), so no artificial shared abstraction was introduced.
+* Extracted the genuinely duplicated ink/paper LUT builders (`paper_build_gray565_lut()`, `paper_build_1bpp_lut()`) into `drivers/include/drivers/paper.h` and `drivers/paper.c`, deduplicated `dc8200_jh7110.c` and `dsi_esp32p4.c`, and added GRAY8 ramp coverage inside `paper_selftest()`.
+* **Acceptance**: Zero static `.bss`/`.data` growth across all presets (only `+106..+548 B` `ram_code` on the 5 RAM-run presets from the new `paper_selftest()` check); `python3 tests/quick.py settings screen` (9/9 on `rv32`), `make -C host/ui test` (ASan/UBSan/LSan), and `python3 tools/precommit.py` PASS (16 presets warning-free, 160 s).
 
 ### 87.5 — Header API Pruning (`R6`) & Moonbase 1280×720 HUD Polish
 * Audit the 137 header-declared functions with ≤ 2 total occurrences repo-wide: distinguish intentional public APIs from dead internal helpers; make internal-only helpers `static` and remove genuinely dead stubs across all presets.

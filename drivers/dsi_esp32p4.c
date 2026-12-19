@@ -47,6 +47,7 @@
 #include "drivers/ribbon.h"
 #include "drivers/i2c_bus.h"
 #include "drivers/lcdterm.h"
+#include "drivers/paper.h"
 #include "drivers/view.h"
 #include "drivers/screen.h"
 #include "drivers/reader_view.h"
@@ -1463,9 +1464,8 @@ static void lut_build(void) {
         for (unsigned bit = 0; bit < 8u; bit++)
             w |= (uint64_t)((v >> bit) & 1u ? f8 : b8) << (8u * bit);   /* bit 0 = leftmost = lowest byte */
         g_lut8[v] = w;
-        if (g_lut565)
-            for (unsigned bit = 0; bit < 8u; bit++) g_lut565[v][bit] = ((v >> bit) & 1u) ? g_t_fg : g_t_bg;
     }
+    if (g_lut565) paper_build_1bpp_lut(g_t_fg, g_t_bg, g_lut565);
 }
 
 /* A row against its shadow, 64 bits at a time: libc's memcmp goes byte by
@@ -1640,22 +1640,8 @@ static srf_mirror_t g_mirror[SCREEN_MAX_VISIBLE_VIEWS] BULK_BSS;
 static uint16_t g_gray565[256] BULK_BSS;
 static bool g_gray565_ok;        /* guarded by: g_frame_lock */
 
-/* 5- or 6-bit channel c of an RGB565 colour, as 8 bits. */
-static unsigned ch8(uint16_t c, unsigned shift, unsigned bits) {
-    unsigned v = (c >> shift) & ((1u << bits) - 1u);
-    return bits == 5u ? (v << 3) | (v >> 2) : (v << 2) | (v >> 4);
-}
-
 static void gray565_build(void) {
-    uint16_t ink = g_t_fg, paper = g_t_bg;
-    unsigned ir = ch8(ink, 11, 5), ig = ch8(ink, 5, 6), ib = ch8(ink, 0, 5);
-    unsigned pr = ch8(paper, 11, 5), pg = ch8(paper, 5, 6), pb = ch8(paper, 0, 5);
-    if (ir + ig + ib > pr + pg + pb) { ir = ig = ib = 0; pr = pg = pb = 255; }
-    for (unsigned g = 0; g < 256u; g++) {
-        unsigned r = (ir * (255u - g) + pr * g) / 255u, gr = (ig * (255u - g) + pg * g) / 255u,
-                 b = (ib * (255u - g) + pb * g) / 255u;
-        g_gray565[g] = (uint16_t)(((r >> 3) << 11) | ((gr >> 2) << 5) | (b >> 3));
-    }
+    paper_build_gray565_lut(g_t_fg, g_t_bg, g_gray565);
     g_gray565_ok = true;
 }
 

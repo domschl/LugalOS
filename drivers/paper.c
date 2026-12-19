@@ -91,6 +91,31 @@ void paper_current(uint16_t *ink, uint16_t *paper) {
 #endif
 }
 
+static unsigned ch8(uint16_t c, unsigned shift, unsigned bits) {
+    unsigned v = (c >> shift) & ((1u << bits) - 1u);
+    return bits == 5u ? (v << 3) | (v >> 2) : (v << 2) | (v >> 4);
+}
+
+void paper_build_gray565_lut(uint16_t ink, uint16_t paper, uint16_t out[256]) {
+    unsigned ir = ch8(ink, 11, 5), ig = ch8(ink, 5, 6), ib = ch8(ink, 0, 5);
+    unsigned pr = ch8(paper, 11, 5), pg = ch8(paper, 5, 6), pb = ch8(paper, 0, 5);
+    if (ir + ig + ib > pr + pg + pb) { ir = ig = ib = 0; pr = pg = pb = 255; }
+    for (unsigned g = 0; g < 256u; g++) {
+        unsigned r = (ir * (255u - g) + pr * g) / 255u;
+        unsigned gr = (ig * (255u - g) + pg * g) / 255u;
+        unsigned b = (ib * (255u - g) + pb * g) / 255u;
+        out[g] = rgb565(r, gr, b);
+    }
+}
+
+void paper_build_1bpp_lut(uint16_t fg, uint16_t bg, uint16_t out[256][8]) {
+    for (unsigned v = 0; v < 256u; v++) {
+        for (unsigned bit = 0; bit < 8u; bit++) {
+            out[v][bit] = ((v >> bit) & 1u) ? fg : bg;
+        }
+    }
+}
+
 bool paper_selftest(void) {
     uint16_t ink, paper, last_ink = 0, last_paper = 0xffff;
     paper_pair(0, true, &ink, &paper);
@@ -115,5 +140,10 @@ bool paper_selftest(void) {
         last_ink = ink;
         last_paper = paper;
     }
+    uint16_t gray[256];
+    paper_build_gray565_lut(0x5a26, 0xeeb6, gray);
+    if (gray[0] != 0x5a26 || gray[255] != 0xeeb6) return false;
+    paper_build_gray565_lut(0xffff, 0x0000, gray);
+    if (gray[0] != 0x0000 || gray[255] != 0xffff) return false;
     return true;
 }
