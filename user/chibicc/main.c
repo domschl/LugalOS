@@ -130,7 +130,7 @@ static int compile_inner(const char *src_path, const char *dst_elf_path) {
 
     elf64_phdr_t *phdr = (elf64_phdr_t *)(elf_buf + sizeof(elf64_ehdr_t));
     phdr->p_type = PT_LOAD;
-    phdr->p_flags = 7; // RWX
+    phdr->p_flags = 5; // RX (W^X)
     phdr->p_offset = sizeof(elf64_ehdr_t) + sizeof(elf64_phdr_t);
     phdr->p_vaddr = 0;
     phdr->p_paddr = 0;
@@ -153,7 +153,7 @@ static int compile_inner(const char *src_path, const char *dst_elf_path) {
 
     elf32_phdr_t *phdr = (elf32_phdr_t *)(elf_buf + sizeof(elf32_ehdr_t));
     phdr->p_type = PT_LOAD;
-    phdr->p_flags = 7; // RWX
+    phdr->p_flags = 5; // RX (W^X)
     phdr->p_offset = sizeof(elf32_ehdr_t) + sizeof(elf32_phdr_t);
     phdr->p_vaddr = 0;
     phdr->p_paddr = 0;

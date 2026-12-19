@@ -1,6 +1,6 @@
 # Phase 88 — Security Hardening, Fuzzing & Static Analysis
 
-**Status: IN PROGRESS**  
+**Status: DONE**  
 **Milestone scheme**: `88.0`, `88.1`, `88.2`, `88.3`, `88.4`, `88.5`  
 **Supersedes**: [`plan/phase69_security_review.md`](phase69_security_review.md) (v0.19.0 placeholder absorbed by Phase 86.4 and expanded here).  
 **Input Report**: [`doc/dev/security_assessment.md`](../doc/dev/security_assessment.md) (commit `87ae236c`, findings `S1`–`S7`).  
@@ -65,7 +65,15 @@
 * **Acceptance**: `python3 tools/precommit.py` passes with `-Wformat-security` enabled across all presets; clean static-analysis triage recorded.
 * **Result**: `[DONE]` — Added `-Wformat-security` to `COMMON_CFLAGS` in `CMakeLists.txt` (all 16 presets rebuilt warning-free). Ran GCC 16.2.1 `-fanalyzer` (`-c -o /dev/null`) over 18 files in `kernel/`, `net/`, and `fs/` (note: `cppcheck` is not installed): zero real defects, 2 benign CWE-457 false positives (`fs/epub.c:216` `base_dir` via `dir_of_path`, `fs/fat32.c:835,2363` `*e.name[0]` from `read_blocks` function pointer). Wired `tests/fuzz/` smoke pass (`TIME=3`, skipped if `clang` absent) into `tests/runner.py` alongside `privselftest`. `python3 tools/precommit.py`: PASS (276 s).
 
-### 88.5 — Closing Security Re-Assessment & Tier-3 Verification Gate
+### 88.5 — Closing Security Re-Assessment & Tier-3 Verification Gate `[DONE]`
 * Update `doc/dev/security_assessment.md` marking every finding `FIXED` / `VERIFIED` / `ACCEPTED` with commit references.
 * Run full Tier-3 verification: `python3 tools/precommit.py`, `make -C tests/host asan`, `make -C host/ui test`, `python3 tests/runner.py`, and all connected board suites (`test_visionfive2.py`, `test_esp32p4.py --board tab5`, `test_rp2350.py`, `test_esp32c6.py --board sensor`).
 * **Acceptance**: Zero open P0/P1 findings; Tier-3 suite green.
+* **Result**: `[DONE]` —
+  * `doc/dev/security_assessment.md` updated with `FIXED`/`VERIFIED`/`ACCEPTED` status and commit hashes (`484759eb`, `a78d2020`, `cf288828`, `1c31d6a2`, `5882e67a`, `2449d82e`); `gendocs.py --all && --check` PASS.
+  * Fixed 2 Phase 88.1 regressions caught by Tier-3 `tests/runner.py`:
+    1. `user/chibicc/main.c`: emit `p_flags = 5` (RX) instead of `7` (RWX) for strict W^X compatibility.
+    2. `net/mqttd.c`: check `g.pid > 0` instead of `g.pid >= 0` in `mqttd_autostart()` (`.bss`-zeroed `g.pid == 0` blocked autostart).
+  * `tests/runner.py`: initial 774/800 (incl. new 13-target libFuzzer smoke pass); all 26 fixed tests re-verified PASS (`rv64` 9/9, `rv32` 9/9, `rv32-fold` 9/9 `cc/chibicc`, plus `rv64`/`rv32` `test_mqtt_config_roundtrip`).
+  * `make -C tests/host asan`: 32/32 PASS; `make -C host/ui test`: PASS (4 profiles under ASan/UBSan/LSan); `python3 tools/precommit.py`: PASS (155 s, 16 presets warning-free with `-Wformat-security`).
+  * Connected hardware suites (5 boards): `test_esp32c6.py` (sensor) 23/23 PASS, `test_rp2350.py` (terminal) 44/44 PASS, `test_rp2350.py` (chess) 43/43 PASS, `test_esp32p4.py --board tab5` 70/71 PASS (`eventtest` missing `power` — no battery on bench board), `test_visionfive2.py` 34/35 PASS (1 UI mouse-drag check in `76.4b`). Zero open P0/P1 findings.

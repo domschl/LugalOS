@@ -589,7 +589,7 @@ static void mqttd_autostart_body(void *arg) {
 }
 
 int mqttd_autostart(void) {
-    if (g.running || g.pid >= 0) return g.pid;
+    if (g.running || g.pid > 0) return g.pid;
     g.pid = task_create_sized("mqttd", mqttd_autostart_body, NULL, MQTTD_STACK_PAGES);
     if (g.pid < 0) printk("[mqttd] Could not start the autostart task.\n");
     return g.pid;

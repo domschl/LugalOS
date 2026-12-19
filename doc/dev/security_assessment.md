@@ -42,9 +42,21 @@ Because `git`, `ssh`, `tls`, `http`, `9p`, `fat32`, `epub`, and `ttf` run in ker
 
 ---
 
-## 4. Verified Findings (Severity-Ranked)
+## 4. Verified Findings (Severity-Ranked) & Remediation Status
 
-### S1 [P0 / Critical-High] -- Git Tree Checkout Path Traversal & Packfile Bounds
+| Finding | Severity | Status | Commit(s) |
+| :--- | :--- | :--- | :--- |
+| **S1** Git path traversal & packfile bounds | P0 / Critical-High | `FIXED` & `VERIFIED` | `484759eb`, `1c31d6a2` |
+| **S2** X.509 `basicConstraints` & validity window | P1 / High | `FIXED` & `VERIFIED` | `484759eb` |
+| **S3** EPUB ZIP integer wrap & stored-size check | P1 / High | `FIXED` & `VERIFIED` | `484759eb` |
+| **S4** `shell_exec_untrusted()` & protected path closure | P1 / High | `FIXED` & `VERIFIED` | `484759eb` |
+| **S5** RV32 trap stack floor guard & `launcher` -> `python` | P1 / Medium-High | `FIXED` & `VERIFIED` | `484759eb` |
+| **S6** Hardware-seeded TCP ISNs; SSH key containment | P2 / Medium | `FIXED` / `ACCEPTED` | `a78d2020` (ISNs); plaintext key on FAT32 contained by `S1`/`S4` |
+| **S7** Remaining parser audits (`ssh`, `elf`, `fat32`, `ttf`, `md`/`latex`, `zmachine`, `httpd`, `mqtt`) | P2 / Medium | `FIXED` & `VERIFIED` | `a78d2020`, `cf288828`, `5882e67a` |
+
+*Bonus fuzzing finding (Phase 88.2, `1c31d6a2`)*: `fuzz_git_pack` caught a 2.4 GB OOM in `git_apply_delta()` (`net/git_pack.c`) where `dst_sz` was not capped at `GIT_PACK_MAX_OBJ_BYTES` (16 MB). Fixed with overflow-safe bounds checks and preserved as `tests/fuzz/corpus/fuzz_git_pack/crash_delta_oom`.
+
+### S1 [P0 / Critical-High] -- Git Tree Checkout Path Traversal & Packfile Bounds (`FIXED` -- `484759eb`, `1c31d6a2`)
 * **Locations**: `net/git.c:717-750`, `net/git.c:784-789`, `net/git_pack.c:109`
 * **Evidence**:
   * `checkout_tree_rec()` builds `rel` and `full` paths from remote tree entry names without rejecting `..`, leading `/`, embedded `/`, or `.git` (case-insensitive on FAT32). A malicious remote repository can overwrite arbitrary files (e.g., `/sd0/system/etc/...`, `/sd0/.ssh/id_ed25519`).
@@ -52,38 +64,38 @@ Because `git`, `ssh`, `tls`, `http`, `9p`, `fat32`, `epub`, and `ttf` run in ker
   * `checkout_tree_rec()` lacks a recursion depth cap (kernel stack exhaustion risk).
   * `git_unpack_packfile()` allocates `(num_objs ? num_objs : 1u) * sizeof(pack_idx_t)` using an untrusted 32-bit `num_objs` header value with no upper bound (32-bit multiplication wrap / OOM DoS).
 
-### S2 [P1 / High] -- X.509 Chain Validation Missing `basicConstraints` & Validity Window
+### S2 [P1 / High] -- X.509 Chain Validation Missing `basicConstraints` & Validity Window (`FIXED` -- `484759eb`)
 * **Locations**: `kernel/x509.c:180-181`, `kernel/x509.c:417-473`
 * **Evidence**:
   * `tls_cert_parse()` reads `not_before` and `not_after`, but `tls_cert_check_chain()` never compares them against `time_get_unix()`.
   * Intermediate chain walking (`x509.c:450-467`) verifies subject/issuer byte equality and signature, but never checks X.509 `basicConstraints` (`cA == TRUE`) or `keyUsage` (`keyCertSign`). Any CA-signed leaf certificate can act as an intermediate CA and sign forged certificates for arbitrary hostnames.
 
-### S3 [P1 / High] -- 32-Bit Integer Wrap & Stored-Size Mismatch in EPUB ZIP Extraction
+### S3 [P1 / High] -- 32-Bit Integer Wrap & Stored-Size Mismatch in EPUB ZIP Extraction (`FIXED` -- `484759eb`)
 * **Locations**: `fs/epub.c:170-192`
 * **Evidence**:
   * Line 185 checks `if (e->uncomp_size + e->comp_size > scratch_cap)` using 32-bit unsigned arithmetic on untrusted ZIP central directory fields. Values summing past `2^32` wrap modulo `2^32`, bypassing the cap and passing an oversized output length to `zlib_inflate_raw()`.
   * Lines 170-176 (`method == 0`, stored) verify `e->comp_size <= b->file_size - payload_off` but then read `e->uncomp_size` without checking `e->uncomp_size == e->comp_size`.
 
-### S4 [P1 / High] -- `shell_exec_untrusted()` (`ea` AI Agent Sandbox) Policy Gaps
+### S4 [P1 / High] -- `shell_exec_untrusted()` (`ea` AI Agent Sandbox) Policy Gaps (`FIXED` -- `484759eb`)
 * **Locations**: `kernel/shell.c:6986-6996`, `kernel/privilege.c:59-61`
 * **Evidence**:
   * `g_privileged[]` blocks `httpd`, `identity`, `mqttcfg`, `netcfg`, `otakey`, `p9key`, `peers`, `poke`, `script`, `sdio`, `setup`, `tls`, `wlan`, but omits `peek` (arbitrary M-mode physical RAM read -- can dump TLS/SSH keys, Wi-Fi PSKs, and 9P grants), `provision`, `p9auth`, `p9share`, `ssh`, `ssh-keygen`, `git`, `format`, `reboot`, and `cpufreq`.
   * `privileged_cmd_refused()` checks `cmd_line[n] == ' '` (missing `\t` tab delimiter; leading whitespace must also be normalized before matching).
   * `privileged_path_refused()` protects `*/system/etc/*` only, leaving `/.ssh/*`, `/dev/ota`, `/dev/setup`, `/dev/owner`, `/dev/tls*`, and `/dev/idstore` open to untrusted shell/Lisp writes.
 
-### S5 [P1 / Medium-High] -- RV32 Kernel Trap Stack Unbounded Re-Entry
+### S5 [P1 / Medium-High] -- RV32 Kernel Trap Stack Unbounded Re-Entry (`FIXED` -- `484759eb`)
 * **Locations**: `arch/riscv/common/entry.S:531`, `arch/riscv/common/trap.c:1004`
 * **Evidence**:
   * Reproduced live during Milestone `86.1` (`tests/quick.py screen settings reader writer input editor launcher python` on `rv32`): nested M-mode trap re-entry decremented `sp` below RAM (`0x80000000`) into flash MMIO (`sp=0x23948710`, `mcause=0x7`, `mepc=0x8006dfb6`, `pflash_write` at `0x21ffff80`) and overwrote `.text` before halting.
   * Needs an assembly `sp` floor guard in `trap_vector_entry` plus root-cause diagnosis of the `launcher` -> `python` trigger.
 
-### S6 [P2 / Medium] -- Predictable TCP ISNs & Plaintext SSH Private Keys
+### S6 [P2 / Medium] -- Predictable TCP ISNs & Plaintext SSH Private Keys (`FIXED` / `ACCEPTED` -- `a78d2020`)
 * **Locations**: `net/tcp.c:199`, `net/ssh_cli.c`
 * **Evidence**:
   * `g_iss_counter = 0x1000` is a predictable counter. Acceptable on a closed LAN behind 9P auth, but LugalOS now initiates outbound WAN TCP connections (`https://`, `ssh`, `git`, `mip`). Mix `random_bytes()` (RFC 6528 style) when hardware entropy is present.
   * Raw Ed25519 private key seeds on FAT32 (`/sd0/.ssh/id_ed25519`) rely entirely on S1 and S4 containment.
 
-### S7 [P2 / Medium] -- Remaining Audit Targets Requiring Deep Review & Fuzzing
+### S7 [P2 / Medium] -- Remaining Audit Targets Requiring Deep Review & Fuzzing (`FIXED` & `VERIFIED` -- `a78d2020`, `cf288828`, `5882e67a`)
 * **Locations**: `net/ssh.c`, `arch/riscv/common/elf.c`, `fs/fat32.c`, `drivers/ttf.c`, `fs/markdown.c`, `fs/latex_math.c`, `user/zmachine/`, `net/httpd.c`, `net/mqtt.c`, `net/mqttd.c`
 * **Evidence / Scope**:
   * Verify `net/ssh.c` wipes session keys and shared secrets on every disconnect/error path.
@@ -92,25 +104,26 @@ Because `git`, `ssh`, `tls`, `http`, `9p`, `fat32`, `epub`, and `ttf` run in ker
 
 ---
 
-## 5. Testing & Hardening Strategy (Feeds Phase 88)
+## 5. Testing & Hardening Strategy (Executed in Phase 88)
 
-### Phase A -- Immediate P0/P1 Fixes (Phase 88.0)
-Fix `S1` through `S6` with surgical patches and deterministic negative regression tests in `tests/host/` and `privselftest`.
+### Phase A -- Immediate P0/P1 Fixes (Phase 88.0 `484759eb`, 88.1 `a78d2020`, `cf288828`)
+`DONE` -- `S1` through `S7` remediated with deterministic negative regression tests in `tests/host/` (32/32 ASan/UBSan harnesses including `zmachine_host`) and expanded `privselftest`.
 
-### Phase B -- Continuous Fuzzing Architecture (`tests/fuzz/`)
-Build Clang libFuzzer targets (`-fsanitize=fuzzer,address,undefined`) reusing `tests/host/shim.c`, with committed seed corpora and a fast CI smoke budget (`-max_total_time=10`). Priority order:
-1. **`fuzz_tls_client` & `fuzz_x509`**: Hostile server flight (`ServerHello`, `EncryptedExtensions`/`max_fragment_length`, `Certificate`, `CertificateVerify`, `Finished`, post-handshake records against `TLS_CLIENT_RX_MAX`) and DER/ASN.1/SAN/chain parsing. *(Note: `tests/host/tls_host.c` already tests client vs `s_server` + 2,000 fuzzed records; libFuzzer replaces fixed-seed mutation with coverage-guided fuzzing.)*
+### Phase B -- Continuous Fuzzing Architecture (`tests/fuzz/`, Phase 88.2 `1c31d6a2`, 88.3 `5882e67a`)
+`DONE` -- 13 Clang libFuzzer targets (`-fsanitize=fuzzer,address,undefined`) reuse `tests/host/shim.c` with tracked seed corpora and a smoke runner (`TIME=3`) wired into `tests/runner.py`. All 13 targets completed 60 s runs with zero crashes, leaks, or UB after fixing the `git_apply_delta()` 2.4 GB OOM bug (`1c31d6a2`).
+1. **`fuzz_tls_client` & `fuzz_x509`**: Hostile server flight, `max_fragment_length`, `TLS_CLIENT_RX_MAX` fragmentation, DER/ASN.1/SAN/chain parsing.
 2. **`fuzz_git_pack` & `fuzz_zlib`**: Crafted `PACK` headers, `OFS_DELTA`/`REF_DELTA` chains, decompression bombs, and tree checkout paths.
 3. **`fuzz_ssh`**: Binary packet framing, KEX, host-key decoding, and channel frames.
-4. **`fuzz_epub` & `fuzz_ttf`**: Malformed ZIP central directories, OPF/NCX XML, `sfnt`/`GSUB`/`GPOS` tables.
-5. **`fuzz_9p` & `fuzz_http_ws`**: `9P2000`/`9P2000.lp` frames, HTTP request/header/chunked parsing, WebSocket frames.
+4. **`fuzz_epub` & `fuzz_ttf`**: Malformed ZIP central directories, OPF/NCX XML, `sfnt`/`GSUB`/`GPOS` tables (seeded with a valid 7-table TTF).
+5. **`fuzz_9p` & `fuzz_http_ws`**: `9P2000`/`9P2000.lp` frames, HTTP URL parsing, WebSocket frames.
 6. **`fuzz_net_ip_tcp_dns`, `fuzz_fat32`, `fuzz_elf`, `fuzz_markdown_latex`**: Crafted packets, BPBs, ELF program headers, deeply nested Markdown/LaTeX.
 
-### Phase C -- Static Analysis & Compiler Hardening
-* Add `-Wformat-security` to default builds.
-* Run periodic GCC `-fanalyzer` / `cppcheck` sweeps over `net/`, `fs/`, and `kernel/x509.c`.
-* Add assembly `sp` floor guard in RV32/RV64 `trap_vector_entry` (`arch/riscv/common/entry.S`).
-* Extend `privselftest` to verify every blocked command, tab/leading-whitespace variants, and protected paths (`/.ssh/*`, `/dev/*`).
+### Phase C -- Static Analysis & Compiler Hardening (Phase 88.4 `2449d82e`)
+`DONE`:
+* `-Wformat-security` enabled in `COMMON_CFLAGS` (`CMakeLists.txt`); all 16 presets rebuild warning-free.
+* GCC 16.2.1 `-fanalyzer` (`-c -o /dev/null`) sweep over 18 files in `kernel/`, `net/`, and `fs/`: zero real defects (2 benign CWE-457 false positives in `fs/epub.c:216` and `fs/fat32.c:835,2363`).
+* Assembly `sp` floor guard added in `trap_vector_entry` (`arch/riscv/common/entry.S`).
+* Extended `privselftest` verified in `tests/runner.py` and QEMU.
 
 ---
 
