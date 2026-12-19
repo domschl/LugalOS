@@ -1600,12 +1600,15 @@ static void cmd_md_locked(const char *arg) {
     cmd_md_or_gem_locked(arg, "md");
 }
 
+#if READER_MAX_INSTANCES > 0 || WRITER_MAX_INSTANCES > 0
 /* Whether there is a graphical ribbon (a panel, or the RAM screen). */
 static bool has_ribbon(void) {
     uint8_t req[1] = { 'R' }, reply[SCREEN_REPLY_LEN];
     return console_canvas(req, 1, reply) && reply[0] == 0;
 }
+#endif
 
+#if READER_MAX_INSTANCES > 0
 /* `reader <doc>` on the views task: the window already showing it focused
  * (focused true), or a window opened for it (reader_open_window()). */
 typedef struct {
@@ -1639,6 +1642,7 @@ static void reader_cmd_open(void *arg) {
     }
     rc->rid = reader_open_window(rc->path, &rc->reused);
 }
+#endif
 
 #if defined(CONFIG_PSRAM_BYTES) || defined(CONFIG_BOARD_VISIONFIVE2)
 typedef struct {
@@ -1682,6 +1686,7 @@ static void cmd_reader(const char *arg) {
         view_sync();                                     /* what was posted to the readers, done */
         cprintf("Active Reader Windows:\n");
         int count = 0;
+#if READER_MAX_INSTANCES > 0
         for (int i = 0; i < READER_MAX_INSTANCES; i++) {
             if (reader_instance_is_active(i)) {
                 cprintf("  [%d] '%s' (%s), scrolled %d px of %d\n", i, reader_get_title_instance(i), reader_get_path_instance(i),
@@ -1689,6 +1694,7 @@ static void cmd_reader(const char *arg) {
                 count++;
             }
         }
+#endif
         if (count == 0) cprintf("  (none)\n");
         return;
     }
@@ -1697,6 +1703,7 @@ static void cmd_reader(const char *arg) {
         arg = "shell.gmi";
     }
 
+#if READER_MAX_INSTANCES > 0
     reader_cmd_t rc = { .path = arg, .rid = -1 };
     view_call(reader_cmd_open, &rc);
     if (rc.focused) {
@@ -1709,6 +1716,9 @@ static void cmd_reader(const char *arg) {
     } else {
         cmd_gem(arg);                                    /* no graphical ribbon: the terminal viewer */
     }
+#else
+    cmd_gem(arg);                                        /* headless board: terminal viewer */
+#endif
 }
 
 #if WRITER_MAX_INSTANCES > 0

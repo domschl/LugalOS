@@ -2,10 +2,10 @@
   "bulk_per_file": {},
   "bulk_per_subsystem": {},
   "bulk_total": 0,
-  "heap_bytes": 315392,
-  "heap_pages": 77,
+  "heap_bytes": 319488,
+  "heap_pages": 78,
   "per_file": {
-    "(no line info: .data)": 9,
+    "(no line info: .data)": 5,
     "arch/riscv/common/elf.c": 1484,
     "arch/riscv/common/mem_domain.c": 116,
     "arch/riscv/common/trap.c": 8,
@@ -34,7 +34,6 @@
     "drivers/pico_clock_ui.c": 136,
     "drivers/ramdisk.c": 36,
     "drivers/ramscreen.c": 28,
-    "drivers/reader_view.c": 4381,
     "drivers/rm3100.c": 68,
     "drivers/scd4x.c": 84,
     "drivers/sensor_hub.c": 6857,
@@ -125,7 +124,7 @@
     "user/lisp/lisp.c": 48392
   },
   "per_subsystem": {
-    "(no line info: .data)": 9,
+    "(no line info: .data)": 5,
     "9p": 39389,
     "agent": 987,
     "app:cc": 462,
@@ -133,7 +132,7 @@
     "chess": 21424,
     "clock-app": 459,
     "crypto": 38,
-    "display": 8091,
+    "display": 3710,
     "drivers": 2920,
     "fs": 260,
     "httpd": 53,
@@ -152,5 +151,5 @@
     "vfs": 3727
   },
   "ram_code": 434,
-  "total": 197771
+  "total": 193386
 }
