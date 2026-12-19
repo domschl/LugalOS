@@ -40,11 +40,11 @@
 * **Measured savings**: **-492 B `.text`** on `esp32p4-tab5` (1,566,388 → 1,565,896 B) and `rp2350-terminal` (1,337,808 → 1,337,316 B); `ram_code` reduced on `rv32` (**-1,278 B**), `rv32-fold` (**-1,266 B**), `rv64` (**-1,150 B**, +1 heap page), `rv64-smp` (**-1,150 B**), and `visionfive2` (**-628 B**). Zero static RAM growth on any preset.
 * **Acceptance**: `make -C tests/host asan`, `make -C host/ui test` (ASan/UBSan/LSan, all 4 profiles), `python3 tests/quick.py launcher reader writer` (6/6 on `rv32`), and `python3 tools/precommit.py` (16 presets warning-free) passed.
 
-### 87.3 — Table-Driven Flash `.rodata` Shell Dispatch (`R2`)
-* `kernel/shell.c` (9,484 LOC) currently dispatches commands via a 273-branch `else if (strcmp/strncmp(...))` ladder.
-* Keep `kernel/shell.c` in a single TU (do not split into arbitrary `shell_*.c` files solely for line count; splitting adds cross-TU symbols and headers with no build-time or reuse gain unless a group needs host unit-testing or CMake feature-gating).
-* Replace the `strcmp`/`strncmp` dispatch ladder with a sorted Flash `.rodata` command table searched with `bsearch()` (preserving zero SRAM overhead per `AGENTS.md` §1/§8) and share repeated argument-skipping boilerplate.
-* **Acceptance**: Reduced `.text` across presets, all 16 presets build warning-free, `racescan.py --check` clean, `tests/quick.py` (all 12 groups) and `tests/runner.py` pass with zero behavioral change.
+### 87.3 — Table-Driven Flash `.rodata` Shell Dispatch (`R2`) `[DONE]`
+* Kept `kernel/shell.c` in a single TU (no arbitrary file split) and replaced the 273-branch `strcmp`/`strncmp` dispatch ladder with a strictly ASCII-sorted Flash `.rodata` command table (`k_shell_cmds[]`, all 193 commands preserved, 0 dropped, 0 added) searched via $O(\log N)$ binary search (`shell_cmd_find()`), plus a `CONFIG_DEV` sort-order self-check inside `shell_init()`.
+* Preserved all semantic invariants (bare `time`/`df` falling through to Lisp, `df -r`, mutually-exclusive `#if`/`#elif` board commands, `!N`/`!!` history expansion before binary search, and non-`void` handler shims for `-Wincompatible-pointer-types`).
+* **Measured savings**: **-10,656 B `.text`** on `esp32p4-tab5` (1,565,896 → 1,555,240 B), **-10,908 B `.text`** on `rp2350-terminal` (1,337,316 → 1,326,408 B), **-9,032 B `.text`** on `esp32c6-release` (1,257,784 → 1,248,752 B), and **-15,972 B `.text` / -448 B `.data`** on `rv32`. `ram_code` reduced on `rv32` (**-15,208 B**), `rv32-fold` (**-15,228 B**), `rv64` (**-13,766 B**), `rv64-smp` (**-13,758 B**), and `visionfive2` (**-7,806 B**). Zero static RAM growth on any preset.
+* **Acceptance**: `python3 tools/precommit.py` PASS (16 presets warning-free, `gendocs` and `racescan` clean, 176 s), all 12 `tests/quick.py` groups (**28/28** on `rv32`), and `python3 tests/runner.py --target rv32` (**264/264 PASSED**, 316.95 s, zero `[Shell BUG]` messages).
 
 ### 87.4 — Deduplicate Shared Compositor View-Slot / Damage Logic (`R4`)
 * Skip LOC-only splits of `fs/vfs_server.c`, `drivers/ugui.c`, `drivers/screen.c`, `drivers/writer_view.c`, `drivers/reader_view.c`, `fs/fat32.c`, and `kernel/console.c`.

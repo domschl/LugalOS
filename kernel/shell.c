@@ -216,7 +216,10 @@ static void sb_putc(sexpr_buf_t *sb, char c) {
     sb->buf[sb->idx++] = c;
 }
 
+static void shell_cmd_check(void);
+
 void shell_init(void) {
+    shell_cmd_check();
     printk("[Shell] lsh online.\n");
 }
 
@@ -7073,567 +7076,358 @@ static bool peek_hex(const char **pp, unsigned long *out) {
     return true;
 }
 
-static void parse_and_eval_cmd(const char *cmd_line) {
-    while (*cmd_line == ' ' || *cmd_line == '\t') cmd_line++;
-    if (*cmd_line == '\0') return;
+typedef enum {
+    SCMD_CUSTOM    = 0,  /* bool (*custom)(const char *cmd_line, const char *arg); arg NULL if bare */
+    SCMD_VOID      = 1,  /* void (*fn0)(void); exact match only (no args) */
+    SCMD_ARG_NULL  = 2,  /* void (*fn1)(const char *); NULL if bare, space-trimmed arg otherwise */
+    SCMD_ARG_RAW   = 3,  /* void (*fn1)(const char *); cmd_line + tok_len ("" or " ...") */
+    SCMD_ARG_EMPTY = 4,  /* void (*fn1)(const char *); "" if bare, cmd_line + tok_len + 1 otherwise */
+    SCMD_ARG_AFTER = 5,  /* void (*fn1)(const char *); NULL if bare, cmd_line + tok_len + 1 (untrimmed) */
+    SCMD_LINE      = 6,  /* void (*fn1)(const char *); full cmd_line */
+} shell_cmd_kind_t;
 
-    if (!g_pipe_in && cmd_line[0] != '(' && has_unquoted_seq(cmd_line)) {
-        execute_command_sequence(cmd_line);
-        return;
-    }
+typedef struct {
+    const char *name;
+    union {
+        bool (*custom)(const char *cmd_line, const char *arg);
+        void (*fn0)(void);
+        void (*fn1)(const char *arg);
+    } u;
+    uint8_t kind;
+} shell_cmd_t;
 
-    if (!g_pipe_in && cmd_line[0] != '(' && has_unquoted_pipe(cmd_line)) {
-        execute_pipeline(cmd_line);
-        return;
-    }
+#define SCMD_C(n, f)  { (n), { .custom = (f) }, SCMD_CUSTOM }
+#define SCMD_V(n, f)  { (n), { .fn0    = (f) }, SCMD_VOID }
+#define SCMD_AN(n, f) { (n), { .fn1    = (f) }, SCMD_ARG_NULL }
+#define SCMD_AR(n, f) { (n), { .fn1    = (f) }, SCMD_ARG_RAW }
+#define SCMD_AE(n, f) { (n), { .fn1    = (f) }, SCMD_ARG_EMPTY }
+#define SCMD_AA(n, f) { (n), { .fn1    = (f) }, SCMD_ARG_AFTER }
+#define SCMD_L(n, f)  { (n), { .fn1    = (f) }, SCMD_LINE }
 
-    g_shell_last_status = 0;
+static void parse_and_eval_cmd(const char *cmd_line);
 
-    if (privileged_cmd_refused(cmd_line)) {
-        g_shell_last_status = 1;
-        return;
-    }
+/* --- Inline & wrapper handlers for k_shell_cmds[] --- */
 
-    if (strcmp(cmd_line, "help") == 0) {
-        cmd_help(NULL);
-        return;
-    } else if (strncmp(cmd_line, "help ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_help(arg);
-        return;
-    } else if (strcmp(cmd_line, "man") == 0) {
-        cmd_help(NULL);
-        return;
-    } else if (strncmp(cmd_line, "man ", 4) == 0) {
-        const char *arg = cmd_line + 4;
-        while (*arg == ' ') arg++;
-        cmd_man(arg);
-        return;
-    } else if (strcmp(cmd_line, "gem") == 0) {
-        cmd_gem(NULL);
-        return;
-    } else if (strncmp(cmd_line, "gem ", 4) == 0) {
-        const char *arg = cmd_line + 4;
-        while (*arg == ' ') arg++;
-        cmd_gem(arg);
-        return;
-    } else if (strcmp(cmd_line, "md") == 0) {
-        cmd_md(NULL);
-        return;
-    } else if (strncmp(cmd_line, "md ", 3) == 0) {
-        const char *arg = cmd_line + 3;
-        while (*arg == ' ') arg++;
-        cmd_md(arg);
-        return;
-    } else if (strcmp(cmd_line, "reader") == 0) {
-        cmd_reader(NULL);
-        return;
-    } else if (strncmp(cmd_line, "reader ", 7) == 0) {
-        const char *arg = cmd_line + 7;
-        while (*arg == ' ') arg++;
-        cmd_reader(arg);
-        return;
-    } else if (strcmp(cmd_line, "writer") == 0) {
-        cmd_writer(NULL);
-        return;
-    } else if (strncmp(cmd_line, "writer ", 7) == 0) {
-        const char *arg = cmd_line + 7;
-        while (*arg == ' ') arg++;
-        cmd_writer(arg);
-        return;
-    } else if (strcmp(cmd_line, "open") == 0 || strncmp(cmd_line, "open ", 5) == 0) {
-        cmd_open(cmd_line + 4);
-        return;
-    } else if (strcmp(cmd_line, "apps") == 0 || strncmp(cmd_line, "apps ", 5) == 0) {
-        cmd_apps(cmd_line + 4);
-        return;
-    } else if (strcmp(cmd_line, "settings") == 0 || strncmp(cmd_line, "settings ", 9) == 0) {
-        cmd_settings(cmd_line + 8);
-        return;
-    } else if (strcmp(cmd_line, "shortcuts") == 0 || strncmp(cmd_line, "shortcuts ", 10) == 0) {
-        shortcuts_cmd(cmd_line + 9);
-        return;
-    } else if (strcmp(cmd_line, "icons") == 0 || strncmp(cmd_line, "icons ", 6) == 0) {
-        cmd_icons(cmd_line + 5);
-        return;
-    } else if (strcmp(cmd_line, "launcher") == 0) {
-        cmd_launcher(NULL);
-        return;
-    } else if (strncmp(cmd_line, "launcher ", 9) == 0) {
-        const char *arg = cmd_line + 9;
-        while (*arg == ' ') arg++;
-        cmd_launcher(arg);
-        return;
+static bool scmd_man(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) cmd_help(NULL);
+    else cmd_man(arg);
+    return true;
+}
+
 #if CONFIG_DEV
-    } else if (strcmp(cmd_line, "uxbench") == 0 || strncmp(cmd_line, "uxbench ", 8) == 0) {
-        uxbench_cmd(cmd_line + 7);
-        return;
-    } else if (strcmp(cmd_line, "viewtest") == 0 || strncmp(cmd_line, "viewtest ", 9) == 0) {
-        viewtest_cmd(cmd_line + 8);
-        return;
-    } else if (strcmp(cmd_line, "eventtest") == 0 || strncmp(cmd_line, "eventtest ", 10) == 0) {
-        cmd_eventtest(cmd_line[9] ? cmd_line + 10 : "");
-        return;
-    } else if (strcmp(cmd_line, "closetest game") == 0) {
-        cmd_closetest_game();
-        return;
-    } else if (strcmp(cmd_line, "closetest") == 0 || strcmp(cmd_line, "closetest done") == 0) {
-        cmd_closetest(cmd_line[9] != '\0');
-        return;
-    } else if (strcmp(cmd_line, "uguiselftest") == 0) {
-        cprintf("uguiselftest: %s\n", ugui_selftest() ? "PASS" : "FAIL");
-        return;
+static bool scmd_closetest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (arg && strcmp(arg, "game") == 0) cmd_closetest_game();
+    else if (!arg || strcmp(arg, "done") == 0) cmd_closetest(arg != NULL);
+    else return false;
+    return true;
+}
+
+static void scmd_uguiselftest(void) {
+    cprintf("uguiselftest: %s\n", ugui_selftest() ? "PASS" : "FAIL");
+}
+
+static void scmd_vtermselftest(void) {
+    int fails = vterm_selftest();
+    cprintf("vterm selftest: %s\n", fails == 0 ? "PASSED" : "FAILED");
+}
+
+static void scmd_editselftest(void)  { (void)editor_selftest(); }
+static void scmd_usbselftest(void)   { (void)usb_crc_selftest(); }
+static void scmd_usbkbdselftest(void){ (void)usbkbd_selftest(); }
+static void scmd_keyselftest(void)   { (void)keyseq_selftest(); }
+static void scmd_vtselftest(void)    { (void)vtterm_selftest(); }
+static void scmd_chanqtest(void)     { (void)chan_selftest(); }
+
+static void scmd_zonetest(void) {
+    extern void zone_selftest(void);
+    zone_selftest();
+}
+
+static void scmd_memselftest(void) {
+    extern void mem_selftest(void);
+    mem_selftest();
+}
+
+static void scmd_fmtselftest(void) {
+    extern void fmt_selftest(void);
+    fmt_selftest();
+}
+
+static bool scmd_cryptotest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) (void)crypto_selftest();
+    else if (strcmp(arg, "bench") == 0) crypto_bench();
+    else return false;
+    return true;
+}
+
+static bool scmd_edbench(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    const char *a = arg ? arg : "";
+    unsigned kb = 0;
+    while (*a >= '0' && *a <= '9') kb = kb * 10u + (unsigned)(*a++ - '0');
+    while (*a == ' ') a++;
+    (void)editor_bench(kb, a);
+    return true;
+}
+
+static bool scmd_stress(const char *cmd_line, const char *arg) {
+    (void)arg;
+    unsigned long secs = 0;
+    for (const char *q = cmd_line + 6; *q && *q != 'o' && *q != 'n'; q++)
+        if (*q >= '0' && *q <= '9') secs = secs * 10u + (unsigned long)(*q - '0');
+    stress_set_rotation(strstr(cmd_line, "norot") == NULL);
+    stress_set_paths(strstr(cmd_line, "only="));
+    if (strncmp(cmd_line, "stress bg", 9) == 0) stress_start_bg((uint32_t)secs);
+    else (void)stress_run((uint32_t)secs);
+    return true;
+}
+
+static bool scmd_trapselftest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) cmd_trapselftest(false);
+    else if (strcmp(arg, "fatal") == 0) cmd_trapselftest(true);
+    else return false;
+    return true;
+}
+
+static bool scmd_randtest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
+        random_selftest(4096);
+        return true;
+    }
+    unsigned bits = 0;
+    for (const char *d = arg; *d >= '0' && *d <= '9'; d++)
+        bits = bits * 10u + (unsigned)(*d - '0');
+    random_selftest(bits);
+    return true;
+}
+
+static bool scmd_usertest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    cmd_usertest(arg ? shell_hart_arg(arg) : -1);
+    return true;
+}
+
+static bool scmd_isolationtest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    cmd_usertest_isolation(arg ? shell_hart_arg(arg) : -1);
+    return true;
+}
+
+static bool scmd_deputytest(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    cmd_deputytest(arg ? shell_hart_arg(arg) : -1);
+    return true;
+}
+
+static bool scmd_fsbench(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) return false;
+    char dir[40];
+    uint32_t n = 0;
+    while (arg[n] && arg[n] != ' ' && n + 1 < sizeof(dir)) { dir[n] = arg[n]; n++; }
+    dir[n] = '\0';
+    while (n > 1 && dir[n - 1] == '/') dir[--n] = '\0';
+    cmd_fsbench(dir, "fsbench", shell_trailing_uint(arg + n));
+    return true;
+}
+
+static bool scmd_sdbench(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (arg && arg[0] == 'w') {
+        cmd_fsbench("/sd0", "sdbench", shell_trailing_uint(arg + 1));
+        return true;
+    }
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+    sdmmc_bench_report((uint32_t)shell_trailing_uint(arg ? arg : ""));
+    return true;
+#elif defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_SPISD
+    spisd_bench_report((uint32_t)shell_trailing_uint(arg ? arg : ""));
+    return true;
+#else
+    return false;
 #endif
-#if CONFIG_ENABLE_CHESS
-    } else if (strcmp(cmd_line, "chess") == 0) {
-        cmd_chess(NULL);
-        return;
-    } else if (strncmp(cmd_line, "chess ", 6) == 0) {
-        const char *arg = cmd_line + 6;
-        while (*arg == ' ') arg++;
-        cmd_chess(arg);
-        return;
-#endif
-#if CONFIG_ENABLE_MOONBASE
-    } else if (strcmp(cmd_line, "moonbase") == 0 || strncmp(cmd_line, "moonbase ", 9) == 0) {
-        moonbase_run(cmd_line[8] ? cmd_line + 9 : "");
-        return;
-#endif
-#if CONFIG_ENABLE_CERES || CONFIG_ENABLE_SCROLLER
-    } else if (strcmp(cmd_line, "ceres") == 0 || strncmp(cmd_line, "ceres ", 6) == 0) {
-        ceres_run(cmd_line[5] ? cmd_line + 6 : "");
-        return;
-    } else if (strcmp(cmd_line, "scroller") == 0 || strncmp(cmd_line, "scroller ", 9) == 0) {
-        ceres_run(cmd_line[8] ? cmd_line + 9 : "");
-        return;
-#endif
-    } else if (strcmp(cmd_line, "spartand") == 0) {
-        cmd_spartand(NULL);
-        return;
-    } else if (strncmp(cmd_line, "spartand ", 9) == 0) {
-        const char *arg = cmd_line + 9;
-        while (*arg == ' ') arg++;
-        cmd_spartand(arg);
-        return;
-    } else if (strcmp(cmd_line, "ea") == 0) {
-        cmd_ea(NULL);
-        return;
-    } else if (strncmp(cmd_line, "ea ", 3) == 0) {
-        const char *arg = cmd_line + 3;
-        while (*arg == ' ') arg++;
-        cmd_ea(arg);
-        return;
-    } else if (strcmp(cmd_line, "more") == 0) {
-        cmd_more(NULL);
-        return;
-    } else if (strncmp(cmd_line, "more ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_more(arg);
-        return;
-    } else if (strcmp(cmd_line, "dmesg") == 0) {
-        cmd_dmesg(NULL);
-        return;
-    } else if (strncmp(cmd_line, "dmesg ", 6) == 0) {
-        const char *arg = cmd_line + 6;
-        while (*arg == ' ') arg++;
-        cmd_dmesg(arg);
-        return;
-    } else if (strcmp(cmd_line, "echo") == 0) {
-        cmd_echo(NULL);
-        return;
-    } else if (strncmp(cmd_line, "echo ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_echo(arg);
-        return;
-    } else if (strcmp(cmd_line, "grep") == 0) {
-        cmd_grep(NULL);
-        return;
-    } else if (strncmp(cmd_line, "grep ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_grep(arg);
-        return;
-    } else if (strcmp(cmd_line, "head") == 0) {
-        cmd_head(NULL);
-        return;
-    } else if (strncmp(cmd_line, "head ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_head(arg);
-        return;
-    } else if (strcmp(cmd_line, "tail") == 0) {
-        cmd_tail(NULL);
-        return;
-    } else if (strncmp(cmd_line, "tail ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_tail(arg);
-        return;
-    } else if (strcmp(cmd_line, "wc") == 0) {
-        cmd_wc(NULL);
-        return;
-    } else if (strncmp(cmd_line, "wc ", 3) == 0) {
-        const char *arg = cmd_line + 3;
-        while (*arg == ' ') arg++;
-        cmd_wc(arg);
-        return;
-    } else if (strcmp(cmd_line, "find") == 0) {
-        cmd_find(NULL);
-        return;
-    } else if (strncmp(cmd_line, "find ", 5) == 0) {
-        const char *arg = cmd_line + 5;
-        while (*arg == ' ') arg++;
-        cmd_find(arg);
-        return;
-    } else if (strncmp(cmd_line, "time ", 5) == 0) {
-        /* `time CMD` runs CMD
-         * (shell or Lisp) and prints the wall time it took -- the instrument
-         * for "did moving the Lisp heap into PSRAM cost anything". */
-        uint64_t t0 = time_get_us();
-        parse_and_eval_cmd(cmd_line + 5);
-        uint64_t dt = time_get_us() - t0;
-        cprintf("time: %lu.%03lu ms\n", (unsigned long)(dt / 1000u), (unsigned long)(dt % 1000u));
-        return;
-    } else if (strcmp(cmd_line, "history") == 0) {
-        cmd_history(NULL);
-        return;
-    } else if (strncmp(cmd_line, "history ", 8) == 0) {
-        const char *arg = cmd_line + 8;
-        while (*arg == ' ') arg++;
-        cmd_history(arg);
-        return;
-    } else if (cmd_line[0] == '!' && cmd_line[1] >= '1' && cmd_line[1] <= '9') {
-        int idx = 0;
-        const char *p = cmd_line + 1;
-        while (*p >= '0' && *p <= '9') {
-            idx = idx * 10 + (*p++ - '0');
-        }
-        idx--;
-        const char *item = line_editor_history_get(idx);
-        if (item && item[0] != '!') {
-            cprintf("%s\n", item);
-            line_editor_add_history(item);
-            parse_and_eval_cmd(item);
-        } else {
-            cprintf("history: event not found: %s\n", cmd_line);
-        }
-        return;
-    } else if (strcmp(cmd_line, "!!") == 0) {
-        int count = line_editor_history_count();
-        for (int i = count - 1; i >= 0; i--) {
-            const char *item = line_editor_history_get(i);
-            if (item && item[0] != '!') {
-                cprintf("%s\n", item);
-                line_editor_add_history(item);
-                parse_and_eval_cmd(item);
-                return;
-            }
-        }
-        cprintf("history: no previous command\n");
-        return;
-    } else if (strcmp(cmd_line, "uname") == 0) {
-        cmd_uname();
-        return;
-    } else if (strcmp(cmd_line, "reboot download") == 0) {
+}
+#endif /* CONFIG_DEV */
+
+static bool scmd_time(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) return false; /* bare `time` falls through to Lisp */
+    uint64_t t0 = time_get_us();
+    parse_and_eval_cmd(arg);
+    uint64_t dt = time_get_us() - t0;
+    cprintf("time: %lu.%03lu ms\n", (unsigned long)(dt / 1000u), (unsigned long)(dt % 1000u));
+    return true;
+}
+
+static bool scmd_reboot(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (arg && strcmp(arg, "download") == 0) {
         cprintf("[Reboot] Restarting into the ROM's download mode...\n");
         if (!board_reset_download()) cprintf("reboot download: not supported on this target\n");
-        return;
-    } else if (strcmp(cmd_line, "reboot") == 0) {
-        /* A builtin, and its position in this chain is the point: it is
-         * handled here, before the Lisp fallthrough, so it still works when
-         * the evaluator has stopped answering. That is exactly the state the
-         * hardware suite's node-pool test leaves the board in, and rebooting
-         * out of it is the whole reason this command exists (C5). */
+        return true;
+    }
+    if (!arg) {
+        /* Handled before Lisp fallthrough so reboot still works after node-pool exhaustion. */
         cprintf("[Reboot] Restarting...\n");
         if (!board_reset()) {
             cprintf("reboot: not supported on this target\n");
         }
-        return;
+        return true;
+    }
+    return false;
+}
+
 #if !defined(CONFIG_LCD_PCLK_GPIO)
-    } else if (strcmp(cmd_line, "ramscreen") == 0 || strncmp(cmd_line, "ramscreen ", 10) == 0) {
-        /* 47.6: the RAM screen's size (drivers/ramscreen.h), so layouts can
-         * be checked at the LCD-7B's 1024 x 600 on QEMU. Resizing drops the
-         * screen built so far, canvases and all. */
-        const char *a = cmd_line + 9;
-        unsigned w = 0, h = 0;
-        while (*a == ' ') a++;
-        if (strcmp(a, "turn") == 0) {
-            if (ramscreen_turn() != 0) {
-                cprintf("ramscreen: cannot turn here\n");
-                return;
-            }
-            console_sync_readers();                      /* the views' new sizes */
-            ramscreen_size(&w, &h);
-            cprintf("ramscreen: %u x %u\n", w, h);
-            return;
+static bool scmd_ramscreen(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    const char *a = arg ? arg : "";
+    unsigned w = 0, h = 0;
+    if (strcmp(a, "turn") == 0) {
+        if (ramscreen_turn() != 0) {
+            cprintf("ramscreen: cannot turn here\n");
+            return true;
         }
-        while (*a >= '0' && *a <= '9') w = w * 10u + (unsigned)(*a++ - '0');
-        while (*a == ' ' || *a == 'x') a++;
-        while (*a >= '0' && *a <= '9') h = h * 10u + (unsigned)(*a++ - '0');
-        if (w && ramscreen_set_size(w, h) != 0) {
-            cprintf("ramscreen: refused -- width a multiple of 32 in 320..1600, height 240..1200\n");
-            return;
-        }
+        console_sync_readers();
         ramscreen_size(&w, &h);
         cprintf("ramscreen: %u x %u\n", w, h);
-        return;
+        return true;
+    }
+    while (*a >= '0' && *a <= '9') w = w * 10u + (unsigned)(*a++ - '0');
+    while (*a == ' ' || *a == 'x') a++;
+    while (*a >= '0' && *a <= '9') h = h * 10u + (unsigned)(*a++ - '0');
+    if (w && ramscreen_set_size(w, h) != 0) {
+        cprintf("ramscreen: refused -- width a multiple of 32 in 320..1600, height 240..1200\n");
+        return true;
+    }
+    ramscreen_size(&w, &h);
+    cprintf("ramscreen: %u x %u\n", w, h);
+    return true;
+}
 #endif
-    } else if (strcmp(cmd_line, "clear") == 0) {
-        console_lock();
-        console_puts("\033[2J\033[H");   /* the console, so the screen clears too */
-        console_unlock();
-        console_flush();
-        return;
-#if CONFIG_ENABLE_ED
-    } else if (strcmp(cmd_line, "ed") == 0) {
-        ed_main(NULL);
-        return;
-    } else if (strncmp(cmd_line, "ed ", 3) == 0) {
-        ed_main(&cmd_line[3]);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "e") == 0) {
-        shell_run_editor("/ram0/system/scratch.lisp");
-        return;
-    } else if (strncmp(cmd_line, "e ", 2) == 0) {
-        const char *fn = &cmd_line[2];
-        while (*fn == ' ') fn++;
-        shell_run_editor(fn);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "edbench") == 0 || strncmp(cmd_line, "edbench ", 8) == 0) {
-        /* 38.7: `edbench [kb] [dir]`. */
-        const char *a = cmd_line + 7;
-        while (*a == ' ') a++;
-        unsigned kb = 0;
-        while (*a >= '0' && *a <= '9') kb = kb * 10u + (unsigned)(*a++ - '0');
-        while (*a == ' ') a++;
-        (void)editor_bench(kb, a);
-#endif
-    } else if (strncmp(cmd_line, "vterm", 5) == 0 && (cmd_line[5] == '\0' || cmd_line[5] == ' ')) {
-        cmd_vterm(cmd_line);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "vtermselftest") == 0) {
-        int fails = vterm_selftest();
-        cprintf("vterm selftest: %s\n", fails == 0 ? "PASSED" : "FAILED");
-        return;
-#endif
-    } else if (strncmp(cmd_line, "ribbon", 6) == 0 && (cmd_line[6] == '\0' || cmd_line[6] == ' ')) {
-        cmd_ribbon(cmd_line);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "ribbonselftest") == 0) {
-        ribbon_selftest();
-        return;
-#endif
-    } else if (strncmp(cmd_line, "canvas", 6) == 0 && (cmd_line[6] == '\0' || cmd_line[6] == ' ')) {
-        cmd_canvas(cmd_line);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "editselftest") == 0) {
-        (void)editor_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "hmacselftest") == 0) {
-        sha256_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "privselftest") == 0) {
-        privilege_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "cryptotest") == 0) {
-        (void)crypto_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "cryptotest bench") == 0) {
-        crypto_bench();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "umodetest") == 0) {
-        umode_probe_run();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "usbselftest") == 0) {
-        (void)usb_crc_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "usbkbdselftest") == 0) {
-        (void)usbkbd_selftest();
-        return;
-#endif
+
+static void scmd_clear(void) {
+    console_lock();
+    console_puts("\033[2J\033[H");
+    console_unlock();
+    console_flush();
+}
+
+static bool scmd_e(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    shell_run_editor(arg ? arg : "/ram0/system/scratch.lisp");
+    return true;
+}
+
 #if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_PIOUSB_DP_GPIO)
-    } else if (strcmp(cmd_line, "usbprobe") == 0) {
-        piousb_probe();
-        return;
-    } else if (strcmp(cmd_line, "usbprobe loop") == 0) {
-        piousb_loopback();
-        return;
+static bool scmd_usbprobe(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) piousb_probe();
+    else if (strcmp(arg, "loop") == 0) piousb_loopback();
+    else return false;
+    return true;
+}
 #endif
-#if defined(CONFIG_BOARD_ESP32P4) && defined(CONFIG_USBHOST_DWC2)
-    } else if (strcmp(cmd_line, "usb") == 0 || strncmp(cmd_line, "usb ", 4) == 0) {
-        usbhost_command(cmd_line + 3);
-        return;
-#endif
-#if defined(LCDTERM_PRESENT) || CONFIG_DEV
-    } else if (strcmp(cmd_line, "ms") == 0 || strncmp(cmd_line, "ms ", 3) == 0) {
-        cmd_ms(cmd_line + 2);
-        return;
-    } else if (strcmp(cmd_line, "cursor") == 0 || strncmp(cmd_line, "cursor ", 7) == 0) {
-        cmd_cursor(cmd_line + 6);
-        return;
-#endif
-#if defined(LISPUI_PRESENT)
-    } else if (strcmp(cmd_line, "key") == 0 || strncmp(cmd_line, "key ", 4) == 0) {
-        cmd_key(cmd_line + 3);
-        return;
-    } else if (strcmp(cmd_line, "ui") == 0) {
-        lispui_report();
-        return;
-#endif
-#if defined(TOUCH_PRESENT)
-    } else if (strcmp(cmd_line, "ts") == 0 || strncmp(cmd_line, "ts ", 3) == 0) {
-        touch_command(cmd_line + 2);
-        return;
-#endif
+
 #if defined(USBKBD_HOST_PRESENT)
-    } else if (strcmp(cmd_line, "kbd") == 0) {
+static bool scmd_kbd(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
         usbkbd_report();
-        return;
-    } else if (strcmp(cmd_line, "kbd desc") == 0) {
+    } else if (strcmp(arg, "desc") == 0) {
         usbkbd_dump_desc();
-        return;
-    } else if (strcmp(cmd_line, "kbd off") == 0 || strcmp(cmd_line, "kbd on") == 0) {
-        bool off = cmd_line[5] == 'f';
+    } else if (strcmp(arg, "off") == 0 || strcmp(arg, "on") == 0) {
+        bool off = arg[1] == 'f';
         cprintf("kbd: %s\n", usbkbd_set_off(off) ? (off ? "off; the port is the kernel's (usbprobe)" : "on")
                                                    : "the task did not answer");
-        return;
-    } else if (strncmp(cmd_line, "kbdlog", 6) == 0 && (cmd_line[6] == 0 || cmd_line[6] == ' ')) {
-        uint32_t s = 30;
-        if (cmd_line[6] == ' ') {
-            s = 0;
-            for (const char *p = cmd_line + 7; *p >= '0' && *p <= '9'; p++) s = s * 10u + (uint32_t)(*p - '0');
-            if (s == 0) s = 30;
-        }
-        usbkbd_log(s);
-        return;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool scmd_kbdlog(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    uint32_t s = 30;
+    if (arg) {
+        s = 0;
+        for (const char *p = arg; *p >= '0' && *p <= '9'; p++) s = s * 10u + (uint32_t)(*p - '0');
+        if (s == 0) s = 30;
+    }
+    usbkbd_log(s);
+    return true;
+}
 #endif
-    } else if (strcmp(cmd_line, "screenshot") == 0 || strncmp(cmd_line, "screenshot ", 11) == 0) {
-        /* 37.5a: the screen as a PBM, to /sd0/screenshots/ or a path. */
-        const char *arg = cmd_line[10] ? &cmd_line[11] : NULL;
-        while (arg && *arg == ' ') arg++;
-        char saved[48];
-        if (screenshot_save(arg && *arg ? arg : NULL, saved, sizeof(saved)) == 0)
-            cprintf("screenshot: %s\n", saved);
-        else
-            cprintf("screenshot: nothing saved (no screen yet, or no card)\n");
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "keyselftest") == 0) {
-        /* The key parser
-         * every text input uses, against byte strings. */
-        (void)keyseq_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "vtselftest") == 0) {
-        /* Terminal selftest runs on
-         * QEMU as well as on the board with the panel. */
-        (void)vtterm_selftest();
-        return;
-#endif
+
+static bool scmd_screenshot(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    char saved[48];
+    if (screenshot_save(arg, saved, sizeof(saved)) == 0)
+        cprintf("screenshot: %s\n", saved);
+    else
+        cprintf("screenshot: nothing saved (no screen yet, or no card)\n");
+    return true;
+}
+
 #if defined(CONFIG_BOARD_ESP32C6)
-    } else if (strncmp(cmd_line, "led", 3) == 0 && (cmd_line[3] == 0 || cmd_line[3] == ' ')) {
-        /* 45.5: `led R G B` (0-255 each), `led off`, `led` alone for usage. */
-        unsigned v[3] = {0, 0, 0};
-        const char *q = cmd_line + 3;
-        int n = 0;
-        while (*q == ' ') q++;
-        if (strcmp(q, "off") == 0) {
-            n = 3;
-            q += 3;
-        } else {
-            while (n < 3 && *q >= '0' && *q <= '9') {
-                unsigned x = 0;
-                while (*q >= '0' && *q <= '9') { x = x * 10 + (unsigned)(*q++ - '0'); if (x > 255) x = 255; }
-                v[n++] = x;
-                while (*q == ' ') q++;
-            }
+static bool scmd_led(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    unsigned v[3] = {0, 0, 0};
+    const char *q = arg ? arg : "";
+    int n = 0;
+    if (strcmp(q, "off") == 0) {
+        n = 3;
+        q += 3;
+    } else {
+        while (n < 3 && *q >= '0' && *q <= '9') {
+            unsigned x = 0;
+            while (*q >= '0' && *q <= '9') { x = x * 10 + (unsigned)(*q++ - '0'); if (x > 255) x = 255; }
+            v[n++] = x;
+            while (*q == ' ') q++;
         }
-        if (n != 3 || *q) {
-            cprintf("usage: led R G B   (0-255 each)   |   led off\n");
-        } else if (!ws2812_set((uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2])) {
-            cprintf("led: the pulse generator never finished a frame\n");
-        }
-        return;
-#endif
-    } else if (strncmp(cmd_line, "peek ", 5) == 0 || strncmp(cmd_line, "poke ", 5) == 0) {
-        /* Bring-up aid: `peek ADDR [COUNT]` reads words, `poke ADDR VALUE` writes one.
-         * Hex, no 0x needed. M-mode and unrestricted: a stray poke can hang the chip. */
-        /* A word that is not entirely hex is refused rather than read up to
-         * its first odd character: `peek 500DE040` once stopped at the `D`
-         * and read address 0x500, which halted the kernel. */
-        const char *q = cmd_line + 5;
-        unsigned long a = 0, v = 0;
-        bool have_v = false;
-        if (!peek_hex(&q, &a) || (*q && !(have_v = peek_hex(&q, &v))) || *q ||
-            (cmd_line[1] == 'o' && !have_v)) {
-            cprintf("usage: peek ADDR [COUNT] | poke ADDR VALUE   (hex, 0x optional)\n");
-            return;
-        }
-        if (cmd_line[1] == 'o') {
-            *(volatile uint32_t *)a = (uint32_t)v;
-            cprintf("%08lx <- %08lx, reads back %08lx\n", a, v, (unsigned long)*(volatile uint32_t *)a);
-        } else {
-            unsigned long n = v ? v : 1;
-            for (unsigned long i = 0; i < n; i++) cprintf("%08lx: %08lx\n", a + 4 * i, (unsigned long)*(volatile uint32_t *)(a + 4 * i));
-        }
-        return;
-    } else if (strcmp(cmd_line, "svc") == 0) {
-        svc_report();
-        return;
-#if defined(CONFIG_BOARD_ESP32C6)
-    } else if (strcmp(cmd_line, "radio probe") == 0) {
-        radio_c6_probe();
-        return;
-#if defined(CONFIG_BOARD_ESP32C6)
-    } else if (strcmp(cmd_line, "wdt") == 0) {
+    }
+    if (n != 3 || *q) {
+        cprintf("usage: led R G B   (0-255 each)   |   led off\n");
+    } else if (!ws2812_set((uint8_t)v[0], (uint8_t)v[1], (uint8_t)v[2])) {
+        cprintf("led: the pulse generator never finished a frame\n");
+    }
+    return true;
+}
+
+static bool scmd_wdt(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
         watchdog_report();
-        return;
+        return true;
+    }
 #if CONFIG_DEV
-    } else if (strcmp(cmd_line, "wdt test") == 0) {
+    if (strcmp(arg, "test") == 0) {
         watchdog_withhold();
-        return;
+        return true;
+    }
 #endif
-#endif
-    } else if (strcmp(cmd_line, "radio rejoin") == 0) {
-        radio_c6_rejoin();
-        return;
-    } else if (strcmp(cmd_line, "radio stats") == 0) {
-        radio_c6_stats();
-        return;
-    } else if (strcmp(cmd_line, "radio trace on") == 0 || strcmp(cmd_line, "radio trace off") == 0) {
-        radio_c6_trace(cmd_line[12] == 'o' && cmd_line[13] == 'n');
-        return;
-    } else if (strcmp(cmd_line, "radio") == 0) {
+    return false;
+}
+
+static bool scmd_radio(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
         (void)radio_c6_start(NULL, NULL);
-        return;
-    } else if (strncmp(cmd_line, "radio join ", 11) == 0) {
-        /* `radio join <ssid> <64-hex psk>` -- the derived PSK, never a passphrase (as `wifi join`).
-         * `radio join <ssid>` alone joins an open network. */
+    } else if (strcmp(arg, "probe") == 0) {
+        radio_c6_probe();
+    } else if (strcmp(arg, "rejoin") == 0) {
+        radio_c6_rejoin();
+    } else if (strcmp(arg, "stats") == 0) {
+        radio_c6_stats();
+    } else if (strcmp(arg, "trace on") == 0 || strcmp(arg, "trace off") == 0) {
+        radio_c6_trace(arg[6] == 'o' && arg[7] == 'n');
+    } else if (strncmp(arg, "join ", 5) == 0) {
         char ssid[33], psk[65];
-        const char *a = cmd_line + 11;
+        const char *a = arg + 5;
         uint32_t i = 0, j = 0;
         while (*a == ' ') a++;
         while (*a && *a != ' ' && i < 32) ssid[i++] = *a++;
@@ -7641,81 +7435,53 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         while (*a == ' ') a++;
         while (*a && *a != ' ' && j < 64) psk[j++] = *a++;
         psk[j] = 0;
-        if (i == 0 || (j != 64 && j != 0)) { cprintf("usage: radio join <ssid> [<64-hex psk>]  (no psk: an open network)\n"); return; }
+        if (i == 0 || (j != 64 && j != 0)) {
+            cprintf("usage: radio join <ssid> [<64-hex psk>]  (no psk: an open network)\n");
+            return true;
+        }
         (void)radio_c6_start(ssid, psk);
         memset(psk, 0, sizeof psk);
-        return;
-    } else if (strcmp(cmd_line, "intrdump") == 0) {
-        cmd_intrdump();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "lockselftest") == 0) {
-        lock_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "chanqtest") == 0) {
-        (void)chan_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "stress") == 0 || strncmp(cmd_line, "stress ", 7) == 0) {
-        unsigned long secs = 0;
-        for (const char *q = cmd_line + 6; *q && *q != 'o' && *q != 'n'; q++)   /* up to `only=` / `norot` */
-            if (*q >= '0' && *q <= '9') secs = secs * 10u + (unsigned long)(*q - '0');
-        stress_set_rotation(strstr(cmd_line, "norot") == NULL);
-        stress_set_paths(strstr(cmd_line, "only="));
-        if (strncmp(cmd_line, "stress bg", 9) == 0) stress_start_bg((uint32_t)secs);
-        else (void)stress_run((uint32_t)secs);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "lockcheck") == 0 || strcmp(cmd_line, "lockcheck pairs") == 0) {
-        cmd_lockcheck(cmd_line[9] == ' ');
-        return;
-#if defined(CONFIG_KOBJ)
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "kobjselftest") == 0) {
-        kobj_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "kobjutest") == 0) {
-        kobj_utest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "radioosi") == 0) {
-        radio_osi_test();
-        return;
-#endif
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "zonetest") == 0) {
-        /* The bulk page zone. */
-        extern void zone_selftest(void);
-        zone_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "memselftest") == 0) {
-        /* Libc word loops. */
-        extern void mem_selftest(void);
-        mem_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "fmtselftest") == 0) {
-        /* The printf engine. */
-        extern void fmt_selftest(void);
-        fmt_selftest();
-        return;
-#endif
+    } else {
+        return false;
+    }
+    return true;
+}
+#endif /* CONFIG_BOARD_ESP32C6 */
+
+static bool scmd_peek_poke(const char *cmd_line, const char *arg) {
+    if (!arg) return false;
+    bool is_poke = (cmd_line[1] == 'o');
+    const char *q = arg;
+    unsigned long a = 0, v = 0;
+    bool have_v = false;
+    if (!peek_hex(&q, &a) || (*q && !(have_v = peek_hex(&q, &v))) || *q ||
+        (is_poke && !have_v)) {
+        cprintf("usage: peek ADDR [COUNT] | poke ADDR VALUE   (hex, 0x optional)\n");
+        return true;
+    }
+    if (is_poke) {
+        *(volatile uint32_t *)a = (uint32_t)v;
+        cprintf("%08lx <- %08lx, reads back %08lx\n", a, v, (unsigned long)*(volatile uint32_t *)a);
+    } else {
+        unsigned long n = v ? v : 1;
+        for (unsigned long i = 0; i < n; i++)
+            cprintf("%08lx: %08lx\n", a + 4 * i, (unsigned long)*(volatile uint32_t *)(a + 4 * i));
+    }
+    return true;
+}
+
+static bool scmd_lockcheck(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) cmd_lockcheck(false);
+    else if (strcmp(arg, "pairs") == 0) cmd_lockcheck(true);
+    else return false;
+    return true;
+}
+
 #if defined(LCDTERM_PRESENT)
-    } else if (strncmp(cmd_line, "lcd blank", 9) == 0 && (cmd_line[9] == 0 || cmd_line[9] == ' ')) {
-        /* 47.11: idle blanking, on either panel. `lcd blank 10` is ten
-         * minutes, `lcd blank 30s` thirty seconds, `off` (or 0) never. */
-        const char *p = cmd_line + 9;
+static bool scmd_lcd(const char *cmd_line, const char *arg) {
+    if (arg && strncmp(arg, "blank", 5) == 0 && (arg[5] == 0 || arg[5] == ' ')) {
+        const char *p = arg + 5;
         while (*p == ' ') p++;
         if (*p) {
             uint32_t v = 0;
@@ -7730,639 +7496,33 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         console_blank_counts(&nb, &nw, &ns);
         cprintf("lcd: blanked %lu times, woken %lu (%lu by a panel key, swallowed)\n",
                 (unsigned long)nb, (unsigned long)nw, (unsigned long)ns);
-        return;
-#endif
-#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
-    } else if (strcmp(cmd_line, "emac linktest") == 0) {
-        /* Z3: proves link-down is noticed, not just link-up. */
-        emac_link_updown_test();
-        return;
-    } else if (strcmp(cmd_line, "emac link") == 0) {
-        /* Z3. Negotiates and reports what was agreed. */
-        emac_link_report();
-        return;
-    } else if (strcmp(cmd_line, "emac stats") == 0) {
-        /* Z4. What the netif is actually doing at the register level. */
-        emac_stats_report();
-        return;
-    } else if (strcmp(cmd_line, "emac promisc on") == 0) {
-        emac_set_promiscuous(true);
-        return;
-    } else if (strcmp(cmd_line, "emac promisc off") == 0) {
-        emac_set_promiscuous(false);
-        return;
-    } else if (strncmp(cmd_line, "emac loopback phy", 17) == 0) {
-        emac_loopback_phy((uint32_t)shell_trailing_uint(&cmd_line[17]));
-        return;
-    } else if (strncmp(cmd_line, "emac loopback stress", 20) == 0) {
-        emac_loopback_stress((uint32_t)shell_trailing_uint(&cmd_line[20]));
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "emac loopback") == 0) {
-        /* Z2. Proves the descriptor rings and the cache discipline with no
-         * PHY and no cable in the picture. */
-        emac_loopback_test();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "emac") == 0 || strcmp(cmd_line, "emac scan") == 0) {
-        /* Spelled like `i2c scan` and
-         * for the same reason: a table a human asked for about what is
-         * actually on a bus. */
-        emac_phy_scan();
-        return;
-#if defined(CONFIG_BOARD_ESP32P4)
-    } else if (strcmp(cmd_line, "sdio") == 0 || strncmp(cmd_line, "sdio ", 5) == 0) {
-        cmd_sdio(cmd_line + 4);
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
-    } else if (strcmp(cmd_line, "sdinfo") == 0) {
-        /* `emac scan`'s shape and its
-         * reason: a table a human asked for, re-read from the card and the
-         * controller on every run, so it is a claim rather than a comment.
-         * Probes an empty slot before answering -- a card may have been
-         * inserted since boot. */
-        sdmmc_info_report();
-        return;
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "sdbench", 7) == 0 && strncmp(cmd_line, "sdbench w", 9) != 0) {
-        /* 35.5. The instrument the phase plan's §7 asks for: a rate with a
-         * sample size attached, because a rate without one is not a
-         * measurement. */
-        sdmmc_bench_report((uint32_t)shell_trailing_uint(&cmd_line[7]));
-        return;
-#endif
-#endif
+        return true;
+    }
 #if defined(CONFIG_BOARD_VISIONFIVE2)
-    } else if (strcmp(cmd_line, "pcie scan") == 0) {
-        pcie_cmd_scan();
-        return;
-    } else if (strncmp(cmd_line, "pcie info", 9) == 0) {
-        int port = (int)shell_trailing_uint(&cmd_line[9]);
-        pcie_cmd_info(port);
-        return;
-    } else if (strcmp(cmd_line, "pcie") == 0 || strcmp(cmd_line, "pcie link") == 0) {
-        pcie_cmd_summary();
-        return;
-    } else if (strncmp(cmd_line, "nvme bench", 10) == 0) {
-        uint32_t mb = (uint32_t)shell_trailing_uint(&cmd_line[10]);
-        nvme_cmd_bench(mb);
-        return;
-    } else if (strcmp(cmd_line, "nvme info") == 0 || strcmp(cmd_line, "nvme") == 0) {
-        nvme_cmd_info();
-        return;
-    } else if (strcmp(cmd_line, "usb ports") == 0) {
-        xhci_cmd_ports();
-        return;
-    } else if (strcmp(cmd_line, "usb tree") == 0) {
-        xhci_cmd_tree();
-        return;
-    } else if (strcmp(cmd_line, "usb") == 0) {
-        xhci_cmd_summary();
-        return;
-    } else if (strcmp(cmd_line, "kbd") == 0) {
-        xhci_cmd_kbd();
-        return;
-    } else if (strcmp(cmd_line, "mouse") == 0 || strncmp(cmd_line, "mouse ", 6) == 0) {
-        const char *arg = (cmd_line[5] == ' ') ? cmd_line + 6 : NULL;
-        xhci_cmd_mouse(arg);
-        return;
-    } else if (strcmp(cmd_line, "hdmi edid") == 0) {
-        jh7110_hdmi_cmd_edid();
-        return;
-    } else if (strcmp(cmd_line, "hdmi") == 0 || strcmp(cmd_line, "hdmi status") == 0 || strcmp(cmd_line, "hdmi info") == 0) {
-        jh7110_hdmi_cmd_status();
-        return;
-    } else if (strcmp(cmd_line, "display test") == 0) {
-        jh7110_dc8200_cmd_test();
-        return;
-    } else if (strncmp(cmd_line, "display mode ", 13) == 0 || strncmp(cmd_line, "hdmi mode ", 10) == 0) {
-        const char *m = (cmd_line[0] == 'd') ? cmd_line + 13 : cmd_line + 10;
-        hdmi_resolution_t res;
-        if (strcmp(m, "1080p") == 0 || strcmp(m, "1080p60") == 0) {
-            res = HDMI_RES_1920_1080P_60HZ;
-        } else if (strcmp(m, "720p") == 0 || strcmp(m, "720p60") == 0) {
-            res = HDMI_RES_1280_720P_60HZ;
-        } else if (strcmp(m, "1440p") == 0 || strcmp(m, "1440p60") == 0) {
-            res = HDMI_RES_2560_1440P_60HZ;
-        } else if (strcmp(m, "uwqhd") == 0 || strcmp(m, "3440x1440") == 0 || strcmp(m, "wide") == 0) {
-            res = HDMI_RES_3440_1440P_50HZ;
-        } else if (strcmp(m, "4k") == 0 || strcmp(m, "4k30") == 0 || strcmp(m, "2160p") == 0) {
-            res = HDMI_RES_3840_2160P_30HZ;
-        } else {
-            cprintf("Usage: display mode [720p|1080p|1440p|uwqhd|4k30]\n");
-            return;
-        }
-        if (jh7110_dc8200_set_mode(res) == 0) {
-            cprintf("display: switched to %s\n", jh7110_hdmi_mode_name(res));
-        } else {
-            cprintf("display: mode switch failed\n");
-        }
-        return;
-    } else if (strcmp(cmd_line, "display bench") == 0 || strcmp(cmd_line, "lcd bench") == 0) {
+    (void)cmd_line;
+    if (!arg) {
+        jh7110_dc8200_cmd_status();
+    } else if (strcmp(arg, "bench") == 0) {
         jh7110_dc8200_cmd_bench();
-        return;
-    } else if (strcmp(cmd_line, "display repaint") == 0 || strcmp(cmd_line, "lcd repaint") == 0) {
+    } else if (strcmp(arg, "repaint") == 0) {
         jh7110_dc8200_repaint();
         cprintf("display: screen repainted\n");
-        return;
-    } else if (strcmp(cmd_line, "display") == 0 || strcmp(cmd_line, "display status") == 0 || strcmp(cmd_line, "display info") == 0 || strcmp(cmd_line, "lcd") == 0) {
-        jh7110_dc8200_cmd_status();
-        return;
-#endif
-#if defined(CONFIG_BOARD_ESP32P4)
-    } else if (strcmp(cmd_line, "clicdump") == 0) {
-        cmd_clicdump();
-        return;
-    } else if (strncmp(cmd_line, "cpufreq ", 8) == 0) {
-        /* Measurement tool:
-         * phase's own rule demands: "compare one image at two clocks, never
-         * two builds", because a rebuild moves perft by ~3% (34.3) and that
-         * is the same size as the effects 34.6 is trying to see.
-         *
-         * A diagnostic, not a feature. It changes APB under live drivers --
-         * the EMAC among them -- so anything measured across a call to this
-         * should be re-checked from a clean boot before it is believed. */
-        unsigned want = 0;
-        for (const char *d = &cmd_line[8]; *d >= '0' && *d <= '9'; d++) {
-            want = want * 10u + (unsigned)(*d - '0');
-        }
-        uint32_t got = 0;
-        if (esp32p4_cpu_freq_set(want, &got)) {
-            cprintf("[CLK] CPU now %u MHz (measured %u Hz)\n",
-                    (unsigned)((got + 500000u) / 1000000u), (unsigned)got);
-        } else {
-#if CONFIG_ESP32P4_REV >= 300
-            cprintf("[CLK] refused: cpufreq takes 40, 100, 200 or 400 on this revision\n");
-#else
-            cprintf("[CLK] refused: cpufreq takes 40, 90, 180 or 360 on this revision\n");
-#endif
-        }
-        return;
-    } else if (strcmp(cmd_line, "smpstart") == 0) {
-        /* Explicit rather than a
-         * boot step, for the reason kernel/smp.c gives about RP2350's: a
-         * board that boots is a board that can be reflashed. */
-        esp32p4_core1_probe_report();
-        return;
-    } else if (strcmp(cmd_line, "smpstart join") == 0) {
-        /* 34.10: core 1 into the kernel, via entry.S's secondary path. */
-        if (esp32p4_core1_launch(true)) {
-            cprintf("[SMP] core 1 launched into the kernel; harts online "
-                    "reported below\n");
-        }
-        return;
-    } else if (strcmp(cmd_line, "smpinfo") == 0) {
-        /* Read-only. */
-        esp32p4_smpinfo_report();
-        return;
-    } else if (strcmp(cmd_line, "clocks") == 0) {
-        /* Read-only, and the
-         * instrument every later milestone of that phase is checked with. */
-        esp32p4_clocks_report();
-        return;
-#if defined(CONFIG_PSRAM_BYTES)
-    } else if (strcmp(cmd_line, "psram") == 0 || strncmp(cmd_line, "psram ", 6) == 0) {
-        /* The PSRAM command,
-         * on the P4's driver (drivers/psram_esp32p4.c). */
-        psram_command(cmd_line + 5);
-        return;
-#endif
-#if defined(CONFIG_DSI_LCD_RST_GPIO) || defined(CONFIG_BOARD_TAB5)
-    } else if (strcmp(cmd_line, "lcd") == 0 || strncmp(cmd_line, "lcd ", 4) == 0) {
-        /* The LCD-7B / Tab5 panel. */
-        dsi_lcd_command(cmd_line + 3);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "flashinfo") == 0) {
-        cmd_flashinfo();
-        return;
-    } else if (strcmp(cmd_line, "i2cdiag") == 0) {
-        { extern void i2c_p4_diag(void); i2c_p4_diag(); }
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "flashtest") == 0) {
-        cmd_flashtest();
-        return;
-#endif
-#endif
-#if defined(CONFIG_SDIO_SLAVE)
-    } else if (strcmp(cmd_line, "sdio") == 0) {
-        sdio_slave_report();
-        return;
-    } else if (strncmp(cmd_line, "sdio timing ", 12) == 0) {
-        const char *p = cmd_line + 12;
-        sdio_slave_set_timing(dec_word(&p));
-        sdio_slave_report();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "trapselftest") == 0 ||
-               strcmp(cmd_line, "trapselftest fatal") == 0) {
-        cmd_trapselftest(strcmp(cmd_line, "trapselftest fatal") == 0);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "flashpark") == 0) {
-        /* X7 step 6: exercise the park handshake without turning XIP off.
-         *
-         * The only real flash writer in this tree is the identity store
-         * , and provisioning to test a lock would destroy the
-         * record it writes. What is new here is the handshake -- core 1
-         * noticing the request from sched_yield() and acknowledging from a
-         * .ramfunc spin -- and that is exactly what this measures. The
-         * XIP-off sequence below it is unchanged and already proven on one
-         * core, so the untested combination is narrow and stated rather than
-         * quietly assumed. */
-        uint64_t t0 = time_get_us();
-        bool parked = smp_flash_park_request();
-        uint64_t t1 = time_get_us();
-        smp_flash_park_release();
-        cprintf("  harts online: %u\n", smp_harts_online());
-        cprintf("  park request: %s after %lu us\n",
-                parked ? "acknowledged" : "TIMED OUT", (unsigned long)(t1 - t0));
-        cprintf(parked ? "FLASHPARK_OK\n" : "FLASHPARK_FAIL\n");
-        return;
-    } else if (strcmp(cmd_line, "pinall") == 0) {
-        /* X7 bisect: pin every existing task to hart 0.
-         *
-         * Core 1 joining the scheduler and core 1 *running another task* are
-         * two different claims, and the second is where the board dies. With
-         * everything pinned here, core 1 has only its own idle task to run,
-         * so a survivor says "core 1 in the scheduler is fine, a migrating
-         * task is not" -- and a casualty says the opposite. Neither is
-         * inferable from a run where both are true at once.
-         *
-         * p9srv is the one that matters: it is the only kernel task created
-         * without an affinity (fs/p9_link.c's task_create_sized), so it is
-         * the only thing core 1 can currently steal. */
-        int n = 0;
-        for (uint32_t i = 0; ; i++) {
-            int pid, state; const char *nm;
-            if (!sched_task_info(i, &pid, &state, &nm)) break;
-            if (state == TASK_UNUSED || state == TASK_DEAD) continue;
-            if (task_affinity(pid) < 0 && task_set_affinity(pid, 0) == 0) {
-                cprintf("  pinned #%d '%s' to hart 0\n", pid, nm);
-                n++;
-            }
-        }
-        cprintf("PINALL_DONE %d task(s) newly pinned\n", n);
-        return;
-    } else if (strncmp(cmd_line, "smpstart", 8) == 0 &&
-               (cmd_line[8] == '\0' || cmd_line[8] == ' ')) {
-#if CONFIG_ENABLE_SMP && defined(CONFIG_BOARD_RP2350)
-        /* Bare `smpstart` keeps X3's counter, which is the only program this
-         * path has ever been proven to run on silicon. The default stays the
-         * safe one until the others have earned it. */
-        unsigned mode = CORE1_MODE_PROBE;
-        if (strcmp(cmd_line, "smpstart join") == 0)          mode = CORE1_MODE_JOIN;
-        else if (strcmp(cmd_line, "smpstart locktest") == 0) mode = CORE1_MODE_LOCKTEST;
-        else if (strcmp(cmd_line, "smpstart stage1") == 0)   mode = CORE1_MODE_STAGE1;
-        else if (strcmp(cmd_line, "smpstart stage2") == 0)   mode = CORE1_MODE_STAGE2;
-        else if (strcmp(cmd_line, "smpstart stage3") == 0)   mode = CORE1_MODE_STAGE3;
-        else if (strcmp(cmd_line, "smpstart joinq") == 0)    mode = CORE1_MODE_JOINQ;
-        smp_start_secondary(mode);
-#else
-        cprintf("smpstart: this build has no RP2350 second-core launch "
-                "(needs CONFIG_ENABLE_SMP on an RP2350 target)\n");
-#endif
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "smptest") == 0) {
-        smp_selftest();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "smpload") == 0) {
-        smp_load_cmd(NULL);
-        return;
-    } else if (strncmp(cmd_line, "smpload ", 8) == 0) {
-        smp_load_cmd(&cmd_line[8]);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "randtest") == 0) {
-        random_selftest(4096);
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "randtest ", 9) == 0) {
-        unsigned bits = 0;
-        for (const char *d = &cmd_line[9]; *d >= '0' && *d <= '9'; d++)
-            bits = bits * 10u + (unsigned)(*d - '0');
-        random_selftest(bits);
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "edgecapselftest") == 0) {
-        edgecap_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "timeselftest") == 0) {
-        time_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "disciplineselftest") == 0) {
-        discipline_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "idstoreselftest") == 0) {
-        idstore_selftest();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "identity") == 0) {
-        cmd_identity(NULL);
-        return;
-    } else if (strncmp(cmd_line, "identity ", 9) == 0) {
-        cmd_identity(&cmd_line[9]);
-        return;
-    } else if (strcmp(cmd_line, "peers") == 0) {
-        cmd_peers(NULL);
-        return;
-    } else if (strncmp(cmd_line, "peers ", 6) == 0) {
-        cmd_peers(&cmd_line[6]);
-        return;
-    } else if (strcmp(cmd_line, "wlan") == 0) {
-        cmd_wlan(NULL);
-        return;
-    } else if (strncmp(cmd_line, "wlan ", 5) == 0) {
-        cmd_wlan(&cmd_line[5]);
-        return;
-    } else if (strcmp(cmd_line, "netcfg") == 0) {
-        cmd_netcfg(NULL);
-        return;
-    } else if (strncmp(cmd_line, "netcfg ", 7) == 0) {
-        cmd_netcfg(&cmd_line[7]);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "dcf77selftest") == 0) {
-        dcf77_selftest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "clockuiselftest") == 0) {
-        clock_ui_selftest();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "i2c") == 0 || strcmp(cmd_line, "i2c scan") == 0) {
-        i2c_scan_bus();
-        return;
-    } else if (strncmp(cmd_line, "i2c rd ", 7) == 0) {
-        /* A raw register read on
-         * bus 0, for the parts no driver knows yet. `i2c rd 5d 81 40 4`
-         * writes 0x81 0x40 and reads four bytes back (all hex; the last
-         * number is the count). A scan only says an address ACKs, and that
-         * claim is what 47.2 found the controller could get wrong -- reading
-         * a known register is what tells a part from a phantom. */
-        uint32_t v[34];
-        unsigned n = 0;
-        const char *p = &cmd_line[7];
-        while (*p && n < 34) {
-            while (*p == ' ') p++;
-            if (!*p) break;
-            uint32_t x = 0;
-            bool any = false;
-            for (; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'); p++, any = true)
-                x = x * 16u + (uint32_t)(*p <= '9' ? *p - '0' : *p - 'a' + 10);
-            if (!any || (*p && *p != ' ')) { n = 0; break; }
-            v[n++] = x;
-        }
-        if (n < 2 || v[0] > 0x7f || v[n - 1] == 0 || v[n - 1] > 30) {
-            cprintf("usage: i2c rd ADDR [REG BYTES...] COUNT   (hex, COUNT 1..1e)\n");
-            return;
-        }
-        uint8_t w[32], r[30];
-        unsigned wlen = n - 2, rlen = v[n - 1];
-        for (unsigned i = 0; i < wlen; i++) w[i] = (uint8_t)v[1 + i];
-        if (!i2c_xfer((uint8_t)v[0], w, wlen, r, rlen)) {
-            cprintf("i2c rd: 0x%02x did not answer\n", (unsigned)v[0]);
-            return;
-        }
-        cprintf("0x%02x:", (unsigned)v[0]);
-        for (unsigned i = 0; i < rlen; i++) cprintf(" %02x", (unsigned)r[i]);
-        cprintf("   |");
-        for (unsigned i = 0; i < rlen; i++) cprintf("%c", r[i] >= 32 && r[i] < 127 ? r[i] : '.');
-        cprintf("|\n");
-        return;
-    } else if (strncmp(cmd_line, "i2c scan ", 9) == 0) {
-        const char *p = &cmd_line[9];
-        while (*p == ' ') p++;
-        if (*p >= '0' && *p <= '9') {
-            uint8_t bus = (uint8_t)(*p - '0');
-            i2c_scan_bus_id(bus);
-        } else {
-            cprintf("usage: i2c scan [bus]\n");
-        }
-        return;
-    } else if (strncmp(cmd_line, "i2c wr ", 7) == 0) {
-        uint32_t v[34];
-        unsigned n = 0;
-        const char *p = &cmd_line[7];
-        while (*p && n < 34) {
-            while (*p == ' ') p++;
-            if (!*p) break;
-            uint32_t x = 0;
-            bool any = false;
-            for (; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'); p++, any = true)
-                x = x * 16u + (uint32_t)(*p <= '9' ? *p - '0' : *p - 'a' + 10);
-            if (!any || (*p && *p != ' ')) { n = 0; break; }
-            v[n++] = x;
-        }
-        if (n < 2 || v[0] > 0x7f) {
-            cprintf("usage: i2c wr ADDR BYTE [BYTES...]   (hex)\n");
-            return;
-        }
-        uint8_t w[32];
-        unsigned wlen = n - 1;
-        for (unsigned i = 0; i < wlen; i++) w[i] = (uint8_t)v[1 + i];
-        if (!i2c_xfer((uint8_t)v[0], w, wlen, NULL, 0)) {
-            cprintf("i2c wr: 0x%02x did not answer\n", (unsigned)v[0]);
-            return;
-        }
-        cprintf("i2c wr: wrote %u byte(s) to 0x%02x\n", wlen, (unsigned)v[0]);
-        return;
-    } else if (strcmp(cmd_line, "rtc") == 0) {
-        if (!i2c_rtc_is_detected()) {
-            cprintf("No RTC chip detected\n");
-            return;
-        }
-        const char *model = i2c_rtc_get_model_name();
-        cprintf("RTC Model: %s (at 0x%02x)\n", model, (unsigned)i2c_rtc_get_addr());
-        rtc_chip_type_t type = i2c_rtc_get_type();
-        cprintf("Oscillator status: %s\n",
-                !i2c_rtc_lost_power() ? "running"
-                : type == RTC_TYPE_DS3231 ? "stopped (OSF set)"
-                : type == RTC_TYPE_RX8130 ? "supply dropped (VLF set)"
-                : "halted (CH set)");
-        rtc_time_t tm;
-        if (i2c_rtc_read_time(&tm)) {
-            char isostr[32];
-            time_format_iso(&tm, isostr, sizeof(isostr));
-            cprintf("RTC Time (UTC): %s\n", isostr);
-        } else {
-            cprintf("RTC Time: unreadable (oscillator halted or uninitialized)\n");
-        }
-        int temp_c;
-        if (i2c_rtc_read_temperature_c(&temp_c)) {
-            cprintf("Temperature: %d C\n", temp_c);
-        } else {
-            cprintf("Temperature: %s\n",
-                    (type == RTC_TYPE_DS1307) ? "none (DS1307 has no sensor)"
-                    : (type == RTC_TYPE_RX8130) ? "none (RX8130CE has no sensor)" : "not available");
-        }
-        return;
-    } else if (strcmp(cmd_line, "date") == 0) {
-        /* Local first, because that is what the question means, and UTC
-         * underneath, because that is what the clock actually holds. */
-        rtc_time_t utc, loc;
-        char isostr[32];
-        const char *abbrev = "";
-        time_get_utc(&utc);
-        tz_utc_to_local(&utc, &loc);
-        tz_offset_min(&utc, &abbrev, NULL);
-        time_format_iso(&loc, isostr, sizeof(isostr));
-        cprintf("%s %s\n", isostr, abbrev);
-        time_format_iso(&utc, isostr, sizeof(isostr));
-        cprintf("%s UTC  (TZ=%s)\n", isostr, tz_get());
-        return;
-    } else if (strncmp(cmd_line, "date ", 5) == 0) {
-        const char *arg = &cmd_line[5];
-        while (*arg == ' ') arg++;
-        rtc_time_t tm;
-        if (time_parse_iso(arg, &tm)) {
-            /* Typed by a human, so it is local time. The DS3231 gets UTC --
-             * it is storage, not a display. */
-            rtc_time_t utc;
-            tz_local_to_utc(&tm, &utc);
-            time_set_utc(&utc);
-            i2c_rtc_write_time(&utc);
-            char isostr[32];
-            time_format_iso(&utc, isostr, sizeof(isostr));
-            cprintf("System clock updated: %s local = %s UTC\n", arg, isostr);
-        } else {
-            cprintf("Invalid date format. Expected: YYYY-MM-DD HH:MM:SS\n");
-        }
-        return;
-    } else if (strcmp(cmd_line, "tz") == 0) {
-        rtc_time_t utc;
-        const char *abbrev = "";
-        bool dst = false;
-        time_get_utc(&utc);
-        int off = tz_offset_min(&utc, &abbrev, &dst);
-        cprintf("TZ=%s\n", tz_get());
-        cprintf("  now %s, UTC%c%02d:%02d, %s\n", abbrev,
-                off < 0 ? '-' : '+', (off < 0 ? -off : off) / 60,
-                (off < 0 ? -off : off) % 60,
-                dst ? "summer time" : "standard time");
-        return;
-    } else if (strncmp(cmd_line, "tz ", 3) == 0) {
-        const char *arg = &cmd_line[3];
-        while (*arg == ' ') arg++;
-        if (tz_set(arg)) cprintf("Timezone set: %s\n", tz_get());
-        else cprintf("Not a POSIX TZ rule: '%s' (kept %s).\n"
-                     "Expected e.g. CET-1CEST,M3.5.0,M10.5.0/3 or UTC0\n", arg, tz_get());
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "tzselftest") == 0) {
-        tz_selftest();
-        return;
-#endif
-    } else if (strncmp(cmd_line, "mkfs.vfat ", 10) == 0 || strncmp(cmd_line, "format ", 7) == 0) {
-        /* `mkfs.vfat VOL [LABEL]` or `format VOL [LABEL]`: explicit volume format. */
-        char vol[32] = {0}, label[16] = {0};
-        const char *cmd_name = (cmd_line[0] == 'm') ? "mkfs.vfat" : "format";
-        const char *a = cmd_line + ((cmd_line[0] == 'm') ? 10 : 7);
-        while (*a == ' ') a++;
-        unsigned i = 0;
-        while (*a && *a != ' ' && i < sizeof vol - 1) vol[i++] = *a++;
-        while (*a == ' ') a++;
-        i = 0;
-        while (*a && *a != ' ' && i < sizeof label - 1) label[i++] = *a++;
-        int rc = vfs_format_label(vol, label[0] ? label : NULL);
-        cprintf("%s %s: %s\n", cmd_name, vol, rc == 0 ? "done" : "failed");
-        return;
-    } else if (strcmp(cmd_line, "fsck") == 0 || strncmp(cmd_line, "fsck ", 5) == 0) {
-        const char *a = cmd_line + 4;
-        while (*a == ' ') a++;
-        vfs_fsck(a);
-        return;
-    } else if (strcmp(cmd_line, "df -r") == 0) {
-        /* 38.0: recount free space from the FAT, repairing a stale FSInfo. */
-        vfs_fat_recount();
-        return;
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "sdbench w", 9) == 0) {
-        /* 36.2: before any board's `sdbench`, which would match first. */
-        cmd_fsbench("/sd0", "sdbench", shell_trailing_uint(&cmd_line[9]));
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "fsbench ", 8) == 0) {
-        /* `fsbench <dir> [kb]` (38.6): `sdbench w` on any volume. */
-        const char *a = &cmd_line[8];
-        while (*a == ' ') a++;
-        char dir[40];
-        uint32_t n = 0;
-        while (a[n] && a[n] != ' ' && n + 1 < sizeof(dir)) { dir[n] = a[n]; n++; }
-        dir[n] = '\0';
-        while (n > 1 && dir[n - 1] == '/') dir[--n] = '\0';
-        cmd_fsbench(dir, "fsbench", shell_trailing_uint(a + n));
-        return;
-#endif
-#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_SPISD
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "sdbench", 7) == 0) {
-        spisd_bench_report((uint32_t)shell_trailing_uint(&cmd_line[7]));
-        return;
-#endif
-#endif
-    } else if (strcmp(cmd_line, "lisp") == 0) {
-        lisp_repl();
-        return;
-    } else if (strcmp(cmd_line, "p9serve") == 0) {
-        cmd_p9serve();
-        return;
-#if defined(CONFIG_BOARD_RP2350)
-    } else if (strcmp(cmd_line, "clocks") == 0) {
-        /* Read-only. */
-        rp2350_clocks_report();
-        return;
-    } else if (strcmp(cmd_line, "xipcycle") == 0) {
-        /* Writes nothing -- unlike the P4's
-         * `flashtest` above, which erases and programs a test sector; hence
-         * a different name. */
-        flash_rp2350_selftest();
-        return;
-#if defined(CONFIG_PSRAM_BYTES)
-    } else if (strcmp(cmd_line, "psram") == 0 || strncmp(cmd_line, "psram ", 6) == 0) {
-        psram_command(cmd_line + 5);
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_LCD_PCLK_GPIO)
-    } else if (strcmp(cmd_line, "lcd") == 0) {
+    } else {
+        return false;
+    }
+    return true;
+#elif defined(CONFIG_BOARD_ESP32P4) && (defined(CONFIG_DSI_LCD_RST_GPIO) || defined(CONFIG_BOARD_TAB5))
+    (void)arg;
+    dsi_lcd_command(cmd_line + 3);
+    return true;
+#elif defined(CONFIG_BOARD_RP2350) && defined(CONFIG_LCD_PCLK_GPIO)
+    (void)cmd_line;
+    if (!arg) {
         lcd7_report();
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "lcdtermisotest") == 0) {
-        /* 36.6a: the same claim as st7735isotest and the others, against the
-         * lcdterm domain -- a store into kernel memory must fault, and the
-         * canary must survive. */
-        uintptr_t canary = 0;
-        bool exited_clean = false;
-        bool entered = lcdterm_isolation_test(&canary, &exited_clean);
-        if (!entered) cprintf("[LcdtermIso] probe never reached U-mode: INCONCLUSIVE\n");
-        else if (canary == 0xC0FFEE && exited_clean)
-            cprintf("[LcdtermIso] out-of-domain store faulted, canary intact: LCDTERM_ISOLATION_OK\n");
-        else cprintf("[LcdtermIso] canary 0x%lx, exited %s: LCDTERM_ISOLATION_FAIL\n",
-                     (unsigned long)canary, exited_clean ? "yes" : "no");
-        return;
-#endif
-    } else if (strncmp(cmd_line, "lcd colour ", 11) == 0 || strncmp(cmd_line, "lcd color ", 10) == 0) {
-        /* 36.3. Hex, because RGB565 is read as hex everywhere it is written
-         * down (f800 red, 07e0 green, 001f blue, ffff white). */
-        const char *h = cmd_line + (cmd_line[8] == 'u' ? 11 : 10);   /* "colour" vs "color" */
+        return true;
+    }
+    if (strncmp(arg, "colour ", 7) == 0 || strncmp(arg, "color ", 6) == 0) {
+        const char *h = arg + (arg[4] == 'u' ? 7 : 6);
         uint32_t v = 0;
         for (; *h; h++) {
             char c = *h;
@@ -8373,20 +7533,18 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         }
         lcd7_set_colour((uint16_t)v);
         cprintf("lcd: colour 0x%04x\n", (unsigned)(v & 0xffffu));
-        return;
-    } else if (strcmp(cmd_line, "lcd repaint") == 0) {
+        return true;
+    }
+    if (strcmp(arg, "repaint") == 0) {
         lcdterm_repaint();
+        return true;
+    }
 #if CONFIG_DEV
-    } else if (strcmp(cmd_line, "lcd test text") == 0) {
-        /* 36.5 */
+    if (strcmp(arg, "test text") == 0) {
         if (lcdterm_text_test() != 0) cprintf("lcd test text: panel not running\n");
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "lcd outbench") == 0) {
-        /* 36.6: 20 full lines through the real console path (console_putc,
-         * so whatever the tee is set to), timed on the board itself -- the
-         * host sees nothing with the tee off, so it cannot be the stopwatch. */
+        return true;
+    }
+    if (strcmp(arg, "outbench") == 0) {
         uint64_t t0 = time_get_us();
         console_lock();
         for (int line = 0; line < 20; line++) {
@@ -8398,35 +7556,38 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         uint64_t us = time_get_us() - t0;
         cprintf("lcd outbench: 1980 characters in %lu us = %lu chars/s\n",
                 (unsigned long)us, (unsigned long)(1980ull * 1000000u / (us ? us : 1)));
-        return;
+        return true;
+    }
 #endif
-    } else if (strncmp(cmd_line, "lcd tee", 7) == 0) {
-        const char *m = cmd_line + 7;
+    if (strncmp(arg, "tee", 3) == 0) {
+        const char *m = arg + 3;
         while (*m == ' ') m++;
         const char *uart_holder = dev_wire_owner("uart");
         if (strcmp(m, "uart") == 0 && uart_holder && strcmp(uart_holder, "llp") == 0) {
             cprintf("lcd tee: UART0 is LLP's (the radio on H7) until a reset\n");
-            return;
+            return true;
         }
         if (strcmp(m, "uart") == 0) lcdterm_set_tee(LCD_TEE_UART);
         else if (strcmp(m, "usb") == 0) lcdterm_set_tee(LCD_TEE_USB);
         else if (strcmp(m, "off") == 0) lcdterm_set_tee(LCD_TEE_OFF);
-        else if (*m) { cprintf("lcd tee: uart, usb or off\n"); return; }
+        else if (*m) { cprintf("lcd tee: uart, usb or off\n"); return true; }
         static const char *const names[] = { "uart (UART0 + USB mirror)", "usb (ACM0 only)", "off" };
         cprintf("lcd tee: %s\n", names[lcdterm_tee()]);
-        return;
-    } else if (strncmp(cmd_line, "lcd scroll", 10) == 0) {
-        lcdterm_scroll_test(shell_trailing_uint(&cmd_line[10]));
-        return;
+        return true;
+    }
+    if (strncmp(arg, "scroll", 6) == 0) {
+        lcdterm_scroll_test(shell_trailing_uint(arg + 6));
+        return true;
+    }
 #if CONFIG_DEV
-    } else if (strncmp(cmd_line, "lcd test ", 9) == 0) {
-        /* 36.4: patterns that fail in a way that names the fault. */
-        if (lcd7_test_pattern(cmd_line + 9) != 0)
+    if (strncmp(arg, "test ", 5) == 0) {
+        if (lcd7_test_pattern(arg + 5) != 0)
             cprintf("lcd test: clear, border, ruler, stripes, checker, grid or invert\n");
-        return;
+        return true;
+    }
 #endif
-    } else if (strncmp(cmd_line, "lcd colours ", 12) == 0 || strncmp(cmd_line, "lcd colors ", 11) == 0) {
-        const char *h = cmd_line + (cmd_line[8] == 'u' ? 12 : 11);   /* "colours" vs "colors" */
+    if (strncmp(arg, "colours ", 8) == 0 || strncmp(arg, "colors ", 7) == 0) {
+        const char *h = arg + (arg[4] == 'u' ? 8 : 7);
         uint32_t v[2] = { 0, 0 };
         for (int k = 0; k < 2; k++) {
             while (*h == ' ') h++;
@@ -8439,162 +7600,472 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         }
         lcd7_set_colours((uint16_t)v[0], (uint16_t)v[1]);
         cprintf("lcd: fg 0x%04x bg 0x%04x\n", (unsigned)(v[0] & 0xffffu), (unsigned)(v[1] & 0xffffu));
-        return;
-    } else if (strncmp(cmd_line, "lcd backlight", 13) == 0) {
-        unsigned p = shell_trailing_uint(&cmd_line[13]);
+        return true;
+    }
+    if (strncmp(arg, "backlight", 9) == 0) {
+        unsigned p = shell_trailing_uint(arg + 9);
         lcd7_set_backlight(p);
         cprintf("lcd: backlight %u%%\n", p > 100u ? 100u : p);
-        return;
+        return true;
+    }
+    return false;
+#else
+    (void)cmd_line;
+    return false;
 #endif
-#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_PIOUSB_DP_GPIO)
-    } else if (strcmp(cmd_line, "boardprobe") == 0) {
-        boardprobe();
-        return;
+}
+#endif /* LCDTERM_PRESENT */
+
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_LCD_PCLK_GPIO) && CONFIG_DEV
+static void scmd_lcdtermisotest(void) {
+    uintptr_t canary = 0;
+    bool exited_clean = false;
+    bool entered = lcdterm_isolation_test(&canary, &exited_clean);
+    if (!entered) cprintf("[LcdtermIso] probe never reached U-mode: INCONCLUSIVE\n");
+    else if (canary == 0xC0FFEE && exited_clean)
+        cprintf("[LcdtermIso] out-of-domain store faulted, canary intact: LCDTERM_ISOLATION_OK\n");
+    else cprintf("[LcdtermIso] canary 0x%lx, exited %s: LCDTERM_ISOLATION_FAIL\n",
+                 (unsigned long)canary, exited_clean ? "yes" : "no");
+}
 #endif
-#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_UART1_BASE)
-    } else if (strcmp(cmd_line, "uart1pins") == 0) {
-        uart1_pin_test();
-        return;
+
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+static bool scmd_emac(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg || strcmp(arg, "scan") == 0) {
+        emac_phy_scan();
+    } else if (strcmp(arg, "linktest") == 0) {
+        emac_link_updown_test();
+    } else if (strcmp(arg, "link") == 0) {
+        emac_link_report();
+    } else if (strcmp(arg, "stats") == 0) {
+        emac_stats_report();
+    } else if (strcmp(arg, "promisc on") == 0) {
+        emac_set_promiscuous(true);
+    } else if (strcmp(arg, "promisc off") == 0) {
+        emac_set_promiscuous(false);
+    } else if (strncmp(arg, "loopback phy", 12) == 0) {
+        emac_loopback_phy((uint32_t)shell_trailing_uint(arg + 12));
+    } else if (strncmp(arg, "loopback stress", 15) == 0) {
+        emac_loopback_stress((uint32_t)shell_trailing_uint(arg + 15));
 #if CONFIG_DEV
-    } else if (strncmp(cmd_line, "uart1test", 9) == 0) {
-        unsigned ms = 0;
-        for (const char *d = &cmd_line[9]; ; d++) {
-            if (*d == ' ') continue;
-            if (*d < '0' || *d > '9') break;
-            ms = ms * 10u + (unsigned)(*d - '0');
-        }
-        uart1_wire_test(ms);
-        return;
+    } else if (strcmp(arg, "loopback") == 0) {
+        emac_loopback_test();
 #endif
+    } else {
+        return false;
+    }
+    return true;
+}
 #endif
-    } else if (strcmp(cmd_line, "net") == 0) {
-        cmd_net_status();
-        return;
-    } else if (strcmp(cmd_line, "dhcp") == 0) {
-        dhcp_start();
-        return;
-    } else if (strcmp(cmd_line, "sensor") == 0) {
-        cmd_sensor("");
-        return;
-    } else if (strcmp(cmd_line, "power") == 0 || strncmp(cmd_line, "power ", 6) == 0) {
-        power_cmd(cmd_line + 5);
-        return;
+
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+static bool scmd_pcie(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg || strcmp(arg, "link") == 0) {
+        pcie_cmd_summary();
+    } else if (strcmp(arg, "scan") == 0) {
+        pcie_cmd_scan();
+    } else if (strncmp(arg, "info", 4) == 0) {
+        pcie_cmd_info((int)shell_trailing_uint(arg + 4));
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool scmd_nvme(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg || strcmp(arg, "info") == 0) {
+        nvme_cmd_info();
+    } else if (strncmp(arg, "bench", 5) == 0) {
+        nvme_cmd_bench((uint32_t)shell_trailing_uint(arg + 5));
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static bool scmd_usb_vf2(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) xhci_cmd_summary();
+    else if (strcmp(arg, "ports") == 0) xhci_cmd_ports();
+    else if (strcmp(arg, "tree") == 0) xhci_cmd_tree();
+    else return false;
+    return true;
+}
+
+static bool scmd_display_mode(const char *m) {
+    hdmi_resolution_t res;
+    if (strcmp(m, "1080p") == 0 || strcmp(m, "1080p60") == 0) res = HDMI_RES_1920_1080P_60HZ;
+    else if (strcmp(m, "720p") == 0 || strcmp(m, "720p60") == 0) res = HDMI_RES_1280_720P_60HZ;
+    else if (strcmp(m, "1440p") == 0 || strcmp(m, "1440p60") == 0) res = HDMI_RES_2560_1440P_60HZ;
+    else if (strcmp(m, "uwqhd") == 0 || strcmp(m, "3440x1440") == 0 || strcmp(m, "wide") == 0) res = HDMI_RES_3440_1440P_50HZ;
+    else if (strcmp(m, "4k") == 0 || strcmp(m, "4k30") == 0 || strcmp(m, "2160p") == 0) res = HDMI_RES_3840_2160P_30HZ;
+    else {
+        cprintf("Usage: display mode [720p|1080p|1440p|uwqhd|4k30]\n");
+        return true;
+    }
+    if (jh7110_dc8200_set_mode(res) == 0)
+        cprintf("display: switched to %s\n", jh7110_hdmi_mode_name(res));
+    else
+        cprintf("display: mode switch failed\n");
+    return true;
+}
+
+static bool scmd_hdmi(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg || strcmp(arg, "status") == 0 || strcmp(arg, "info") == 0) jh7110_hdmi_cmd_status();
+    else if (strcmp(arg, "edid") == 0) jh7110_hdmi_cmd_edid();
+    else if (strncmp(arg, "mode ", 5) == 0) return scmd_display_mode(arg + 5);
+    else return false;
+    return true;
+}
+
+static bool scmd_display(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg || strcmp(arg, "status") == 0 || strcmp(arg, "info") == 0) jh7110_dc8200_cmd_status();
+    else if (strcmp(arg, "test") == 0) jh7110_dc8200_cmd_test();
+    else if (strcmp(arg, "bench") == 0) jh7110_dc8200_cmd_bench();
+    else if (strcmp(arg, "repaint") == 0) {
+        jh7110_dc8200_repaint();
+        cprintf("display: screen repainted\n");
+    } else if (strncmp(arg, "mode ", 5) == 0) {
+        return scmd_display_mode(arg + 5);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static void scmd_audio(const char *arg) { extern void audio_cmd(const char *arg); audio_cmd(arg); }
+static void scmd_play(const char *arg)  { extern void play_cmd(const char *arg);  play_cmd(arg); }
+static void scmd_gemm(const char *arg)  { extern void gemm_cmd(const char *arg);  gemm_cmd(arg); }
+#endif /* CONFIG_BOARD_VISIONFIVE2 */
+
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+static void scmd_volume(const char *arg) { extern void volume_cmd(const char *arg); volume_cmd(arg); }
+#endif
+
 #if defined(CONFIG_BOARD_ESP32P4)
 #if CONFIG_DEV
-    } else if (strcmp(cmd_line, "audiotest") == 0 || strncmp(cmd_line, "audiotest ", 10) == 0) {
-        extern void audiotest_cmd(const char *arg);
-        audiotest_cmd(cmd_line + 9);
-        return;
+static void scmd_audiotest(const char *arg) { extern void audiotest_cmd(const char *arg); audiotest_cmd(arg); }
 #endif
-    } else if (strcmp(cmd_line, "volume") == 0 || strncmp(cmd_line, "volume ", 7) == 0) {
-        extern void volume_cmd(const char *arg);
-        volume_cmd(cmd_line + 6);
-        return;
+static void scmd_i2c_p4_diag(void) { extern void i2c_p4_diag(void); i2c_p4_diag(); }
+
+static bool scmd_cpufreq(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) return false;
+    unsigned want = 0;
+    for (const char *d = arg; *d >= '0' && *d <= '9'; d++)
+        want = want * 10u + (unsigned)(*d - '0');
+    uint32_t got = 0;
+    if (esp32p4_cpu_freq_set(want, &got)) {
+        cprintf("[CLK] CPU now %u MHz (measured %u Hz)\n",
+                (unsigned)((got + 500000u) / 1000000u), (unsigned)got);
+    } else {
+#if CONFIG_ESP32P4_REV >= 300
+        cprintf("[CLK] refused: cpufreq takes 40, 100, 200 or 400 on this revision\n");
+#else
+        cprintf("[CLK] refused: cpufreq takes 40, 90, 180 or 360 on this revision\n");
 #endif
-#if defined(CONFIG_BOARD_VISIONFIVE2)
-    } else if (strcmp(cmd_line, "audio") == 0 || strncmp(cmd_line, "audio ", 6) == 0) {
-        extern void audio_cmd(const char *arg);
-        audio_cmd(cmd_line + 5);
-        return;
-    } else if (strcmp(cmd_line, "play") == 0 || strncmp(cmd_line, "play ", 5) == 0) {
-        extern void play_cmd(const char *arg);
-        play_cmd(cmd_line + 4);
-        return;
-    } else if (strcmp(cmd_line, "volume") == 0 || strncmp(cmd_line, "volume ", 7) == 0) {
-        extern void volume_cmd(const char *arg);
-        volume_cmd(cmd_line + 6);
-        return;
-    } else if (strcmp(cmd_line, "gemm") == 0 || strncmp(cmd_line, "gemm ", 5) == 0) {
-        extern void gemm_cmd(const char *arg);
-        gemm_cmd(cmd_line + 4);
-        return;
+    }
+    return true;
+}
+#endif /* CONFIG_BOARD_ESP32P4 */
+
+#if defined(CONFIG_SDIO_SLAVE)
+static bool scmd_sdio_slave(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
+        sdio_slave_report();
+        return true;
+    }
+    if (strncmp(arg, "timing ", 7) == 0) {
+        const char *p = arg + 7;
+        sdio_slave_set_timing(dec_word(&p));
+        sdio_slave_report();
+        return true;
+    }
+    return false;
+}
 #endif
-    } else if (strcmp(cmd_line, "imu") == 0 || strncmp(cmd_line, "imu ", 4) == 0) {
-        imu_cmd(cmd_line + 3);
-        return;
-    } else if (strcmp(cmd_line, "orient") == 0 || strncmp(cmd_line, "orient ", 7) == 0) {
-        orient_cmd(cmd_line + 6);
-        return;
-    } else if (strncmp(cmd_line, "sensor ", 7) == 0) {
-        cmd_sensor(&cmd_line[7]);
-        return;
-    } else if (strcmp(cmd_line, "script") == 0 || strncmp(cmd_line, "script ", 7) == 0) {
-        cmd_script(cmd_line + 6);
-        return;
-    } else if (strcmp(cmd_line, "cardkb") == 0 || strncmp(cmd_line, "cardkb ", 7) == 0) {
-        const char *a = cmd_line + 6;
-        while (*a == ' ') a++;
-        if (strcmp(a, "init") == 0) {
-            cprintf(cardkb2_start() ? "cardkb: keyboard ready\n" : "cardkb: no keyboard answered at 0x5f\n");
-        } else if (strncmp(a, "scope", 5) == 0) {
-            unsigned long secs = 0;
-            for (const char *q = a + 5; *q; q++) if (*q >= '0' && *q <= '9') secs = secs * 10u + (unsigned long)(*q - '0');
-            cardkb2_scope((uint32_t)(secs ? secs : 5u) * 1000u);
-        } else if (strcmp(a, "selftest") == 0) {
-            cardkb2_selftest(true);
-        } else if (*a == '\0') {
-            cardkb2_print_status();
-        } else {
-            cprintf("usage: cardkb [init | scope [secs] | selftest]\n");
+
+static bool scmd_smpstart(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+#if defined(CONFIG_BOARD_ESP32P4)
+    if (!arg) {
+        esp32p4_core1_probe_report();
+        return true;
+    }
+    if (strcmp(arg, "join") == 0) {
+        if (esp32p4_core1_launch(true))
+            cprintf("[SMP] core 1 launched into the kernel; harts online reported below\n");
+        return true;
+    }
+    return false;
+#elif CONFIG_ENABLE_SMP && defined(CONFIG_BOARD_RP2350)
+    unsigned mode = CORE1_MODE_PROBE;
+    if (arg) {
+        if (strcmp(arg, "join") == 0)          mode = CORE1_MODE_JOIN;
+        else if (strcmp(arg, "locktest") == 0) mode = CORE1_MODE_LOCKTEST;
+        else if (strcmp(arg, "stage1") == 0)   mode = CORE1_MODE_STAGE1;
+        else if (strcmp(arg, "stage2") == 0)   mode = CORE1_MODE_STAGE2;
+        else if (strcmp(arg, "stage3") == 0)   mode = CORE1_MODE_STAGE3;
+        else if (strcmp(arg, "joinq") == 0)    mode = CORE1_MODE_JOINQ;
+    }
+    smp_start_secondary(mode);
+    return true;
+#else
+    (void)arg;
+    cprintf("smpstart: this build has no RP2350 second-core launch "
+            "(needs CONFIG_ENABLE_SMP on an RP2350 target)\n");
+    return true;
+#endif
+}
+
+static void scmd_flashpark(void) {
+    uint64_t t0 = time_get_us();
+    bool parked = smp_flash_park_request();
+    uint64_t t1 = time_get_us();
+    smp_flash_park_release();
+    cprintf("  harts online: %u\n", smp_harts_online());
+    cprintf("  park request: %s after %lu us\n",
+            parked ? "acknowledged" : "TIMED OUT", (unsigned long)(t1 - t0));
+    cprintf(parked ? "FLASHPARK_OK\n" : "FLASHPARK_FAIL\n");
+}
+
+static void scmd_pinall(void) {
+    int n = 0;
+    for (uint32_t i = 0; ; i++) {
+        int pid, state; const char *nm;
+        if (!sched_task_info(i, &pid, &state, &nm)) break;
+        if (state == TASK_UNUSED || state == TASK_DEAD) continue;
+        if (task_affinity(pid) < 0 && task_set_affinity(pid, 0) == 0) {
+            cprintf("  pinned #%d '%s' to hart 0\n", pid, nm);
+            n++;
         }
+    }
+    cprintf("PINALL_DONE %d task(s) newly pinned\n", n);
+}
+
+static bool scmd_i2c(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg || strcmp(arg, "scan") == 0) {
+        i2c_scan_bus();
+        return true;
+    }
+    if (strncmp(arg, "rd ", 3) == 0) {
+        uint32_t v[34];
+        unsigned n = 0;
+        const char *p = arg + 3;
+        while (*p && n < 34) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+            uint32_t x = 0;
+            bool any = false;
+            for (; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'); p++, any = true)
+                x = x * 16u + (uint32_t)(*p <= '9' ? *p - '0' : *p - 'a' + 10);
+            if (!any || (*p && *p != ' ')) { n = 0; break; }
+            v[n++] = x;
+        }
+        if (n < 2 || v[0] > 0x7f || v[n - 1] == 0 || v[n - 1] > 30) {
+            cprintf("usage: i2c rd ADDR [REG BYTES...] COUNT   (hex, COUNT 1..1e)\n");
+            return true;
+        }
+        uint8_t w[32], r[30];
+        unsigned wlen = n - 2, rlen = v[n - 1];
+        for (unsigned i = 0; i < wlen; i++) w[i] = (uint8_t)v[1 + i];
+        if (!i2c_xfer((uint8_t)v[0], w, wlen, r, rlen)) {
+            cprintf("i2c rd: 0x%02x did not answer\n", (unsigned)v[0]);
+            return true;
+        }
+        cprintf("0x%02x:", (unsigned)v[0]);
+        for (unsigned i = 0; i < rlen; i++) cprintf(" %02x", (unsigned)r[i]);
+        cprintf("   |");
+        for (unsigned i = 0; i < rlen; i++) cprintf("%c", r[i] >= 32 && r[i] < 127 ? r[i] : '.');
+        cprintf("|\n");
+        return true;
+    }
+    if (strncmp(arg, "scan ", 5) == 0) {
+        const char *p = arg + 5;
+        while (*p == ' ') p++;
+        if (*p >= '0' && *p <= '9') i2c_scan_bus_id((uint8_t)(*p - '0'));
+        else cprintf("usage: i2c scan [bus]\n");
+        return true;
+    }
+    if (strncmp(arg, "wr ", 3) == 0) {
+        uint32_t v[34];
+        unsigned n = 0;
+        const char *p = arg + 3;
+        while (*p && n < 34) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+            uint32_t x = 0;
+            bool any = false;
+            for (; (*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'f'); p++, any = true)
+                x = x * 16u + (uint32_t)(*p <= '9' ? *p - '0' : *p - 'a' + 10);
+            if (!any || (*p && *p != ' ')) { n = 0; break; }
+            v[n++] = x;
+        }
+        if (n < 2 || v[0] > 0x7f) {
+            cprintf("usage: i2c wr ADDR BYTE [BYTES...]   (hex)\n");
+            return true;
+        }
+        uint8_t w[32];
+        unsigned wlen = n - 1;
+        for (unsigned i = 0; i < wlen; i++) w[i] = (uint8_t)v[1 + i];
+        if (!i2c_xfer((uint8_t)v[0], w, wlen, NULL, 0)) {
+            cprintf("i2c wr: 0x%02x did not answer\n", (unsigned)v[0]);
+            return true;
+        }
+        cprintf("i2c wr: wrote %u byte(s) to 0x%02x\n", wlen, (unsigned)v[0]);
+        return true;
+    }
+    return false;
+}
+
+static void scmd_rtc(void) {
+    if (!i2c_rtc_is_detected()) {
+        cprintf("No RTC chip detected\n");
         return;
-    } else if (strcmp(cmd_line, "clcd") == 0 || strncmp(cmd_line, "clcd ", 5) == 0) {
-        cmd_clcd(cmd_line + 4);
-        return;
-    } else if (strcmp(cmd_line, "mqttcfg") == 0) {
-        cmd_mqttcfg(NULL);
-        return;
-    } else if (strncmp(cmd_line, "mqttcfg ", 8) == 0) {
-        cmd_mqttcfg(&cmd_line[8]);
-        return;
-    } else if (strcmp(cmd_line, "mqttd") == 0) {
-        cmd_mqttd("");
-        return;
-    } else if (strncmp(cmd_line, "mqttd ", 6) == 0) {
-        cmd_mqttd(&cmd_line[6]);
-        return;
-    } else if (strcmp(cmd_line, "mqtt") == 0) {
-        cmd_mqtt("");
-        return;
-    } else if (strncmp(cmd_line, "mqtt ", 5) == 0) {
-        cmd_mqtt(&cmd_line[5]);
-        return;
-#if defined(CONFIG_SSH_CLIENT)
-    } else if (strcmp(cmd_line, "ssh") == 0) {
-        cmd_ssh("");
-        return;
-    } else if (strncmp(cmd_line, "ssh ", 4) == 0) {
-        cmd_ssh(&cmd_line[4]);
-        return;
-    } else if (strcmp(cmd_line, "ssh-keygen") == 0) {
-        cmd_ssh_keygen("");
-        return;
-    } else if (strncmp(cmd_line, "ssh-keygen ", 11) == 0) {
-        cmd_ssh_keygen(&cmd_line[11]);
-        return;
+    }
+    const char *model = i2c_rtc_get_model_name();
+    cprintf("RTC Model: %s (at 0x%02x)\n", model, (unsigned)i2c_rtc_get_addr());
+    rtc_chip_type_t type = i2c_rtc_get_type();
+    cprintf("Oscillator status: %s\n",
+            !i2c_rtc_lost_power() ? "running"
+            : type == RTC_TYPE_DS3231 ? "stopped (OSF set)"
+            : type == RTC_TYPE_RX8130 ? "supply dropped (VLF set)"
+            : "halted (CH set)");
+    rtc_time_t tm;
+    if (i2c_rtc_read_time(&tm)) {
+        char isostr[32];
+        time_format_iso(&tm, isostr, sizeof(isostr));
+        cprintf("RTC Time (UTC): %s\n", isostr);
+    } else {
+        cprintf("RTC Time: unreadable (oscillator halted or uninitialized)\n");
+    }
+    int temp_c;
+    if (i2c_rtc_read_temperature_c(&temp_c)) {
+        cprintf("Temperature: %d C\n", temp_c);
+    } else {
+        cprintf("Temperature: %s\n",
+                (type == RTC_TYPE_DS1307) ? "none (DS1307 has no sensor)"
+                : (type == RTC_TYPE_RX8130) ? "none (RX8130CE has no sensor)" : "not available");
+    }
+}
+
+static bool scmd_date(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
+        rtc_time_t utc, loc;
+        char isostr[32];
+        const char *abbrev = "";
+        time_get_utc(&utc);
+        tz_utc_to_local(&utc, &loc);
+        tz_offset_min(&utc, &abbrev, NULL);
+        time_format_iso(&loc, isostr, sizeof(isostr));
+        cprintf("%s %s\n", isostr, abbrev);
+        time_format_iso(&utc, isostr, sizeof(isostr));
+        cprintf("%s UTC  (TZ=%s)\n", isostr, tz_get());
+        return true;
+    }
+    rtc_time_t tm;
+    if (time_parse_iso(arg, &tm)) {
+        rtc_time_t utc;
+        tz_local_to_utc(&tm, &utc);
+        time_set_utc(&utc);
+        i2c_rtc_write_time(&utc);
+        char isostr[32];
+        time_format_iso(&utc, isostr, sizeof(isostr));
+        cprintf("System clock updated: %s local = %s UTC\n", arg, isostr);
+    } else {
+        cprintf("Invalid date format. Expected: YYYY-MM-DD HH:MM:SS\n");
+    }
+    return true;
+}
+
+static bool scmd_tz(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
+        rtc_time_t utc;
+        const char *abbrev = "";
+        bool dst = false;
+        time_get_utc(&utc);
+        int off = tz_offset_min(&utc, &abbrev, &dst);
+        cprintf("TZ=%s\n", tz_get());
+        cprintf("  now %s, UTC%c%02d:%02d, %s\n", abbrev,
+                off < 0 ? '-' : '+', (off < 0 ? -off : off) / 60,
+                (off < 0 ? -off : off) % 60,
+                dst ? "summer time" : "standard time");
+        return true;
+    }
+    if (tz_set(arg)) cprintf("Timezone set: %s\n", tz_get());
+    else cprintf("Not a POSIX TZ rule: '%s' (kept %s).\n"
+                 "Expected e.g. CET-1CEST,M3.5.0,M10.5.0/3 or UTC0\n", arg, tz_get());
+    return true;
+}
+
+static bool scmd_format(const char *cmd_line, const char *arg) {
+    if (!arg) return false;
+    char vol[32] = {0}, label[16] = {0};
+    const char *cmd_name = (cmd_line[0] == 'm') ? "mkfs.vfat" : "format";
+    const char *a = arg;
+    unsigned i = 0;
+    while (*a && *a != ' ' && i < sizeof vol - 1) vol[i++] = *a++;
+    while (*a == ' ') a++;
+    i = 0;
+    while (*a && *a != ' ' && i < sizeof label - 1) label[i++] = *a++;
+    int rc = vfs_format_label(vol, label[0] ? label : NULL);
+    cprintf("%s %s: %s\n", cmd_name, vol, rc == 0 ? "done" : "failed");
+    return true;
+}
+
+static bool scmd_fsck(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    vfs_fsck(arg ? arg : "");
+    return true;
+}
+
+static bool scmd_df(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (arg && strcmp(arg, "-r") == 0) {
+        vfs_fat_recount();
+        return true;
+    }
+    return false; /* bare `df` falls through to Lisp */
+}
+
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_UART1_BASE) && CONFIG_DEV
+static bool scmd_uart1test(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    unsigned ms = 0;
+    for (const char *d = arg ? arg : ""; ; d++) {
+        if (*d == ' ') continue;
+        if (*d < '0' || *d > '9') break;
+        ms = ms * 10u + (unsigned)(*d - '0');
+    }
+    uart1_wire_test(ms);
+    return true;
+}
 #endif
-#if defined(CONFIG_GIT_CLIENT)
-    } else if (strcmp(cmd_line, "git") == 0) {
-        cmd_git("");
-        return;
-    } else if (strncmp(cmd_line, "git ", 4) == 0) {
-        cmd_git(&cmd_line[4]);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "ntp") == 0) {
-        cmd_ntp(NULL);
-        return;
-    } else if (strncmp(cmd_line, "ntp ", 4) == 0) {
-        cmd_ntp(&cmd_line[4]);
-        return;
+
+static bool scmd_net(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
+        cmd_net_status();
+        return true;
+    }
 #if CONFIG_DEV
-    } else if (strncmp(cmd_line, "net txtest", 10) == 0) {
-        cmd_net_txtest(shell_trailing_uint(&cmd_line[10]));
-        return;
+    if (strncmp(arg, "txtest", 6) == 0) {
+        cmd_net_txtest(shell_trailing_uint(arg + 6));
+        return true;
+    }
 #endif
-    } else if (strncmp(cmd_line, "net listen", 10) == 0) {
-        unsigned port = shell_trailing_uint(&cmd_line[10]);
-        const char *rest = &cmd_line[10];
+    if (strncmp(arg, "listen", 6) == 0) {
+        unsigned port = shell_trailing_uint(arg + 6);
+        const char *rest = arg + 6;
         while (*rest == ' ') rest++;
         if (*rest == '0') {
             tcp_unlisten();
@@ -8604,58 +8075,85 @@ static void parse_and_eval_cmd(const char *cmd_line) {
         } else {
             cprintf("net: could not listen\n");
         }
-        return;
+        return true;
+    }
 #if CONFIG_DEV
-    } else if (strncmp(cmd_line, "net echotest", 12) == 0) {
-        cmd_net_echotest(&cmd_line[12]);
-        return;
+    if (strncmp(arg, "echotest", 8) == 0) {
+        cmd_net_echotest(arg + 8);
+        return true;
+    }
 #endif
-    } else if (strncmp(cmd_line, "net udpecho", 11) == 0) {
-        cmd_net_udpecho(shell_trailing_uint(&cmd_line[11]));
-        return;
+    if (strncmp(arg, "udpecho", 7) == 0) {
+        cmd_net_udpecho(shell_trailing_uint(arg + 7));
+        return true;
+    }
 #if CONFIG_DEV
-    } else if (strncmp(cmd_line, "net rxtest", 10) == 0) {
-        cmd_net_rxtest(shell_trailing_uint(&cmd_line[10]));
-        return;
+    if (strncmp(arg, "rxtest", 6) == 0) {
+        cmd_net_rxtest(shell_trailing_uint(arg + 6));
+        return true;
+    }
 #endif
 #if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_ETH_CS_GPIO)
-    } else if (strcmp(cmd_line, "net regs") == 0) {
+    if (strcmp(arg, "regs") == 0) {
         enc28j60_dump_regs();
-        return;
+        return true;
+    }
 #endif
+    return false;
+}
+
+static bool scmd_cardkb(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    const char *a = arg ? arg : "";
+    if (strcmp(a, "init") == 0) {
+        cprintf(cardkb2_start() ? "cardkb: keyboard ready\n" : "cardkb: no keyboard answered at 0x5f\n");
+    } else if (strncmp(a, "scope", 5) == 0) {
+        unsigned long secs = 0;
+        for (const char *q = a + 5; *q; q++)
+            if (*q >= '0' && *q <= '9') secs = secs * 10u + (unsigned long)(*q - '0');
+        cardkb2_scope((uint32_t)(secs ? secs : 5u) * 1000u);
+    } else if (strcmp(a, "selftest") == 0) {
+        cardkb2_selftest(true);
+    } else if (*a == '\0') {
+        cardkb2_print_status();
+    } else {
+        cprintf("usage: cardkb [init | scope [secs] | selftest]\n");
+    }
+    return true;
+}
+
 #if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_WL_CS_GPIO)
-    } else if (strcmp(cmd_line, "wifi trace on") == 0 || strcmp(cmd_line, "wifi trace off") == 0) {
+static bool scmd_wifi(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) return false;
+    if (strcmp(arg, "trace on") == 0 || strcmp(arg, "trace off") == 0) {
         extern bool g_event_trace;
-        g_event_trace = (cmd_line[11] == 'o' && cmd_line[12] == 'n');
+        g_event_trace = (arg[6] == 'o' && arg[7] == 'n');
         cprintf("wifi: event trace %s\n", g_event_trace ? "on" : "off");
-        return;
-    } else if (strcmp(cmd_line, "wifi probe") == 0) {
+        return true;
+    }
+    if (strcmp(arg, "probe") == 0) {
         cprintf(cyw43_gspi_probe() ? "wifi: ready\n" : "wifi: no answer\n");
-        return;
-    } else if (strncmp(cmd_line, "wifi ", 5) == 0 && !cyw43_is_ready() &&
-               strcmp(cmd_line, "wifi probe") != 0) {
-        /* Everything except `wifi probe` needs the firmware running --
-         * the radio does nothing until ~230 KB has been uploaded to it.
-         * Say so once, here, rather than letting each subcommand fail
-         * with a bus-level timeout the reader then has to interpret. */
+        return true;
+    }
+    if (!cyw43_is_ready()) {
         cprintf("wifi: the radio is not up yet -- run `wifi probe` first "
                 "(it resets the chip and uploads its firmware)\n");
-        return;
-    } else if (strcmp(cmd_line, "wifi ap") == 0) {
-        cprintf("wifi ap: %s, %u client%s\n", cyw43_ap_active() ? "up" : "down", (unsigned)cyw43_ap_clients(),
-                cyw43_ap_clients() == 1 ? "" : "s");
-    } else if (strcmp(cmd_line, "wifi ap stop") == 0) {
+        return true;
+    }
+    if (strcmp(arg, "ap") == 0) {
+        cprintf("wifi ap: %s, %u client%s\n", cyw43_ap_active() ? "up" : "down",
+                (unsigned)cyw43_ap_clients(), cyw43_ap_clients() == 1 ? "" : "s");
+    } else if (strcmp(arg, "ap stop") == 0) {
         setup_net_services_stop();
         cyw43_ap_stop();
         cyw43_sta_hold(false);
         dhcp_hold(false);
         cprintf("wifi ap: down\n");
-    } else if (strncmp(cmd_line, "wifi ap start ", 14) == 0) {
-        /* wifi ap start SSID PASSPHRASE [CHANNEL]: by hand, for trying the radio; the setup access point
-         * (kernel/setup_ap.c) is what a node runs on its own. */
+    } else if (strncmp(arg, "ap start ", 9) == 0) {
         char ssid[40], pass[72], chs[8] = "";
-        int n = sscanf_3(cmd_line + 14, ssid, sizeof ssid, pass, sizeof pass, chs, sizeof chs);
-        if (n < 2) { cprintf("usage: wifi ap start SSID PASSPHRASE [CHANNEL]\n"); return; }
+        int n = sscanf_3(arg + 9, ssid, sizeof ssid, pass, sizeof pass, chs, sizeof chs);
+        if (n < 2) { cprintf("usage: wifi ap start SSID PASSPHRASE [CHANNEL]\n"); return true; }
         uint8_t ch = 0;
         for (const char *d = chs; *d >= '0' && *d <= '9'; d++) ch = (uint8_t)(ch * 10u + (uint8_t)(*d - '0'));
         cyw43_sta_hold(true);
@@ -8672,64 +8170,49 @@ static void parse_and_eval_cmd(const char *cmd_line) {
             dhcp_hold(false);
         }
         cprintf(ok ? "wifi ap: up as 192.168.4.1/24\n" : "wifi ap: could not start\n");
-    } else if (strcmp(cmd_line, "wifi leave") == 0) {
+    } else if (strcmp(arg, "leave") == 0) {
         cprintf(cyw43_leave() ? "wifi: left\n" : "wifi: still associated\n");
-        return;
-    } else if (strncmp(cmd_line, "wifi join ", 10) == 0) {
-        /* Explicit form: `wifi join <ssid> <64-hex-psk>`. Takes the
-         * *derived* PSK, never a passphrase -- same rule as the stored
-         * record (I6), so nothing here has to hash and nothing a
-         * passphrase could leak is ever typed. Exists because the
-         * identity store has no RP2350 backend yet (I7), so the stored
-         * form below cannot work on this board.  */
-        const char *a = &cmd_line[10];
+    } else if (strncmp(arg, "join ", 5) == 0) {
+        const char *a = arg + 5;
         while (*a == ' ') a++;
         char ssid[NODE_WLAN_SSID_MAX + 1];
         uint32_t sl = 0;
         while (*a && *a != ' ' && sl < NODE_WLAN_SSID_MAX) ssid[sl++] = *a++;
         ssid[sl] = '\0';
         while (*a == ' ') a++;
-
         uint8_t psk[NODE_WLAN_PSK_LEN];
         uint32_t got = parse_hex_bytes(a, psk, sizeof(psk));
         if (sl == 0 || got != NODE_WLAN_PSK_LEN) {
             cprintf("usage: wifi join <ssid> <64-hex-char psk>\n");
-            return;
+            return true;
         }
         bool ok = cyw43_join_wpa2(ssid, psk);
         memset(psk, 0, sizeof(psk));
         cprintf(ok ? "wifi: joined\n" : "wifi: join failed\n");
-        return;
-    } else if (strcmp(cmd_line, "wifi join") == 0) {
-        /* Credentials come from the identity record (I6): the SSID and a
-         * *derived* PSK. The passphrase was never stored, so there is
-         * nothing here to leak and nothing to prompt for. */
+    } else if (strcmp(arg, "join") == 0) {
         char ssid[NODE_WLAN_SSID_MAX + 1];
         uint8_t psk[NODE_WLAN_PSK_LEN];
         if (!node_wlan_ssid(ssid, sizeof(ssid))) {
             cprintf("wifi: no SSID stored (this board has no identity store). Use: wifi join <ssid> <64-hex psk>\n");
-            return;
+            return true;
         }
         if (!node_wlan_psk(psk)) {
             cprintf("wifi: no PSK stored for \"%s\"\n", ssid);
-            return;
+            return true;
         }
         bool ok = cyw43_join_wpa2(ssid, psk);
         memset(psk, 0, sizeof(psk));
         cprintf(ok ? "wifi: joined\n" : "wifi: join failed\n");
-        return;
-    } else if (strcmp(cmd_line, "wifi drop") == 0) {
+    } else if (strcmp(arg, "drop") == 0) {
         cyw43_link_drop();
         cprintf("wifi: carrier dropped -- the supervisor will rejoin\n");
-        return;
-    } else if (strncmp(cmd_line, "wifi recover", 12) == 0) {
-        unsigned level = shell_trailing_uint(&cmd_line[12]);
+    } else if (strncmp(arg, "recover", 7) == 0) {
+        unsigned level = shell_trailing_uint(arg + 7);
         if (level == 0 || level > 3) level = 1;
         cprintf("wifi: recovery level %u%s\n", level,
                 level == 3 ? " (reset + firmware reload, about a minute)" : "");
         cyw43_link_recover(level);
-        return;
-    } else if (strcmp(cmd_line, "wifi stats") == 0) {
+    } else if (strcmp(arg, "stats") == 0) {
         cprintf("wifi: rx ring high-water %u, %u frames dropped (ring full)\n",
                 cyw43_rx_high_water(), cyw43_rx_overruns());
         cyw43_bus_stats_t b;
@@ -8753,341 +8236,681 @@ static void parse_and_eval_cmd(const char *cmd_line) {
                     (unsigned long)b.chip_tx_good, (unsigned long)b.chip_tx_bad);
         else
             cprintf("chip: packet counters not available\n");
-        return;
-    } else if (strncmp(cmd_line, "wifi led", 8) == 0) {
-        /* The LED is on the wireless chip's own GPIO 0, so this only does
-         * anything once `wifi probe` has the firmware running -- which is
-         * the point: it is the one check that exercises the whole stack,
-         * bus through firmware through ioctl, and reports by lighting up. */
-        const char *arg = &cmd_line[8];
-        while (*arg == ' ') arg++;
-        if (strcmp(arg, "on") == 0) {
+    } else if (strncmp(arg, "led", 3) == 0) {
+        const char *a = arg + 3;
+        while (*a == ' ') a++;
+        if (strcmp(a, "on") == 0) {
             cprintf(cyw43_led_set(true) ? "wifi: led on\n" : "wifi: led failed\n");
-        } else if (strcmp(arg, "off") == 0) {
+        } else if (strcmp(a, "off") == 0) {
             cprintf(cyw43_led_set(false) ? "wifi: led off\n" : "wifi: led failed\n");
         } else {
             for (int i = 0; i < 6; i++) {
                 if (!cyw43_led_set((i & 1) == 0)) {
                     cprintf("wifi: led failed\n");
-                    return;
+                    return true;
                 }
                 time_delay_us(300000);
             }
             cprintf("wifi: blinked\n");
         }
-        return;
-#endif
+    } else {
+        return false;
+    }
+    return true;
+}
+#endif /* RP2350 && WL_CS_GPIO */
+
 #if defined(CONFIG_LLP)
-    } else if (strcmp(cmd_line, "llp") == 0) {
+static bool scmd_llp(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
         llp_node_print_status();
-        return;
-    } else if (strcmp(cmd_line, "llp loop on") == 0 || strcmp(cmd_line, "llp loop off") == 0) {
-        llp_node_set_loop(cmd_line[10] == 'n');
-        return;
+    } else if (strcmp(arg, "loop on") == 0 || strcmp(arg, "loop off") == 0) {
+        llp_node_set_loop(arg[6] == 'n');
 #if CONFIG_DEV
-    } else if (strcmp(cmd_line, "llp bench") == 0 || strncmp(cmd_line, "llp bench ", 10) == 0) {
-        /* llp bench [count [size]], decimal */
-        const char *p = cmd_line + 9;
+    } else if (strcmp(arg, "bench") == 0 || strncmp(arg, "bench ", 6) == 0) {
+        const char *p = arg + 5;
         uint32_t count = dec_word(&p), size = dec_word(&p);
         llp_node_bench(count ? count : 1000u, size ? size : 1514u);
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "llp soak ", 9) == 0) {
-        /* llp soak seconds [size], decimal */
-        const char *p = cmd_line + 8;
+    } else if (strncmp(arg, "soak ", 5) == 0) {
+        const char *p = arg + 4;
         uint32_t secs = dec_word(&p), size = dec_word(&p);
         llp_node_soak(secs ? secs : 600u, size ? size : 1514u);
-        return;
 #endif
-    } else if (strcmp(cmd_line, "llp host") == 0 || strncmp(cmd_line, "llp host ", 9) == 0) {
-        /* llp host [baud]: a rate for a serial channel (the RP2350's UART0) */
-        const char *p = cmd_line + 8;
+    } else if (strcmp(arg, "host") == 0 || strncmp(arg, "host ", 5) == 0) {
+        const char *p = arg + 4;
         uint32_t baud = dec_word(&p);
         if (baud) llp_node_set_uart_baud(baud);
         llp_node_start(LLP_NODE_HOST);
-        return;
-    } else if (strcmp(cmd_line, "llp radio") == 0 || strcmp(cmd_line, "llp modem") == 0) {
+    } else if (strcmp(arg, "radio") == 0 || strcmp(arg, "modem") == 0) {
         llp_node_start(LLP_NODE_RADIO);
-        return;
-    } else if (strcmp(cmd_line, "llp radio uart") == 0 || strncmp(cmd_line, "llp radio uart ", 15) == 0) {
-        /* llp radio uart [baud]: the C6's UART0 (TX/RX) instead of its USB */
-        const char *p = cmd_line + 14;
+    } else if (strcmp(arg, "radio uart") == 0 || strncmp(arg, "radio uart ", 11) == 0) {
+        const char *p = arg + 10;
         uint32_t baud = dec_word(&p);
         llp_node_set_uart_baud(baud ? baud : 115200u);
         llp_node_start(LLP_NODE_RADIO);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "ota") == 0) {
-        cmd_ota(NULL);
-        return;
-    } else if (strcmp(cmd_line, "board") == 0) {
-        cmd_board();
-        return;
-#if defined(CONFIG_TLS_SERVER)
-    } else if (strcmp(cmd_line, "tls") == 0 || strncmp(cmd_line, "tls ", 4) == 0) {
-        cmd_tls(cmd_line[3] ? &cmd_line[4] : NULL);
-        return;
-#endif
-    } else if (strcmp(cmd_line, "httpd") == 0 || strncmp(cmd_line, "httpd ", 6) == 0) {
-        cmd_httpd(cmd_line[5] ? &cmd_line[6] : NULL);
-        return;
-    } else if (strcmp(cmd_line, "setup") == 0 || strncmp(cmd_line, "setup ", 6) == 0) {
-        cmd_setup(cmd_line[5] ? &cmd_line[6] : NULL);
-        return;
-    } else if (strcmp(cmd_line, "otakey") == 0 || strncmp(cmd_line, "otakey ", 7) == 0) {
-        cmd_otakey(cmd_line[6] ? &cmd_line[7] : NULL);
-        return;
-    } else if (strcmp(cmd_line, "p9key") == 0) {
-        cmd_p9key(NULL);
-        return;
-    } else if (strncmp(cmd_line, "p9key ", 6) == 0) {
-        cmd_p9key(&cmd_line[6]);
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "p9authselftest") == 0) {
-        p9_auth_selftest();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "p9auth") == 0) {
-        cmd_p9auth(NULL);
-        return;
-    } else if (strncmp(cmd_line, "p9auth ", 7) == 0) {
-        cmd_p9auth(&cmd_line[7]);
-        return;
-    } else if (strcmp(cmd_line, "p9share") == 0) {
-        cmd_p9share(NULL);
-        return;
-    } else if (strncmp(cmd_line, "p9share ", 8) == 0) {
-        cmd_p9share(&cmd_line[8]);
-        return;
-    } else if (strcmp(cmd_line, "pmpinfo") == 0) {
-        pmp_report();
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "usertest") == 0) {
-        cmd_usertest(-1);
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "usertest ", 9) == 0) {
-        cmd_usertest(shell_hart_arg(&cmd_line[9]));
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "isolationtest") == 0) {
-        cmd_usertest_isolation(-1);
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "isolationtest ", 14) == 0) {
-        cmd_usertest_isolation(shell_hart_arg(&cmd_line[14]));
-        return;
-#endif
-#if defined(CONFIG_BOARD_RP2350)
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "heartbeatisotest") == 0) {
-        cmd_heartbeat_isolation_test();
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_TM1638
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "tm1638isotest") == 0) {
-        cmd_tm1638_isolation_test();
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350)
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "i2cisotest") == 0) {
-        cmd_i2c_isolation_test();
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_ST7735
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "st7735isotest") == 0) {
-        cmd_st7735_isolation_test();
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_SPISD
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "blkisotest") == 0) {
-        cmd_blk_isolation_test();
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350)
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "uartisotest") == 0) {
-        cmd_uart_isolation_test();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "usbisotest") == 0) {
-        cmd_usb_isolation_test();
-        return;
-#endif
-#endif
-#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_PICO_CLOCK_GREEN
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "clockisotest") == 0) {
-        cmd_clock_isolation_test();
-        return;
-#endif
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "deputytest") == 0) {
-        cmd_deputytest(-1);
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strncmp(cmd_line, "deputytest ", 11) == 0) {
-        cmd_deputytest(shell_hart_arg(&cmd_line[11]));
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "chanechotest") == 0) {
-        cmd_chan_echo_test();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "pmpdump") == 0) {
-        pmp_dump();
-        return;
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "preempttest") == 0) {
-        cmd_preempttest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "priotest") == 0) {
-        cmd_priotest();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "priostress") == 0) {
-        cmd_priostress();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "taskdemo") == 0) {
-        cmd_taskdemo();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "sizedtaskdemo") == 0) {
-        cmd_sizedtaskdemo();
-        return;
-#endif
-#if CONFIG_DEV
-    } else if (strcmp(cmd_line, "ballocdemo") == 0) {
-        cmd_ballocdemo();
-        return;
-#endif
-    } else if (strcmp(cmd_line, "uartstats") == 0) {
-        /* Driver task verify: exposes
-         * uart_write_call_count() so a test can confirm console output
-         * generates chan_call() traffic on the order of messages/lines,
-         * not characters -- the property the batching redesign exists to
-         * guarantee. */
-        printk("[UartStats] write_calls=%u irqs=%u rx_wakes=%u\n",
-               uart_write_call_count(), uart_irq_count(), uart_irq_rx_wakes());
-        /* The TX half, split onto its own line so the existing tests' exact
-         * matches on the line above keep working. See uart_irq_tx_arms() in
-         * drivers/include/drivers/uart.h for how to read the three together. */
-        printk("[UartStats] tx_arms=%u tx_wakes=%u tx_seen=%u\n",
-               uart_irq_tx_arms(), uart_irq_tx_wakes(), uart_irq_tx_seen());
-        /* Received bytes the hardware dropped. Its own line for the same
-         * reason the TX half has one: the exact matches above keep working. */
-        printk("[UartStats] rx_overruns=%u\n", uart_rx_overruns());
+    } else {
+        return false;
+    }
+    return true;
+}
+#endif /* CONFIG_LLP */
+
+static void scmd_uartstats(void) {
+    printk("[UartStats] write_calls=%u irqs=%u rx_wakes=%u\n",
+           uart_write_call_count(), uart_irq_count(), uart_irq_rx_wakes());
+    printk("[UartStats] tx_arms=%u tx_wakes=%u tx_seen=%u\n",
+           uart_irq_tx_arms(), uart_irq_tx_wakes(), uart_irq_tx_seen());
+    printk("[UartStats] rx_overruns=%u\n", uart_rx_overruns());
 #if defined(CONFIG_BOARD_ESP32P4) && defined(CONFIG_USBJTAG_BASE)
-        printk("[UartStats] usb_dropped=%u (console bytes no USB host read)\n", uart_usj_dropped());
+    printk("[UartStats] usb_dropped=%u (console bytes no USB host read)\n", uart_usj_dropped());
 #endif
-        return;
-    } else if (strcmp(cmd_line, "blkstats") == 0) {
-        /* Driver task verify: exposes blk_task_call_count() so a test can confirm the sdblk/blk
-         * task is genuinely serving requests (a nonzero, growing count)
-         * rather than every caller silently using the direct-hardware
-         * fallback the whole time.
-         *
-         * Defined by whichever block driver the target builds --
-         * drivers/spisd_rp2350.c, drivers/virtio_blk.c, or (since 35.3)
-         * drivers/sdmmc_esp32p4.c, which is why this used to be absent on
-         * the P4 and no longer is. */
+}
+
+static void scmd_blkstats(void) {
 #if defined(CONFIG_BOARD_ESP32C6)
-        printk("[BlkStats] no block device on this board\n");   /* nothing defines blk_task_call_count() here */
+    printk("[BlkStats] no block device on this board\n");
 #else
-        printk("[BlkStats] calls=%u\n", blk_task_call_count());
+    printk("[BlkStats] calls=%u\n", blk_task_call_count());
 #endif
-        return;
+}
+
 #if defined(CONFIG_BOARD_RP2350)
-    } else if (strncmp(cmd_line, "i2cdiag", 7) == 0) {
-        {
-            extern void i2c_rp2350_diag_bus(uint8_t bus, uint8_t addr, uint8_t reg);
-            unsigned bus = 0, a = 0x76, r = 0xd0;
-            const char *p = cmd_line + 7;
-            while (*p == ' ') p++;
-            unsigned v[3] = { 0, 0, 0 };
-            int n_args = 0;
-            while (*p && n_args < 3) {
-                while (*p == ' ') p++;
-                if (!*p) break;
-                v[n_args] = 0;
-                while (*p && *p != ' ') {
-                    v[n_args] = v[n_args] * 16u + (unsigned)((*p <= '9') ? *p - '0' : (*p | 32) - 'a' + 10);
-                    p++;
-                }
-                n_args++;
-            }
-            if (n_args == 3) {
-                bus = v[0]; a = v[1]; r = v[2];
-            } else if (n_args == 2) {
-                bus = 0; a = v[0]; r = v[1];
-            } else if (n_args == 1) {
-                bus = 0; a = v[0]; r = 0xd0;
-            }
-            i2c_rp2350_diag_bus((uint8_t)bus, (uint8_t)a, (uint8_t)r);
+static bool scmd_i2cdiag_rp2350(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    extern void i2c_rp2350_diag_bus(uint8_t bus, uint8_t addr, uint8_t reg);
+    unsigned bus = 0, a = 0x76, r = 0xd0;
+    const char *p = arg ? arg : "";
+    unsigned v[3] = { 0, 0, 0 };
+    int n_args = 0;
+    while (*p && n_args < 3) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        v[n_args] = 0;
+        while (*p && *p != ' ') {
+            v[n_args] = v[n_args] * 16u + (unsigned)((*p <= '9') ? *p - '0' : (*p | 32) - 'a' + 10);
+            p++;
         }
-        return;
+        n_args++;
+    }
+    if (n_args == 3) { bus = v[0]; a = v[1]; r = v[2]; }
+    else if (n_args == 2) { bus = 0; a = v[0]; r = v[1]; }
+    else if (n_args == 1) { bus = 0; a = v[0]; r = 0xd0; }
+    i2c_rp2350_diag_bus((uint8_t)bus, (uint8_t)a, (uint8_t)r);
+    return true;
+}
 #endif
-    } else if (strcmp(cmd_line, "i2cstats") == 0) {
-        /* Driver task verify: exposes i2c_task_call_count() so a test can confirm the shared
-         * RTC/EEPROM task is genuinely serving requests, same reasoning as
-         * blkstats above. */
-        i2c_fail_counts_t f;
-        i2c_fail_counts(&f);
-        printk("[I2cStats] calls=%u no_turn=%u nack=%u timeout=%u arb_lost=%u incomplete=%u"
-               " last=0x%02x int=0x%08x %u us\n",
-               i2c_task_call_count(), f.no_turn, f.nack, f.timeout, f.arb_lost, f.incomplete,
-               (unsigned)f.last_addr, (unsigned)f.last_int, (unsigned)f.last_us);
-        return;
+
+static void scmd_i2cstats(void) {
+    i2c_fail_counts_t f;
+    i2c_fail_counts(&f);
+    printk("[I2cStats] calls=%u no_turn=%u nack=%u timeout=%u arb_lost=%u incomplete=%u"
+           " last=0x%02x int=0x%08x %u us\n",
+           i2c_task_call_count(), f.no_turn, f.nack, f.timeout, f.arb_lost, f.incomplete,
+           (unsigned)f.last_addr, (unsigned)f.last_int, (unsigned)f.last_us);
+}
+
 #if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_ST7735
-    } else if (strcmp(cmd_line, "st7735stats") == 0) {
-        // Driver task verify: same
-        // reasoning as blkstats/i2cstats above.
-        printk("[St7735Stats] calls=%u\n", st7735_task_call_count());
-        return;
+static void scmd_st7735stats(void) { printk("[St7735Stats] calls=%u\n", st7735_task_call_count()); }
 #endif
 #if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_TM1638
-    } else if (strcmp(cmd_line, "tm1638stats") == 0) {
-        printk("[Tm1638Stats] calls=%u\n", tm1638_task_call_count());
-        return;
+static void scmd_tm1638stats(void) { printk("[Tm1638Stats] calls=%u\n", tm1638_task_call_count()); }
 #endif
 #if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_PICO_CLOCK_GREEN
-    } else if (strcmp(cmd_line, "clockstats") == 0) {
-        printk("[ClockStats] calls=%u\n", pico_clock_green_task_call_count());
-        return;
+static void scmd_clockstats(void)  { printk("[ClockStats] calls=%u\n", pico_clock_green_task_call_count()); }
 #endif
-    } else if (strcmp(cmd_line, "klog") == 0) {
-        cmd_klog(NULL);
-        return;
-    } else if (strncmp(cmd_line, "klog ", 5) == 0) {
-        cmd_klog(&cmd_line[5]);
+
+static void scmd_dhcp(void) { (void)dhcp_start(); }
+static void scmd_smpload(const char *arg) { (void)smp_load_cmd(arg); }
+#if CONFIG_ENABLE_CERES || CONFIG_ENABLE_SCROLLER
+static void scmd_ceres(const char *arg) { (void)ceres_run(arg); }
+#endif
+#if CONFIG_ENABLE_MOONBASE
+static void scmd_moonbase(const char *arg) { (void)moonbase_run(arg); }
+#endif
+#if CONFIG_DEV
+static void scmd_clockuiselftest(void) { (void)clock_ui_selftest(); }
+static void scmd_dcf77selftest(void)   { (void)dcf77_selftest(); }
+static void scmd_hmacselftest(void)    { (void)sha256_selftest(); }
+static void scmd_idstoreselftest(void) { (void)idstore_selftest(); }
+static void scmd_lockselftest(void)    { (void)lock_selftest(); }
+static void scmd_p9authselftest(void)  { (void)p9_auth_selftest(); }
+static void scmd_smptest(void)         { (void)smp_selftest(); }
+static void scmd_tzselftest(void)      { (void)tz_selftest(); }
+#if defined(CONFIG_KOBJ)
+static void scmd_kobjselftest(void)    { (void)kobj_selftest(); }
+static void scmd_kobjutest(void)       { (void)kobj_utest(); }
+static void scmd_radioosi(void)        { (void)radio_osi_test(); }
+#endif
+#endif
+
+/* Sorted in strict ASCII (strcmp) order for O(log N) binary search in Flash .rodata. */
+static const shell_cmd_t k_shell_cmds[] = {
+    SCMD_AR("apps", cmd_apps),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_AR("audio", scmd_audio),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4) && CONFIG_DEV
+    SCMD_AR("audiotest", scmd_audiotest),
+#endif
+#if CONFIG_DEV
+    SCMD_V("ballocdemo", cmd_ballocdemo),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_SPISD && CONFIG_DEV
+    SCMD_V("blkisotest", cmd_blk_isolation_test),
+#endif
+    SCMD_V("blkstats", scmd_blkstats),
+    SCMD_V("board", cmd_board),
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_PIOUSB_DP_GPIO)
+    SCMD_V("boardprobe", boardprobe),
+#endif
+    SCMD_L("canvas", cmd_canvas),
+    SCMD_C("cardkb", scmd_cardkb),
+#if CONFIG_ENABLE_CERES || CONFIG_ENABLE_SCROLLER
+    SCMD_AE("ceres", scmd_ceres),
+#endif
+#if CONFIG_DEV
+    SCMD_V("chanechotest", cmd_chan_echo_test),
+    SCMD_V("chanqtest", scmd_chanqtest),
+#endif
+#if CONFIG_ENABLE_CHESS
+    SCMD_AN("chess", cmd_chess),
+#endif
+    SCMD_AR("clcd", cmd_clcd),
+    SCMD_V("clear", scmd_clear),
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_V("clicdump", cmd_clicdump),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_PICO_CLOCK_GREEN && CONFIG_DEV
+    SCMD_V("clockisotest", cmd_clock_isolation_test),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_V("clocks", esp32p4_clocks_report),
+#elif defined(CONFIG_BOARD_RP2350)
+    SCMD_V("clocks", rp2350_clocks_report),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_PICO_CLOCK_GREEN
+    SCMD_V("clockstats", scmd_clockstats),
+#endif
+#if CONFIG_DEV
+    SCMD_V("clockuiselftest", scmd_clockuiselftest),
+    SCMD_C("closetest", scmd_closetest),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_C("cpufreq", scmd_cpufreq),
+#endif
+#if CONFIG_DEV
+    SCMD_C("cryptotest", scmd_cryptotest),
+#endif
+#if defined(LCDTERM_PRESENT) || CONFIG_DEV
+    SCMD_AR("cursor", cmd_cursor),
+#endif
+    SCMD_C("date", scmd_date),
+#if CONFIG_DEV
+    SCMD_V("dcf77selftest", scmd_dcf77selftest),
+    SCMD_C("deputytest", scmd_deputytest),
+#endif
+    SCMD_C("df", scmd_df),
+    SCMD_V("dhcp", scmd_dhcp),
+#if CONFIG_DEV
+    SCMD_V("disciplineselftest", discipline_selftest),
+#endif
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_C("display", scmd_display),
+#endif
+    SCMD_AN("dmesg", cmd_dmesg),
+    SCMD_C("e", scmd_e),
+    SCMD_AN("ea", cmd_ea),
+    SCMD_AN("echo", cmd_echo),
+#if CONFIG_ENABLE_ED
+    SCMD_AA("ed", ed_main),
+#endif
+#if CONFIG_DEV
+    SCMD_C("edbench", scmd_edbench),
+    SCMD_V("edgecapselftest", edgecap_selftest),
+    SCMD_V("editselftest", scmd_editselftest),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_C("emac", scmd_emac),
+#endif
+#if CONFIG_DEV
+    SCMD_AE("eventtest", cmd_eventtest),
+#endif
+    SCMD_AN("find", cmd_find),
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_V("flashinfo", cmd_flashinfo),
+#endif
+    SCMD_V("flashpark", scmd_flashpark),
+#if defined(CONFIG_BOARD_ESP32P4) && CONFIG_DEV
+    SCMD_V("flashtest", cmd_flashtest),
+#endif
+#if CONFIG_DEV
+    SCMD_V("fmtselftest", scmd_fmtselftest),
+#endif
+    SCMD_C("format", scmd_format),
+#if CONFIG_DEV
+    SCMD_C("fsbench", scmd_fsbench),
+#endif
+    SCMD_C("fsck", scmd_fsck),
+    SCMD_AN("gem", cmd_gem),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_AR("gemm", scmd_gemm),
+#endif
+#if defined(CONFIG_GIT_CLIENT)
+    SCMD_AE("git", cmd_git),
+#endif
+    SCMD_AN("grep", cmd_grep),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_C("hdmi", scmd_hdmi),
+#endif
+    SCMD_AN("head", cmd_head),
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_DEV
+    SCMD_V("heartbeatisotest", cmd_heartbeat_isolation_test),
+#endif
+    SCMD_AN("help", cmd_help),
+    SCMD_AN("history", cmd_history),
+#if CONFIG_DEV
+    SCMD_V("hmacselftest", scmd_hmacselftest),
+#endif
+    SCMD_AA("httpd", cmd_httpd),
+    SCMD_C("i2c", scmd_i2c),
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_V("i2cdiag", scmd_i2c_p4_diag),
+#elif defined(CONFIG_BOARD_RP2350)
+    SCMD_C("i2cdiag", scmd_i2cdiag_rp2350),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_DEV
+    SCMD_V("i2cisotest", cmd_i2c_isolation_test),
+#endif
+    SCMD_V("i2cstats", scmd_i2cstats),
+    SCMD_AR("icons", cmd_icons),
+    SCMD_AA("identity", cmd_identity),
+#if CONFIG_DEV
+    SCMD_V("idstoreselftest", scmd_idstoreselftest),
+#endif
+    SCMD_AR("imu", imu_cmd),
+#if defined(CONFIG_BOARD_ESP32C6)
+    SCMD_V("intrdump", cmd_intrdump),
+#endif
+#if CONFIG_DEV
+    SCMD_C("isolationtest", scmd_isolationtest),
+#endif
+#if defined(USBKBD_HOST_PRESENT)
+    SCMD_C("kbd", scmd_kbd),
+#elif defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_V("kbd", xhci_cmd_kbd),
+#endif
+#if defined(USBKBD_HOST_PRESENT)
+    SCMD_C("kbdlog", scmd_kbdlog),
+#endif
+#if defined(LISPUI_PRESENT)
+    SCMD_AR("key", cmd_key),
+#endif
+#if CONFIG_DEV
+    SCMD_V("keyselftest", scmd_keyselftest),
+#endif
+    SCMD_AA("klog", cmd_klog),
+#if defined(CONFIG_KOBJ) && CONFIG_DEV
+    SCMD_V("kobjselftest", scmd_kobjselftest),
+    SCMD_V("kobjutest", scmd_kobjutest),
+#endif
+    SCMD_AN("launcher", cmd_launcher),
+#if defined(LCDTERM_PRESENT)
+    SCMD_C("lcd", scmd_lcd),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_LCD_PCLK_GPIO) && CONFIG_DEV
+    SCMD_V("lcdtermisotest", scmd_lcdtermisotest),
+#endif
+#if defined(CONFIG_BOARD_ESP32C6)
+    SCMD_C("led", scmd_led),
+#endif
+    SCMD_V("lisp", lisp_repl),
+#if defined(CONFIG_LLP)
+    SCMD_C("llp", scmd_llp),
+#endif
+    SCMD_C("lockcheck", scmd_lockcheck),
+#if CONFIG_DEV
+    SCMD_V("lockselftest", scmd_lockselftest),
+#endif
+    SCMD_C("man", scmd_man),
+    SCMD_AN("md", cmd_md),
+#if CONFIG_DEV
+    SCMD_V("memselftest", scmd_memselftest),
+#endif
+    SCMD_C("mkfs.vfat", scmd_format),
+#if CONFIG_ENABLE_MOONBASE
+    SCMD_AE("moonbase", scmd_moonbase),
+#endif
+    SCMD_AN("more", cmd_more),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_AA("mouse", xhci_cmd_mouse),
+#endif
+    SCMD_AE("mqtt", cmd_mqtt),
+    SCMD_AA("mqttcfg", cmd_mqttcfg),
+    SCMD_AE("mqttd", cmd_mqttd),
+#if defined(LCDTERM_PRESENT) || CONFIG_DEV
+    SCMD_AR("ms", cmd_ms),
+#endif
+    SCMD_C("net", scmd_net),
+    SCMD_AA("netcfg", cmd_netcfg),
+    SCMD_AA("ntp", cmd_ntp),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_C("nvme", scmd_nvme),
+#endif
+    SCMD_AR("open", cmd_open),
+    SCMD_AR("orient", orient_cmd),
+    SCMD_AN("ota", cmd_ota),
+    SCMD_AA("otakey", cmd_otakey),
+    SCMD_AA("p9auth", cmd_p9auth),
+#if CONFIG_DEV
+    SCMD_V("p9authselftest", scmd_p9authselftest),
+#endif
+    SCMD_AA("p9key", cmd_p9key),
+    SCMD_V("p9serve", cmd_p9serve),
+    SCMD_AA("p9share", cmd_p9share),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_C("pcie", scmd_pcie),
+#endif
+    SCMD_C("peek", scmd_peek_poke),
+    SCMD_AA("peers", cmd_peers),
+    SCMD_V("pinall", scmd_pinall),
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_AR("play", scmd_play),
+#endif
+    SCMD_V("pmpdump", pmp_dump),
+    SCMD_V("pmpinfo", pmp_report),
+    SCMD_C("poke", scmd_peek_poke),
+    SCMD_AR("power", power_cmd),
+#if CONFIG_DEV
+    SCMD_V("preempttest", cmd_preempttest),
+    SCMD_V("priostress", cmd_priostress),
+    SCMD_V("priotest", cmd_priotest),
+    SCMD_V("privselftest", privilege_selftest),
+#endif
+#if (defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_RP2350)) && defined(CONFIG_PSRAM_BYTES)
+    SCMD_AR("psram", psram_command),
+#endif
+#if defined(CONFIG_BOARD_ESP32C6)
+    SCMD_C("radio", scmd_radio),
+#endif
+#if defined(CONFIG_KOBJ) && CONFIG_DEV
+    SCMD_V("radioosi", scmd_radioosi),
+#endif
+#if !defined(CONFIG_LCD_PCLK_GPIO)
+    SCMD_C("ramscreen", scmd_ramscreen),
+#endif
+#if CONFIG_DEV
+    SCMD_C("randtest", scmd_randtest),
+#endif
+    SCMD_AN("reader", cmd_reader),
+    SCMD_C("reboot", scmd_reboot),
+    SCMD_L("ribbon", cmd_ribbon),
+#if CONFIG_DEV
+    SCMD_V("ribbonselftest", ribbon_selftest),
+#endif
+    SCMD_V("rtc", scmd_rtc),
+    SCMD_C("screenshot", scmd_screenshot),
+    SCMD_AR("script", cmd_script),
+#if CONFIG_ENABLE_CERES || CONFIG_ENABLE_SCROLLER
+    SCMD_AE("scroller", scmd_ceres),
+#endif
+#if CONFIG_DEV
+    SCMD_C("sdbench", scmd_sdbench),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_V("sdinfo", sdmmc_info_report),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_AR("sdio", cmd_sdio),
+#elif defined(CONFIG_SDIO_SLAVE)
+    SCMD_C("sdio", scmd_sdio_slave),
+#endif
+    SCMD_AE("sensor", cmd_sensor),
+    SCMD_AR("settings", cmd_settings),
+    SCMD_AA("setup", cmd_setup),
+    SCMD_AR("shortcuts", shortcuts_cmd),
+#if CONFIG_DEV
+    SCMD_V("sizedtaskdemo", cmd_sizedtaskdemo),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4)
+    SCMD_V("smpinfo", esp32p4_smpinfo_report),
+#endif
+    SCMD_AA("smpload", scmd_smpload),
+    SCMD_C("smpstart", scmd_smpstart),
+#if CONFIG_DEV
+    SCMD_V("smptest", scmd_smptest),
+#endif
+    SCMD_AN("spartand", cmd_spartand),
+#if defined(CONFIG_SSH_CLIENT)
+    SCMD_AE("ssh", cmd_ssh),
+    SCMD_AE("ssh-keygen", cmd_ssh_keygen),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_ST7735 && CONFIG_DEV
+    SCMD_V("st7735isotest", cmd_st7735_isolation_test),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_ST7735
+    SCMD_V("st7735stats", scmd_st7735stats),
+#endif
+#if CONFIG_DEV
+    SCMD_C("stress", scmd_stress),
+#endif
+    SCMD_V("svc", svc_report),
+    SCMD_AN("tail", cmd_tail),
+#if CONFIG_DEV
+    SCMD_V("taskdemo", cmd_taskdemo),
+#endif
+    SCMD_C("time", scmd_time),
+#if CONFIG_DEV
+    SCMD_V("timeselftest", time_selftest),
+#endif
+#if defined(CONFIG_TLS_SERVER)
+    SCMD_AA("tls", cmd_tls),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_TM1638 && CONFIG_DEV
+    SCMD_V("tm1638isotest", cmd_tm1638_isolation_test),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_ENABLE_TM1638
+    SCMD_V("tm1638stats", scmd_tm1638stats),
+#endif
+#if CONFIG_DEV
+    SCMD_C("trapselftest", scmd_trapselftest),
+#endif
+#if defined(TOUCH_PRESENT)
+    SCMD_AR("ts", touch_command),
+#endif
+    SCMD_C("tz", scmd_tz),
+#if CONFIG_DEV
+    SCMD_V("tzselftest", scmd_tzselftest),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_UART1_BASE)
+    SCMD_V("uart1pins", uart1_pin_test),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_UART1_BASE) && CONFIG_DEV
+    SCMD_C("uart1test", scmd_uart1test),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_DEV
+    SCMD_V("uartisotest", cmd_uart_isolation_test),
+#endif
+    SCMD_V("uartstats", scmd_uartstats),
+#if CONFIG_DEV
+    SCMD_V("uguiselftest", scmd_uguiselftest),
+#endif
+#if defined(LISPUI_PRESENT)
+    SCMD_V("ui", lispui_report),
+#endif
+#if CONFIG_DEV
+    SCMD_V("umodetest", umode_probe_run),
+#endif
+    SCMD_V("uname", cmd_uname),
+#if defined(CONFIG_BOARD_ESP32P4) && defined(CONFIG_USBHOST_DWC2)
+    SCMD_AR("usb", usbhost_command),
+#elif defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_C("usb", scmd_usb_vf2),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && CONFIG_DEV
+    SCMD_V("usbisotest", cmd_usb_isolation_test),
+#endif
+#if CONFIG_DEV
+    SCMD_V("usbkbdselftest", scmd_usbkbdselftest),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_PIOUSB_DP_GPIO)
+    SCMD_C("usbprobe", scmd_usbprobe),
+#endif
+#if CONFIG_DEV
+    SCMD_V("usbselftest", scmd_usbselftest),
+    SCMD_C("usertest", scmd_usertest),
+    SCMD_AR("uxbench", uxbench_cmd),
+    SCMD_AR("viewtest", viewtest_cmd),
+#endif
+#if defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+    SCMD_AR("volume", scmd_volume),
+#endif
+    SCMD_L("vterm", cmd_vterm),
+#if CONFIG_DEV
+    SCMD_V("vtermselftest", scmd_vtermselftest),
+    SCMD_V("vtselftest", scmd_vtselftest),
+#endif
+    SCMD_AN("wc", cmd_wc),
+#if defined(CONFIG_BOARD_ESP32C6)
+    SCMD_C("wdt", scmd_wdt),
+#endif
+#if defined(CONFIG_BOARD_RP2350) && defined(CONFIG_WL_CS_GPIO)
+    SCMD_C("wifi", scmd_wifi),
+#endif
+    SCMD_AA("wlan", cmd_wlan),
+    SCMD_AN("writer", cmd_writer),
+#if defined(CONFIG_BOARD_RP2350)
+    SCMD_V("xipcycle", flash_rp2350_selftest),
+#endif
+#if CONFIG_DEV
+    SCMD_V("zonetest", scmd_zonetest),
+#endif
+};
+
+#define N_SHELL_CMDS (sizeof(k_shell_cmds) / sizeof(k_shell_cmds[0]))
+
+static void shell_cmd_check(void) {
+#if CONFIG_DEV
+    for (size_t i = 1; i < N_SHELL_CMDS; i++) {
+        if (strcmp(k_shell_cmds[i - 1].name, k_shell_cmds[i].name) >= 0) {
+            printk("[Shell BUG] k_shell_cmds out of order: %s >= %s\n",
+                   k_shell_cmds[i - 1].name, k_shell_cmds[i].name);
+        }
+    }
+#endif
+}
+
+static int shell_cmd_cmp(const char *name, const char *tok, size_t tok_len) {
+    for (size_t i = 0; i < tok_len; i++) {
+        unsigned char c1 = (unsigned char)name[i];
+        unsigned char c2 = (unsigned char)tok[i];
+        if (c1 == 0) return -1;
+        if (c1 != c2) return (int)c1 - (int)c2;
+    }
+    return name[tok_len] == '\0' ? 0 : 1;
+}
+
+static const shell_cmd_t *shell_cmd_find(const char *tok, size_t tok_len) {
+    size_t lo = 0, hi = N_SHELL_CMDS;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        int c = shell_cmd_cmp(k_shell_cmds[mid].name, tok, tok_len);
+        if (c == 0) return &k_shell_cmds[mid];
+        if (c > 0) hi = mid;
+        else lo = mid + 1;
+    }
+    return NULL;
+}
+
+static void parse_and_eval_cmd(const char *cmd_line) {
+    while (*cmd_line == ' ' || *cmd_line == '\t') cmd_line++;
+    if (*cmd_line == '\0') return;
+
+    if (!g_pipe_in && cmd_line[0] != '(' && has_unquoted_seq(cmd_line)) {
+        execute_command_sequence(cmd_line);
         return;
     }
 
+    if (!g_pipe_in && cmd_line[0] != '(' && has_unquoted_pipe(cmd_line)) {
+        execute_pipeline(cmd_line);
+        return;
+    }
+
+    g_shell_last_status = 0;
+
+    if (privileged_cmd_refused(cmd_line)) {
+        g_shell_last_status = 1;
+        return;
+    }
+
+    if (cmd_line[0] == '!' && cmd_line[1] >= '1' && cmd_line[1] <= '9') {
+        int idx = 0;
+        const char *p = cmd_line + 1;
+        while (*p >= '0' && *p <= '9') {
+            idx = idx * 10 + (*p++ - '0');
+        }
+        idx--;
+        const char *item = line_editor_history_get(idx);
+        if (item && item[0] != '!') {
+            cprintf("%s\n", item);
+            line_editor_add_history(item);
+            parse_and_eval_cmd(item);
+        } else {
+            cprintf("history: event not found: %s\n", cmd_line);
+        }
+        return;
+    }
+    if (strcmp(cmd_line, "!!") == 0) {
+        int count = line_editor_history_count();
+        for (int i = count - 1; i >= 0; i--) {
+            const char *item = line_editor_history_get(i);
+            if (item && item[0] != '!') {
+                cprintf("%s\n", item);
+                line_editor_add_history(item);
+                parse_and_eval_cmd(item);
+                return;
+            }
+        }
+        cprintf("history: no previous command\n");
+        return;
+    }
+
+    const char *sp = cmd_line;
+    while (*sp && *sp != ' ') sp++;
+    size_t tok_len = (size_t)(sp - cmd_line);
+    const char *arg_after = (*sp == ' ') ? sp + 1 : NULL;
+    const char *arg_trim = arg_after;
+    if (arg_trim) {
+        while (*arg_trim == ' ') arg_trim++;
+        if (*arg_trim == '\0') arg_trim = NULL;
+    }
+
+    const shell_cmd_t *sc = shell_cmd_find(cmd_line, tok_len);
+    if (sc) {
+        switch (sc->kind) {
+        case SCMD_CUSTOM:
+            if (sc->u.custom(cmd_line, arg_trim)) return;
+            break;
+        case SCMD_VOID:
+            if (!arg_after) { sc->u.fn0(); return; }
+            break;
+        case SCMD_ARG_NULL:
+            sc->u.fn1(arg_trim);
+            return;
+        case SCMD_ARG_RAW:
+            sc->u.fn1(sp);
+            return;
+        case SCMD_ARG_EMPTY:
+            sc->u.fn1(arg_after ? arg_after : "");
+            return;
+        case SCMD_ARG_AFTER:
+            sc->u.fn1(arg_after);
+            return;
+        case SCMD_LINE:
+            sc->u.fn1(cmd_line);
+            return;
+        }
+    }
 
     /* Direct S-Expression evaluation if line starts with '(' */
     if (*cmd_line == '(') {

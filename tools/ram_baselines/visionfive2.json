@@ -6,7 +6,7 @@
   "heap_pages": 63267,
   "per_file": {
     "(no line info: .data)": 15,
-    "(no line info: .rodata)": 17159,
+    "(no line info: .rodata)": 17151,
     "arch/riscv/common/elf.c": 1852,
     "arch/riscv/common/mem_domain.c": 20,
     "arch/riscv/common/trap.c": 15,
@@ -142,7 +142,7 @@
     "kernel/settings.c": 485,
     "kernel/sha256.c": 273,
     "kernel/sha512.c": 640,
-    "kernel/shell.c": 3641,
+    "kernel/shell.c": 7433,
     "kernel/smp.c": 100,
     "kernel/status_led.c": 8,
     "kernel/stress.c": 914,
@@ -230,7 +230,7 @@
   },
   "per_subsystem": {
     "(no line info: .data)": 15,
-    "(no line info: .rodata)": 17159,
+    "(no line info: .rodata)": 17151,
     "9p": 65775,
     "agent": 3501,
     "app:cc": 598,
@@ -256,11 +256,11 @@
     "radio": 3464,
     "selftest": 10607,
     "sensors": 21922,
-    "shell": 14885,
+    "shell": 18677,
     "storage": 6873,
     "usb": 902,
     "vfs": 5255
   },
-  "ram_code": 1005802,
-  "total": 8894410
+  "ram_code": 994212,
+  "total": 8886604
 }
