@@ -9,6 +9,7 @@
  */
 
 #include "drivers/reader_view.h"
+#include "drivers/ui_fs.h"
 #include "drivers/view.h"
 #include <stddef.h>
 
@@ -328,18 +329,6 @@ static bool resolve_doc_path(const char *topic, char *out_path, size_t out_sz) {
 }
 
 #if READER_EPUB_SUPPORT
-static bool has_epub_ext(const char *p) {
-    if (!p) return false;
-    size_t n = strlen(p);
-    if (n < 5) return false;
-    const char *e = p + n - 5;
-    return (e[0] == '.' &&
-            (e[1] == 'e' || e[1] == 'E') &&
-            (e[2] == 'p' || e[2] == 'P') &&
-            (e[3] == 'u' || e[3] == 'U') &&
-            (e[4] == 'b' || e[4] == 'B'));
-}
-
 static int epub_vfs_read_cb(void *ctx, uint32_t off, void *dst, uint32_t len) {
     int fd = *(int *)ctx;
     uint8_t *out = (uint8_t *)dst;
@@ -651,7 +640,7 @@ static bool reader_open_internal(uint8_t rid, const char *resource, bool push_hi
     r->active = true;
 
 #if READER_EPUB_SUPPORT
-    if (has_epub_ext(resolved)) {
+    if (ui_ci_ends_with(resolved, ".epub")) {
         (void)reader_open_epub(r, resolved);
     }
 #endif
@@ -1275,18 +1264,6 @@ static void reader_open_sidebar_focused(uint8_t rid) {
     reader_update_instance(rid);
 }
 
-static bool reader_name_is_epub(const char *name) {
-    if (!name) return false;
-    size_t n = strlen(name);
-    if (n < 5u) return false;
-    const char *e = name + n - 5u;
-    return (e[0] == '.') &&
-           (e[1] == 'e' || e[1] == 'E') &&
-           (e[2] == 'p' || e[2] == 'P') &&
-           (e[3] == 'u' || e[3] == 'U') &&
-           (e[4] == 'b' || e[4] == 'B');
-}
-
 static void reader_draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
                                      ugui_rect_t row, int index, void *user) {
     reader_state_t *r = (reader_state_t *)user;
@@ -1297,7 +1274,7 @@ static void reader_draw_vault_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
     uint8_t icon_kind = UGUI_TREE_ICON_DOC;
     if (e->is_dir) {
         icon_kind = e->expanded ? UGUI_TREE_ICON_FOLDER_OPEN : UGUI_TREE_ICON_FOLDER;
-    } else if (reader_name_is_epub(e->name)) {
+    } else if (ui_ci_ends_with(e->name, ".epub")) {
         icon_kind = UGUI_TREE_ICON_BOOK;
     }
 

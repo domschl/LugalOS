@@ -4,6 +4,7 @@
  */
 
 #include "drivers/file_dialog.h"
+#include "drivers/ui_fs.h"
 #include "fs/vfs.h"
 #include "kernel/keyseq.h"
 #include "kernel/palloc.h"
@@ -32,69 +33,6 @@ enum {
     FD_ID_PRIMARY  = 10,
 };
 
-static char fd_lower(char c) {
-    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-}
-
-static int fd_ci_strcmp(const char *a, const char *b) {
-    while (*a && *b) {
-        char ca = fd_lower(*a);
-        char cb = fd_lower(*b);
-        if (ca != cb) return (int)(unsigned char)ca - (int)(unsigned char)cb;
-        a++;
-        b++;
-    }
-    return (int)(unsigned char)fd_lower(*a) - (int)(unsigned char)fd_lower(*b);
-}
-
-static bool fd_ends_with_ci(const char *name, const char *ext, size_t ext_len) {
-    size_t nlen = strlen(name);
-    if (nlen < ext_len) return false;
-    const char *tail = name + nlen - ext_len;
-    for (size_t i = 0; i < ext_len; i++) {
-        if (fd_lower(tail[i]) != fd_lower(ext[i])) return false;
-    }
-    return true;
-}
-
-static bool fd_matches_filter(const char *name, const char *filter) {
-    if (!filter || !filter[0]) return true;
-    const char *p = filter;
-    while (*p) {
-        while (*p == ';') p++;
-        if (!*p) break;
-        const char *e = p;
-        while (*e && *e != ';') e++;
-        if (fd_ends_with_ci(name, p, (size_t)(e - p))) return true;
-        p = e;
-    }
-    return false;
-}
-
-static bool fd_is_epub(const char *name) {
-    return fd_ends_with_ci(name, ".epub", 5u);
-}
-
-static void fd_join_path(const char *dir, const char *name, char *out, size_t cap) {
-    if (!dir || !dir[0] || strcmp(dir, ".") == 0) {
-        ksnprintf(out, cap, "%s", name);
-        return;
-    }
-    size_t dlen = strlen(dir);
-    if (dir[dlen - 1] == '/') {
-        ksnprintf(out, cap, "%s%s", dir, name);
-    } else {
-        ksnprintf(out, cap, "%s/%s", dir, name);
-    }
-}
-
-static void fd_normalize_dir(char *dir) {
-    size_t n = strlen(dir);
-    while (n > 1 && dir[n - 1] == '/') {
-        dir[--n] = '\0';
-    }
-}
-
 static bool fd_can_go_up(const char *dir) {
     if (!dir || !dir[0] || strcmp(dir, "/") == 0 || strcmp(dir, ".") == 0) return false;
     for (const char *p = dir; *p; p++) {
@@ -105,22 +43,6 @@ static bool fd_can_go_up(const char *dir) {
 #else
     return false;
 #endif
-}
-
-static void fd_parent_dir(const char *dir, char *out, size_t cap) {
-    ksnprintf(out, cap, "%s", dir);
-    fd_normalize_dir(out);
-    char *sl = NULL;
-    for (char *p = out; *p; p++) {
-        if (*p == '/') sl = p;
-    }
-    if (!sl) {
-        ksnprintf(out, cap, ".");
-    } else if (sl == out) {
-        out[1] = '\0';
-    } else {
-        *sl = '\0';
-    }
 }
 
 static void fd_scan_dir(file_dialog_t *fd) {
@@ -143,7 +65,7 @@ static void fd_scan_dir(file_dialog_t *fd) {
         if (name[0] == '.') continue;
         if (!st.is_dir) {
             if (fd->mode == FDIALOG_OPEN_DIR) continue;
-            if (!fd_matches_filter(name, fd->ext_filter)) continue;
+            if (!ui_ext_matches_filter(name, fd->ext_filter)) continue;
         }
         if (fd->entry_count >= fd->entry_cap) break;
         file_dialog_entry_t *e = &fd->entries[fd->entry_count++];
@@ -162,7 +84,7 @@ static void fd_scan_dir(file_dialog_t *fd) {
             if (tmp.is_dir != prev->is_dir) {
                 before = tmp.is_dir > prev->is_dir;
             } else {
-                before = fd_ci_strcmp(tmp.name, prev->name) < 0;
+                before = ui_ci_strcmp(tmp.name, prev->name) < 0;
             }
             if (!before) break;
             fd->entries[j] = fd->entries[j - 1];
@@ -244,7 +166,7 @@ void file_dialog_open(file_dialog_t *fd, file_dialog_mode_t mode,
         int nv = fd_list_volumes(vols, 4);
         ksnprintf(fd->cur_dir, sizeof(fd->cur_dir), "%s", nv > 0 ? vols[0] : ".");
     }
-    fd_normalize_dir(fd->cur_dir);
+    ui_path_strip_trailing_slashes(fd->cur_dir);
 
     /* Ensure start_dir exists; fall back to first mounted volume if not. */
     vfs_stat_t st;
@@ -303,7 +225,7 @@ static void fd_draw_row_cb(const ugui_surface_t *s, ugui_ctx_t *ctx,
         .is_dir = e->is_dir,
         .expanded = 0,
         .icon_kind = e->is_dir ? UGUI_TREE_ICON_FOLDER :
-                     fd_is_epub(e->name) ? UGUI_TREE_ICON_BOOK : UGUI_TREE_ICON_DOC,
+                     ui_ci_ends_with(e->name, ".epub") ? UGUI_TREE_ICON_BOOK : UGUI_TREE_ICON_DOC,
         .is_last = 1,
         .anc_mask = 0,
     };
@@ -502,9 +424,9 @@ void file_dialog_draw(file_dialog_t *fd, const ugui_surface_t *s,
 
 static file_dialog_res_t fd_enter_dir(file_dialog_t *fd, const char *name) {
     char next[256];
-    fd_join_path(fd->cur_dir, name, next, sizeof(next));
+    (void)ui_path_join(next, sizeof(next), fd->cur_dir, name);
     ksnprintf(fd->cur_dir, sizeof(fd->cur_dir), "%s", next);
-    fd_normalize_dir(fd->cur_dir);
+    ui_path_strip_trailing_slashes(fd->cur_dir);
     fd_scan_dir(fd);
     return FDIALOG_REDRAW;
 }
@@ -512,7 +434,7 @@ static file_dialog_res_t fd_enter_dir(file_dialog_t *fd, const char *name) {
 static file_dialog_res_t fd_go_up(file_dialog_t *fd) {
     if (!fd_can_go_up(fd->cur_dir)) return FDIALOG_NONE;
     char parent[256];
-    fd_parent_dir(fd->cur_dir, parent, sizeof(parent));
+    ui_path_parent(fd->cur_dir, parent, sizeof(parent));
     ksnprintf(fd->cur_dir, sizeof(fd->cur_dir), "%s", parent);
     fd_scan_dir(fd);
     return FDIALOG_REDRAW;
@@ -524,7 +446,7 @@ static file_dialog_res_t fd_commit_save(file_dialog_t *fd, bool force_overwrite)
         return FDIALOG_REDRAW;
     }
     char target[384];
-    fd_join_path(fd->cur_dir, fd->name_buf, target, sizeof(target));
+    (void)ui_path_join(target, sizeof(target), fd->cur_dir, fd->name_buf);
     if (!force_overwrite) {
         vfs_stat_t st;
         if (vfs_stat(target, &st) >= 0) {
@@ -548,7 +470,7 @@ static file_dialog_res_t fd_commit_mkdir(file_dialog_t *fd) {
         return FDIALOG_REDRAW;
     }
     char target[384];
-    fd_join_path(fd->cur_dir, fd->mkdir_buf, target, sizeof(target));
+    (void)ui_path_join(target, sizeof(target), fd->cur_dir, fd->mkdir_buf);
     if (vfs_mkdir(target) < 0) {
         ksnprintf(fd->status, sizeof(fd->status), "Mkdir failed");
         return FDIALOG_REDRAW;
@@ -577,8 +499,8 @@ static file_dialog_res_t fd_activate_primary(file_dialog_t *fd) {
     }
     if (fd->mode == FDIALOG_OPEN_DIR) {
         if (fd->sel >= 0 && (uint32_t)fd->sel < fd->entry_count && fd->entries[fd->sel].is_dir) {
-            fd_join_path(fd->cur_dir, fd->entries[fd->sel].name,
-                         fd->result_path, sizeof(fd->result_path));
+            (void)ui_path_join(fd->result_path, sizeof(fd->result_path),
+                               fd->cur_dir, fd->entries[fd->sel].name);
         } else {
             ksnprintf(fd->result_path, sizeof(fd->result_path), "%s", fd->cur_dir);
         }
@@ -592,7 +514,7 @@ static file_dialog_res_t fd_activate_primary(file_dialog_t *fd) {
         if (e->is_dir) {
             return fd_enter_dir(fd, e->name);
         }
-        fd_join_path(fd->cur_dir, e->name, fd->result_path, sizeof(fd->result_path));
+        (void)ui_path_join(fd->result_path, sizeof(fd->result_path), fd->cur_dir, e->name);
         fd->result_is_dir = false;
         file_dialog_close(fd);
         return FDIALOG_CONFIRMED;
@@ -602,8 +524,8 @@ static file_dialog_res_t fd_activate_primary(file_dialog_t *fd) {
 
 static file_dialog_res_t fd_activate_open_cur_dir(file_dialog_t *fd) {
     if (fd->sel >= 0 && (uint32_t)fd->sel < fd->entry_count && fd->entries[fd->sel].is_dir) {
-        fd_join_path(fd->cur_dir, fd->entries[fd->sel].name,
-                     fd->result_path, sizeof(fd->result_path));
+        (void)ui_path_join(fd->result_path, sizeof(fd->result_path),
+                           fd->cur_dir, fd->entries[fd->sel].name);
     } else {
         ksnprintf(fd->result_path, sizeof(fd->result_path), "%s", fd->cur_dir);
     }
@@ -718,11 +640,11 @@ file_dialog_res_t file_dialog_key(file_dialog_t *fd, uint32_t key, uint8_t mods)
 
     if (!fd->focus_name && !(mods & (KMOD_CTRL | KMOD_ALT | KMOD_SUPER)) && n > 0 &&
         ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z') || (key >= '0' && key <= '9'))) {
-        char want = fd_lower((char)key);
+        char want = ui_ascii_lower((char)key);
         int start = fd->sel >= 0 ? fd->sel : 0;
         for (int off = 1; off <= n; off++) {
             int idx = (start + off) % n;
-            if (fd_lower(fd->entries[idx].name[0]) == want) {
+            if (ui_ascii_lower(fd->entries[idx].name[0]) == want) {
                 fd->sel = idx;
                 fd_reveal_sel(fd);
                 return FDIALOG_REDRAW;

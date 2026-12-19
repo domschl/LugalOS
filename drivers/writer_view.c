@@ -8,6 +8,7 @@
 
 #include "drivers/writer_view.h"
 #include "drivers/writer_vault.h"
+#include "drivers/ui_fs.h"
 #include "drivers/file_dialog.h"
 #include "drivers/lcdterm.h"
 #include "drivers/md_render.h"
@@ -161,20 +162,8 @@ static struct {
     int                size;
 } s_wm BULK_BSS;
 
-static const char *find_last_slash(const char *s) {
-    const char *last = NULL;
-    for (; s && *s; s++) {
-        if (*s == '/') last = s;
-    }
-    return last;
-}
-
 static char *find_last_slash_mut(char *s) {
-    char *last = NULL;
-    for (; s && *s; s++) {
-        if (*s == '/') last = s;
-    }
-    return last;
+    return (char *)ui_path_last_slash(s);
 }
 
 static void writer_metrics(void) {
@@ -951,7 +940,7 @@ static void load_note_into_state(writer_state_t *ws, const char *path, bool reco
         if (!writer_doc_load_file(&ws->doc, path)) {
             writer_doc_load_mem(&ws->doc, "", 0);
         }
-        const char *slash = find_last_slash(path);
+        const char *slash = ui_path_last_slash(path);
         const char *name = slash ? slash + 1 : path;
         ksnprintf(ws->title, sizeof(ws->title), "%s", name);
         if (record_hist) push_history(ws, path);
@@ -1002,7 +991,7 @@ static void writer_open_save_as_dialog(uint8_t wid) {
         char *sl = find_last_slash_mut(start_dir);
         if (sl && sl != start_dir) *sl = '\0';
         else start_dir[0] = '\0';
-        const char *bn = find_last_slash(ws->path);
+        const char *bn = ui_path_last_slash(ws->path);
         init_name = bn ? bn + 1 : ws->path;
     } else if (ws->vault.active && ws->vault.root[0]) {
         ksnprintf(start_dir, sizeof(start_dir), "%s", ws->vault.root);
@@ -1052,7 +1041,7 @@ static void writer_handle_fdialog_res(uint8_t wid, file_dialog_res_t res) {
         if (ws->fdialog.mode == FDIALOG_SAVE_AS) {
             if (writer_doc_save_file(&ws->doc, ws->fdialog.result_path)) {
                 ksnprintf(ws->path, sizeof(ws->path), "%s", ws->fdialog.result_path);
-                const char *sl = find_last_slash(ws->path);
+                const char *sl = ui_path_last_slash(ws->path);
                 ksnprintf(ws->title, sizeof(ws->title), "%s", sl ? sl + 1 : ws->path);
                 push_history(ws, ws->path);
                 if (ws->vault.active && ws->vault.root[0]) {
@@ -1188,7 +1177,7 @@ static void commit_modal(uint8_t wid) {
                                 new_full, sizeof(new_full))) {
             if (strcmp(old_full, ws->path) == 0) {
                 ksnprintf(ws->path, sizeof(ws->path), "%s", new_full);
-                const char *sl = find_last_slash(new_full);
+                const char *sl = ui_path_last_slash(new_full);
                 ksnprintf(ws->title, sizeof(ws->title), "%s", sl ? sl + 1 : new_full);
             }
         } else {
@@ -2383,11 +2372,7 @@ int writer_open_window(const char *path) {
     }
     if (wid < 0) wid = 0;
 
-    const char *title = "Writer";
-    if (path && path[0]) {
-        const char *sl = find_last_slash(path);
-        title = (sl && sl[1]) ? (sl + 1) : path;
-    }
+    const char *title = (path && path[0]) ? ui_path_basename(path) : "Writer";
 
     uint8_t req[3 + RIBBON_TITLE_MAX] = {
         'v', RIBBON_WIN_WRITER,

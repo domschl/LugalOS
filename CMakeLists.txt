@@ -977,6 +977,7 @@ set(SOURCES
     drivers/ttf_ot.c
     drivers/ttf_cache.c
     drivers/md_render.c
+    drivers/ui_fs.c
     drivers/file_dialog.c
     drivers/reader_view.c
     drivers/writer_doc.c

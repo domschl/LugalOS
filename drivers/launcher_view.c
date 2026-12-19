@@ -80,6 +80,7 @@ int launcher_bench_files(void) { return 0; }
 #else
 
 #include "drivers/ugui.h"
+#include "drivers/ui_fs.h"
 #include "drivers/reader_view.h"
 #include "drivers/writer_view.h"
 #include "drivers/settings_view.h"
@@ -227,26 +228,6 @@ static launcher_state_t s_launcher BULK_BSS;
 static char       s_pending_cmd[64] BULK_BSS;           /* guarded by: s_pending_lock */
 static spinlock_t s_pending_lock = SPINLOCK_INIT;
 
-/* ASCII case folded: FAT names match in any case, and 8.3 names may come in capitals. */
-static char lower(char c) {
-    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-}
-
-static bool same_name(const char *a, const char *b) {
-    for (;; a++, b++) {
-        if (lower(*a) != lower(*b)) return false;
-        if (!*a) return true;
-    }
-}
-
-static bool str_ends_with(const char *s, const char *suffix) {
-    size_t sl = strlen(s);
-    size_t xl = strlen(suffix);
-    if (sl < xl) return false;
-    return same_name(s + sl - xl, suffix);
-}
-
-
 static bool focus_window_by_title(const char *prefix) {
     if (!prefix || !*prefix) return false;
     uint8_t rreq[2] = { 'R', 0 }, rreply[SCREEN_REPLY_LEN];
@@ -352,22 +333,11 @@ bool launcher_set_target(uint8_t slot_id, int w, int h) {
 
 /* --- The Files face's model -------------------------------------------------- */
 
-/* path + "/" + name into out; false when it does not fit (a path cut short
- * would open another file, or none). */
-static bool join_path(char *out, unsigned cap, const char *dir, const char *name) {
-    unsigned dl = (unsigned)strlen(dir), nl = (unsigned)strlen(name);
-    if (dl + 1u + nl + 1u > cap) return false;
-    memcpy(out, dir, dl);
-    out[dl] = '/';
-    memcpy(out + dl + 1, name, nl + 1);
-    return true;
-}
-
 /* An entry's path ("/sd0" for a root). */
 static bool entry_path(int i, char *out, unsigned cap) {
     const launcher_entry_t *e = &s_launcher.entries[i];
-    if (e->kind == ENTRY_ROOT) return join_path(out, cap, "", e->name);
-    return join_path(out, cap, s_launcher.cwd, e->name);
+    if (e->kind == ENTRY_ROOT) return ui_path_join(out, cap, "/", e->name);
+    return ui_path_join(out, cap, s_launcher.cwd, e->name);
 }
 
 /* A Markdown file's first "# " heading, from its first 256 bytes. */
@@ -410,7 +380,7 @@ static bool entry_before(const launcher_entry_t *a, const launcher_entry_t *b) {
                 if (*x != *y) return *x < *y;
             continue;
         }
-        char cx = lower(*x), cy = lower(*y);
+        char cx = ui_ascii_lower(*x), cy = ui_ascii_lower(*y);
         if (cx != cy) return cx < cy;
         if (!cx) return false;
         x++;
@@ -486,7 +456,7 @@ static bool load_dir(void) {
     for (int i = 0; i < s_launcher.n_entries && titles < LAUNCHER_TITLES_MAX; i++) {
         launcher_entry_t *e = &s_launcher.entries[i];
         char path[VFS_PATH_MAX];
-        if (e->kind != ENTRY_FILE || !str_ends_with(e->name, ".md") || !entry_path(i, path, sizeof path)) continue;
+        if (e->kind != ENTRY_FILE || !ui_ci_ends_with(e->name, ".md") || !entry_path(i, path, sizeof path)) continue;
         read_title(path, e->title, sizeof e->title);
         titles++;
     }
@@ -1601,14 +1571,14 @@ static bool launcher_row_step(uint32_t key) {
  * whose name (or heading) starts with it. */
 static bool launcher_type_ahead(uint32_t key) {
     if (s_launcher.face != FACE_FILES || s_launcher.n_entries == 0) return false;
-    char c = lower((char)key);
+    char c = ui_ascii_lower((char)key);
     ugui_ctx_t *ctx = &s_launcher.ui_ctx;
     int from = ctx->focus_id == LAUNCHER_ID_FILE ? ctx->focus_index : -1;
     for (int k = 1; k <= s_launcher.n_entries; k++) {
         int i = (from + k) % s_launcher.n_entries;
         const launcher_entry_t *e = &s_launcher.entries[i];
         const char *main = e->title[0] && e->kind == ENTRY_FILE ? e->title : e->name;
-        if (lower(main[0]) == c || lower(e->name[0]) == c) {
+        if (ui_ascii_lower(main[0]) == c || ui_ascii_lower(e->name[0]) == c) {
             ugui_set_focus(ctx, LAUNCHER_ID_FILE, (int16_t)i);
             ctx->focus_shown = true;
             s_launcher.scroll_px = ugui_vlist_reveal(s_launcher.scroll_px, s_launcher.view_h, s_launcher.item_h, i);

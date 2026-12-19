@@ -4,6 +4,7 @@
  */
 
 #include "drivers/writer_vault.h"
+#include "drivers/ui_fs.h"
 #include "fs/vfs.h"
 #include "kernel/palloc.h"
 #include "kernel/printk.h"
@@ -12,58 +13,10 @@
 
 #define WVAULT_PAGE_SIZE 4096u
 
-static const char *find_last_slash(const char *s) {
-    const char *last = NULL;
-    for (; s && *s; s++) {
-        if (*s == '/') last = s;
-    }
-    return last;
-}
-
-static char ascii_lower(char c) {
-    return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
-}
-
-static int ci_strcmp(const char *a, const char *b) {
-    while (*a && *b) {
-        char ca = ascii_lower(*a);
-        char cb = ascii_lower(*b);
-        if (ca != cb) return (unsigned char)ca - (unsigned char)cb;
-        a++;
-        b++;
-    }
-    return (unsigned char)ascii_lower(*a) - (unsigned char)ascii_lower(*b);
-}
-
-static bool ci_ends_with(const char *s, const char *sfx) {
-    size_t sl = strlen(s);
-    size_t xl = strlen(sfx);
-    if (sl < xl) return false;
-    return ci_strcmp(s + sl - xl, sfx) == 0;
-}
-
-static bool ci_contains(const char *hay, const char *needle) {
-    if (!needle || !needle[0]) return true;
-    size_t nl = strlen(needle);
-    for (const char *p = hay; *p; p++) {
-        size_t i = 0;
-        while (i < nl && p[i] && ascii_lower(p[i]) == ascii_lower(needle[i])) {
-            i++;
-        }
-        if (i == nl) return true;
-    }
-    return false;
-}
-
 static bool is_accepted_filename(const char *name, uint8_t filter_mode) {
-    if (ci_ends_with(name, ".md") || ci_ends_with(name, ".markdown") ||
-        ci_ends_with(name, ".txt") || ci_ends_with(name, ".gmi")) {
-        return true;
-    }
-    if (filter_mode == VAULT_FILTER_READER && ci_ends_with(name, ".epub")) {
-        return true;
-    }
-    return false;
+    return ui_ext_matches_filter(name,
+        filter_mode == VAULT_FILTER_READER ? ".md;.markdown;.txt;.gmi;.epub"
+                                           : ".md;.markdown;.txt;.gmi");
 }
 
 static bool is_valid_item_name(const char *name) {
@@ -113,13 +66,6 @@ void writer_vault_set_filter(writer_vault_t *v, writer_vault_filter_t mode) {
     v->filter_mode = (uint8_t)mode;
 }
 
-static void strip_trailing_slashes(char *p) {
-    size_t l = strlen(p);
-    while (l > 1 && p[l - 1u] == '/') {
-        p[--l] = '\0';
-    }
-}
-
 static void sort_entries_slice(writer_vault_entry_t *entries, uint32_t first, uint32_t last) {
     for (uint32_t i = first + 1u; i < last; i++) {
         writer_vault_entry_t key = entries[i];
@@ -130,7 +76,7 @@ static void sort_entries_slice(writer_vault_entry_t *entries, uint32_t first, ui
             if (key.is_dir != prev->is_dir) {
                 swap = key.is_dir > prev->is_dir;
             } else {
-                swap = ci_strcmp(key.name, prev->name) < 0;
+                swap = ui_ci_strcmp(key.name, prev->name) < 0;
             }
             if (!swap) break;
             entries[j] = entries[j - 1u];
@@ -311,7 +257,7 @@ bool writer_vault_scan(writer_vault_t *v, const char *root_dir) {
 
     char clean_root[256];
     ksnprintf(clean_root, sizeof(clean_root), "%s", root_dir);
-    strip_trailing_slashes(clean_root);
+    ui_path_strip_trailing_slashes(clean_root);
 
     bool same_root = (v->active && strcmp(v->root, clean_root) == 0);
     prev_exp_t *prev = NULL;
@@ -496,8 +442,8 @@ int writer_vault_resolve_link(const writer_vault_t *v, const char *cur_full_path
         for (uint32_t i = 0; i < v->entry_count; i++) {
             const writer_vault_entry_t *e = &v->entries[i];
             if (e->is_dir) continue;
-            if (ci_strcmp(e->rel_path, clean) == 0 || ci_strcmp(e->rel_path, clean_md) == 0 ||
-                ci_strcmp(e->name, clean) == 0 || ci_strcmp(e->name, clean_md) == 0) {
+            if (ui_ci_strcmp(e->rel_path, clean) == 0 || ui_ci_strcmp(e->rel_path, clean_md) == 0 ||
+                ui_ci_strcmp(e->name, clean) == 0 || ui_ci_strcmp(e->name, clean_md) == 0) {
                 writer_vault_full_path(v, (int)i, out_full_path, cap);
                 return (int)i;
             }
@@ -519,7 +465,7 @@ int writer_vault_resolve_link(const writer_vault_t *v, const char *cur_full_path
     if (rel[0] == '/') {
         ksnprintf(joined, sizeof(joined), "%s", rel);
     } else if (cur_full_path && cur_full_path[0]) {
-        const char *slash = find_last_slash(cur_full_path);
+        const char *slash = ui_path_last_slash(cur_full_path);
         if (slash) {
             size_t dlen = (size_t)(slash - cur_full_path);
             if (dlen >= sizeof(joined)) dlen = sizeof(joined) - 1u;
@@ -551,7 +497,7 @@ int writer_vault_filter(const writer_vault_t *v, const char *query,
     int n = 0;
     for (uint32_t i = 0; i < v->entry_count && n < max_out; i++) {
         if (v->entries[i].is_dir) continue;
-        if (!query || !query[0] || ci_contains(v->entries[i].rel_path, query)) {
+        if (!query || !query[0] || ui_ci_contains(v->entries[i].rel_path, query)) {
             out_indices[n++] = (uint16_t)i;
         }
     }
@@ -619,7 +565,7 @@ bool writer_vault_rename(writer_vault_t *v, int entry_idx, const char *new_name,
     writer_vault_full_path(v, entry_idx, old_full, sizeof(old_full));
 
     char new_full[512];
-    const char *slash = find_last_slash(e->rel_path);
+    const char *slash = ui_path_last_slash(e->rel_path);
     if (slash) {
         size_t dlen = (size_t)(slash - e->rel_path);
         char dir_rel[256];

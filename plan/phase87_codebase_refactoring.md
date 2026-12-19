@@ -33,14 +33,12 @@
 * **Measured savings**: **-4,385 B static RAM (+1 free 4 KB heap page)** on every headless preset: `esp32c6` (164,923 → 160,538 B, 72 → 73 pg), `esp32c6-release` (157,705 → 153,320 B, 73 → 74 pg), `esp32c6-mini` (164,242 → 159,857 B, 72 → 73 pg), `rp2350-chess` (197,771 → 193,386 B, 77 → 78 pg), `rp2350-clock` (184,161 → 179,776 B, 80 → 81 pg), `rp2350-wifi` (174,567 → 170,182 B, 83 → 84 pg). Zero change on panel/QEMU presets.
 * **Acceptance**: `tools/sizereport.py --all --update` locked in savings across all 6 headless baselines; `python3 tests/quick.py reader` (1/1), `make -C host/ui test` (ASan/UBSan/LSan, all 4 profiles), and `python3 tools/precommit.py` (16 presets warning-free) passed.
 
-### 87.2 — Extract Shared UI Path, Filter & Directory-Scan Helpers (`R3`)
-* Deduplicate ASCII case-folding (`fd_lower`/`ascii_lower`), `ci_strcmp`/`ci_ends_with`, path join/normalize, extension filters, and `vfs_readdir()` scanning loops currently copied across:
-  * `drivers/file_dialog.c` (825 LOC)
-  * `drivers/writer_vault.c` (650 LOC)
-  * `drivers/launcher_view.c` (1,872 LOC)
-  * `drivers/shortcuts.c`
-* Extract pure helpers into `drivers/ui_fs.c` (or extend `kernel/path.c`), keeping zero static RAM overhead.
-* **Acceptance**: Reduced `.text` on `esp32p4-tab5` and `rp2350-terminal`; `make -C tests/host asan`, `make -C host/ui test`, and `tests/quick.py launcher reader writer` pass.
+### 87.2 — Extract Shared UI Path, Filter & Directory-Scan Helpers (`R3`) `[DONE]`
+* Added freestanding, zero-static-RAM `drivers/include/drivers/ui_fs.h` and `drivers/ui_fs.c` (`ui_ascii_lower`, `ui_ci_strcmp`, `ui_ci_ends_with_n`, `ui_ci_ends_with`, `ui_ci_contains`, `ui_ext_matches_filter`, `ui_path_last_slash`, `ui_path_basename`, `ui_path_strip_trailing_slashes`, `ui_path_join`, `ui_path_parent`) and wired it into `CMakeLists.txt`, `host/ui/Makefile`, and `tests/host/Makefile`.
+* Deduplicated `drivers/file_dialog.c`, `drivers/writer_vault.c`, `drivers/launcher_view.c`, `drivers/shortcuts.c`, `drivers/reader_view.c` (both duplicate `.epub` helpers), and `drivers/writer_view.c`.
+* Added `test_ui_fs_helpers()` to `tests/host/writer_host.c`.
+* **Measured savings**: **-492 B `.text`** on `esp32p4-tab5` (1,566,388 → 1,565,896 B) and `rp2350-terminal` (1,337,808 → 1,337,316 B); `ram_code` reduced on `rv32` (**-1,278 B**), `rv32-fold` (**-1,266 B**), `rv64` (**-1,150 B**, +1 heap page), `rv64-smp` (**-1,150 B**), and `visionfive2` (**-628 B**). Zero static RAM growth on any preset.
+* **Acceptance**: `make -C tests/host asan`, `make -C host/ui test` (ASan/UBSan/LSan, all 4 profiles), `python3 tests/quick.py launcher reader writer` (6/6 on `rv32`), and `python3 tools/precommit.py` (16 presets warning-free) passed.
 
 ### 87.3 — Table-Driven Flash `.rodata` Shell Dispatch (`R2`)
 * `kernel/shell.c` (9,484 LOC) currently dispatches commands via a 273-branch `else if (strcmp/strncmp(...))` ladder.

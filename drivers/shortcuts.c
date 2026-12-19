@@ -30,6 +30,7 @@ void shortcuts_cmd(const char *args) { (void)args; cprintf("shortcuts: no screen
 #else
 
 #include "drivers/view.h"
+#include "drivers/ui_fs.h"
 #include "fs/vfs.h"
 #include "kernel/apps.h"
 #include "kernel/palloc.h"
@@ -69,14 +70,6 @@ static void copy(char *dst, const char *src, unsigned cap) {
     dst[n] = '\0';
 }
 
-/* The last part of a path ("/sd0/docs/a.md" -> "a.md"). */
-static const char *base_name(const char *path) {
-    const char *b = path;
-    for (const char *p = path; *p; p++)
-        if (*p == '/' && p[1]) b = p + 1;
-    return b;
-}
-
 static bool append(shortcut_type_t type, const char *target, const char *label, const char *icon) {
     if (s_sc.n >= SHORTCUT_MAX || !target || !*target) return false;
     shortcut_t *s = &s_sc.sc[s_sc.n++];
@@ -88,19 +81,10 @@ static bool append(shortcut_type_t type, const char *target, const char *label, 
         const app_desc_t *a = app_find(target);
         copy(s->label, a ? a->title : target, sizeof s->label);
     } else {
-        copy(s->label, base_name(target), sizeof s->label);
+        copy(s->label, ui_path_basename(target), sizeof s->label);
     }
     copy(s->icon, icon, sizeof s->icon);
     return true;
-}
-
-static bool ci_same_name(const char *a, const char *b) {
-    for (;; a++, b++) {
-        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a;
-        char cb = (*b >= 'A' && *b <= 'Z') ? (char)(*b + 32) : *b;
-        if (ca != cb) return false;
-        if (!*a) return true;
-    }
 }
 
 static void ensure_named_dir(const char *vol_root, const char *want_name) {
@@ -116,7 +100,7 @@ static void ensure_named_dir(const char *vol_root, const char *want_name) {
 
     for (uint32_t idx = 0;; idx++) {
         if (vfs_readdir(fd, idx, name, sizeof(name), &st) < 0) break;
-        if (st.is_dir && ci_same_name(name, want_name)) {
+        if (st.is_dir && ui_ci_strcmp(name, want_name) == 0) {
             found = true;
             if (strcmp(name, want_name) != 0) {
                 need_rename = true;
@@ -235,17 +219,6 @@ const char *shortcuts_icon(const shortcut_t *s) {
     return shortcuts_path_icon(s->target, s->type == SHORTCUT_DIR);
 }
 
-/* ASCII case folded: FAT names match in any case. */
-static bool ends_with(const char *s, const char *suffix) {
-    size_t sl = strlen(s), xl = strlen(suffix);
-    if (sl < xl) return false;
-    for (const char *a = s + sl - xl, *b = suffix; *b; a++, b++) {
-        char ca = (*a >= 'A' && *a <= 'Z') ? (char)(*a + 32) : *a;
-        if (ca != *b) return false;
-    }
-    return true;
-}
-
 const char *shortcuts_path_icon(const char *name, bool dir) {
     if (dir) return "folder";
     static const struct { const char *ext, *icon; } k_ext[] = {
@@ -253,7 +226,7 @@ const char *shortcuts_path_icon(const char *name, bool dir) {
         { ".lsp", "doc-lisp" }, { ".c", "doc-c" }, { ".h", "doc-c" },
     };
     for (unsigned i = 0; i < sizeof k_ext / sizeof k_ext[0]; i++)
-        if (ends_with(name, k_ext[i].ext)) return k_ext[i].icon;
+        if (ui_ci_ends_with(name, k_ext[i].ext)) return k_ext[i].icon;
     return "doc";
 }
 

@@ -17,6 +17,7 @@
 
 #include "drivers/writer_doc.h"
 #include "drivers/writer_vault.h"
+#include "drivers/ui_fs.h"
 #include "fs/vfs.h"
 
 /* POSIX VFS backend for /tmp/ paths (overrides weak vfs_* symbols in shim.c) */
@@ -548,6 +549,71 @@ static void test_large_vault_3000(void) {
     PASS();
 }
 
+static void test_ui_fs_helpers(void) {
+    TEST("ui_fs ASCII case-folding, filter, and path helpers");
+    assert(ui_ascii_lower('A') == 'a');
+    assert(ui_ascii_lower('Z') == 'z');
+    assert(ui_ascii_lower('m') == 'm');
+    assert(ui_ascii_lower('9') == '9');
+
+    assert(ui_ci_strcmp("README.MD", "readme.md") == 0);
+    assert(ui_ci_strcmp("abc", "ABD") < 0);
+    assert(ui_ci_strcmp(NULL, "") == 0);
+
+    assert(ui_ci_ends_with("book.EPUB", ".epub"));
+    assert(ui_ci_ends_with_n("note.MD", ".md", 3u));
+    assert(!ui_ci_ends_with("a", ".md"));
+    assert(!ui_ci_ends_with("note.txt", ".md"));
+
+    assert(ui_ci_contains("Hello World", "WORLD"));
+    assert(ui_ci_contains("Hello World", ""));
+    assert(!ui_ci_contains("Hello", "xyz"));
+    assert(!ui_ci_contains(NULL, "a"));
+
+    assert(ui_ext_matches_filter("anything.bin", NULL));
+    assert(ui_ext_matches_filter("anything.bin", ""));
+    assert(ui_ext_matches_filter("foo.md", ".md"));
+    assert(ui_ext_matches_filter("BOOK.EPUB", ".md;.txt;.epub"));
+    assert(!ui_ext_matches_filter("foo.c", ".md;.txt;.epub"));
+
+    assert(ui_path_last_slash("plain.md") == NULL);
+    assert(strcmp(ui_path_last_slash("/sd0/docs/a.md"), "/a.md") == 0);
+    assert(strcmp(ui_path_basename("/sd0/docs/a.md"), "a.md") == 0);
+    assert(strcmp(ui_path_basename("/sd0/docs/"), "docs/") == 0);
+    assert(strcmp(ui_path_basename("a.md"), "a.md") == 0);
+
+    char buf[32];
+    strcpy(buf, "/");
+    ui_path_strip_trailing_slashes(buf);
+    assert(strcmp(buf, "/") == 0);
+    strcpy(buf, "/sd0///");
+    ui_path_strip_trailing_slashes(buf);
+    assert(strcmp(buf, "/sd0") == 0);
+    strcpy(buf, "a/");
+    ui_path_strip_trailing_slashes(buf);
+    assert(strcmp(buf, "a") == 0);
+
+    assert(ui_path_join(buf, sizeof(buf), "/", "sd0") && strcmp(buf, "/sd0") == 0);
+    assert(ui_path_join(buf, sizeof(buf), "", "a.md") && strcmp(buf, "a.md") == 0);
+    assert(ui_path_join(buf, sizeof(buf), ".", "a.md") && strcmp(buf, "a.md") == 0);
+    assert(ui_path_join(buf, sizeof(buf), "/sd0", "a.md") && strcmp(buf, "/sd0/a.md") == 0);
+    assert(ui_path_join(buf, sizeof(buf), "/sd0/", "a.md") && strcmp(buf, "/sd0/a.md") == 0);
+    assert(!ui_path_join(buf, 6u, "/sd0", "abcdef") && strcmp(buf, "/sd0/") == 0);
+
+    ui_path_parent("/sd0/docs/a.md", buf, sizeof(buf));
+    assert(strcmp(buf, "/sd0/docs") == 0);
+    ui_path_parent("/sd0/", buf, sizeof(buf));
+    assert(strcmp(buf, "/") == 0);
+    ui_path_parent("/", buf, sizeof(buf));
+    assert(strcmp(buf, "/") == 0);
+    ui_path_parent("foo", buf, sizeof(buf));
+    assert(strcmp(buf, ".") == 0);
+    strcpy(buf, "/sd0/notes/b.md");
+    ui_path_parent(buf, buf, sizeof(buf));
+    assert(strcmp(buf, "/sd0/notes") == 0);
+    PASS();
+}
+
 int main(int argc, char **argv) {
     int iter = 1000;
     uint32_t seed = 0x40c0ffeeu;
@@ -556,6 +622,7 @@ int main(int argc, char **argv) {
     if (iter <= 0) iter = 1000;
 
     printf("writer_host: running unit & fuzz tests (iter=%d seed=0x%x)\n", iter, seed);
+    test_ui_fs_helpers();
     test_empty_and_crlf();
     test_utf8_and_word_nav();
     test_undo_redo_and_coalescing();
