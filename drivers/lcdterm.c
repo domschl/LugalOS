@@ -211,10 +211,10 @@ LCDTERM_UTEXT static void lcdterm_umode_body(uintptr_t arg) {
     }
 }
 
-/* 2 KB: screen_write's deepest chain is a handful of frames, plus the
- * 257-byte request buffer. */
-static uint8_t g_lcdterm_ustack[2048] __attribute__((aligned(2048)))
-                                       __attribute__((section(".ustacks2048")));
+/* 4 KB: covers the 1026-byte request buffer (LCDTERM_BATCH=1024) plus
+ * screen_canvas_vterm/ribbon_layout frames. */
+static uint8_t g_lcdterm_ustack[4096] __attribute__((aligned(4096)))
+                                       __attribute__((section(".ustacks4096")));
 
 static void lcdterm_task_body(void *arg) {
     (void)arg;

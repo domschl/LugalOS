@@ -193,6 +193,10 @@ SECTIONS
         *(.ustacks16384)
     } > RAM
 
+    .ustacks4096 (NOLOAD) : ALIGN(4096) {
+        *(.ustacks4096)
+    } > RAM
+
     .ustacks2048 (NOLOAD) : ALIGN(2048) {
         *(.ustacks2048)
     } > RAM

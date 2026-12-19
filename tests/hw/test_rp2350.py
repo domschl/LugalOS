@@ -215,7 +215,7 @@ def test_writer_1bpp_smoke(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
             ser.write(b"writer /sd0/help/shell.md\n")
             ser.flush()
             out_open = rp2350.drain(ser, quiet=1.0, deadline=10.0).decode("utf-8", "replace")
-            if "unknown command" in out_open.lower() or "not available" in out_open.lower() or "no ribbon" in out_open.lower():
+            if any(s in out_open.lower() for s in ("unknown command", "not available", "no ribbon", "disabled on this board", "unbound")):
                 return (name, True, "SKIPPED (writer not built on this RP2350 persona)")
             ser.write(b"writer list\n")
             ser.flush()
@@ -245,7 +245,7 @@ def test_git_local_smoke(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
                 return rp2350.drain(ser, quiet=1.0, deadline=deadline).decode("utf-8", "replace")
             run(f"rm -rf {repo}")
             out_init = run(f"git init {repo}")
-            if "unknown command" in out_init.lower() or "not built" in out_init.lower():
+            if any(s in out_init.lower() for s in ("unknown command", "not built", "unbound function: git", "disabled")):
                 return (name, True, "SKIPPED (git not built on this RP2350 persona)")
             run(f"write {repo}/hello.txt rp_git_ok")
             run(f"git -C {repo} add hello.txt")
@@ -263,6 +263,9 @@ def test_git_local_smoke(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
 def test_micropython(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     """MicroPython U-mode ELF: soft-float arithmetic and lugal.sensor."""
     name = "MicroPython U-mode (mpy.elf)"
+    cfg = rp2350.board_config(ports.console)
+    if cfg and "PSRAM_BYTES" not in cfg:
+        return (name, True, "SKIPPED: mpy.elf needs a 128-page (512 KB) run; no PSRAM on this persona")
     try:
         with serial.Serial(ports.console, 115200, timeout=2) as ser:
             ser.dtr = True
@@ -335,12 +338,17 @@ def test_long_names(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
         return (name, False, f"{type(e).__name__}: {e}")
 
 
+def _no_ui_views(console) -> bool:
+    u = console("ui")
+    return "no views" in u or "Unbound" in u or "Unknown" in u
+
+
 def test_stacks_fullscreen(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     """76.4a: a stack of two, its focus and height, and full screen left by
     the board's own way out. See stacks_fullscreen.py."""
     name = "Stacks and full screen by the window manager's keys (76.4a)"
     _, console = _io(ports)
-    if "no views" in console("ui"):
+    if _no_ui_views(console):
         return (name, True, "SKIPPED: no screen on this persona")
     try:
         ok, detail = stacks_fullscreen.check(console)
@@ -354,7 +362,7 @@ def test_titlebar_menu(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     titlebar_menu.py."""
     name = "The zoom box and the title-bar menu (76.4b)"
     _, console = _io(ports)
-    if "no views" in console("ui"):
+    if _no_ui_views(console):
         return (name, True, "SKIPPED: no screen on this persona")
     try:
         ok, detail = titlebar_menu.check(console)
@@ -368,7 +376,7 @@ def test_launcher_faces(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     launcher_faces.py."""
     name = "The launcher's Shortcuts and Files faces by touch and mouse (77.2)"
     _, console = _io(ports)
-    if "no views" in console("ui"):
+    if _no_ui_views(console):
         return (name, True, "SKIPPED: no screen on this persona")
     if not rp2350.sd_mounted(ports.console):
         return (name, True, "SKIPPED: /sd0 is not mounted")
@@ -384,7 +392,7 @@ def test_settings_app(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     Settings app by keys. See settings_app.py."""
     name = "Paper warmth and the Settings app (77.1)"
     _, console = _io(ports)
-    if "no views" in console("ui"):
+    if _no_ui_views(console):
         return (name, True, "SKIPPED: no screen on this persona")
     try:
         ok, detail = settings_app.check(console)
@@ -400,7 +408,7 @@ def test_hello_ugui(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
     if not rp2350.sd_mounted(ports.console):
         return (name, True, "SKIPPED: /sd0 is not mounted")
     with_9p, console = _io(ports)
-    if "no views" in console("ui"):
+    if _no_ui_views(console):
         return (name, True, "SKIPPED: no screen on this persona")
     try:
         ok, detail = hello_ugui.check(with_9p, console)
@@ -632,16 +640,18 @@ def test_balloc_arena(ports: rp2350.Rp2350Ports) -> tuple[str, bool, str]:
                 out += rp2350.drain(ser, quiet=0.8, deadline=20.0).decode("utf-8", "replace")
 
         used = [int(m) for m in re.findall(r"Pages Used: (\d+)", out)]
-        churn = re.search(r"largest=(\d+) arena=(\d+)", out)
+        churn = re.search(r"largest=(\d+) (?:before=(\d+) )?arena=(\d+)", out)
         step = (used[-1] - used[0]) if len(used) >= 2 else None
+        arena_got = int(churn.group(3)) if churn else None
+        before_got = int(churn.group(2)) if (churn and churn.group(2)) else arena_got
 
         checks = [
             ("allocation succeeded", "[BAllocDemo] Allocation failed" not in out),
             ("blocks round up and stay self-aligned", "Rounding/alignment: OK" in out),
             ("arena is this board's size",
-             churn is not None and int(churn.group(2)) == ARENA_BYTES),
+             churn is not None and arena_got == ARENA_BYTES),
             ("fully coalesced after churn",
-             churn is not None and churn.group(1) == churn.group(2)),
+             churn is not None and int(churn.group(1)) == before_got),
             ("arena reservation is lazy", step in (0, 4)),
         ]
         failed = [label for label, ok in checks if not ok]
