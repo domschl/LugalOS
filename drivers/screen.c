@@ -2408,7 +2408,7 @@ LCDTERM_UTEXT void screen_repaint(screen_t *scr) {
     draw_all(scr);
 }
 
-LCDTERM_UTEXT bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vid, unsigned layout, const char *name, uint8_t format, int16_t caller_pid) {
+LCDTERM_UTEXT static bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vid, unsigned layout, const char *name, uint8_t format, int16_t caller_pid) {
     int cid_check = (name && *name) ? screen_find_canvas_by_name(scr, name) : requester_canvas(scr, vid, caller_pid);
     if (cid_check >= 0 && scr->canvases[cid_check].locked && layout != scr->layout && layout != SCREEN_LAYOUT_TEXT) return false;
 
@@ -2590,21 +2590,12 @@ LCDTERM_UTEXT bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vid,
     return true;
 }
 
-LCDTERM_UTEXT bool screen_set_layout_vterm_named(screen_t *scr, uint8_t vid, unsigned layout, const char *name) {
+LCDTERM_UTEXT static bool screen_set_layout_vterm_named(screen_t *scr, uint8_t vid, unsigned layout, const char *name) {
     return screen_set_layout_vterm_named_fmt(scr, vid, layout, name, CANVAS_FMT_1BPP, -1);
 }
 
-LCDTERM_UTEXT bool screen_set_layout_vterm(screen_t *scr, uint8_t vid, unsigned layout) {
+LCDTERM_UTEXT static bool screen_set_layout_vterm(screen_t *scr, uint8_t vid, unsigned layout) {
     return screen_set_layout_vterm_named(scr, vid, layout, NULL);
-}
-
-LCDTERM_UTEXT bool screen_set_layout(screen_t *scr, unsigned layout) {
-    uint8_t vid = 0;
-    if (scr->ribbon.count > 0 && scr->ribbon.active_idx < scr->ribbon.count &&
-        scr->ribbon.wins[scr->ribbon.active_idx].type == RIBBON_WIN_TERM) {
-        vid = scr->ribbon.wins[scr->ribbon.active_idx].vterm_id;
-    }
-    return screen_set_layout_vterm(scr, vid, layout);
 }
 
 LCDTERM_UTEXT void screen_text_size(const screen_t *scr, unsigned *cols, unsigned *rows) {

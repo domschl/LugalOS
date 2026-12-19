@@ -52,11 +52,12 @@
 * Extracted the genuinely duplicated ink/paper LUT builders (`paper_build_gray565_lut()`, `paper_build_1bpp_lut()`) into `drivers/include/drivers/paper.h` and `drivers/paper.c`, deduplicated `dc8200_jh7110.c` and `dsi_esp32p4.c`, and added GRAY8 ramp coverage inside `paper_selftest()`.
 * **Acceptance**: Zero static `.bss`/`.data` growth across all presets (only `+106..+548 B` `ram_code` on the 5 RAM-run presets from the new `paper_selftest()` check); `python3 tests/quick.py settings screen` (9/9 on `rv32`), `make -C host/ui test` (ASan/UBSan/LSan), and `python3 tools/precommit.py` PASS (16 presets warning-free, 160 s).
 
-### 87.5 — Header API Pruning (`R6`) & Moonbase 1280×720 HUD Polish
-* Audit the 137 header-declared functions with ≤ 2 total occurrences repo-wide: distinguish intentional public APIs from dead internal helpers; make internal-only helpers `static` and remove genuinely dead stubs across all presets.
-* Fix the minor HUD/ribbon label overlap captured in `doc/assets/screenshots/moonbase_lambda.png` (1280×720 Tab5 profile): top bar `CREW 4/4 (LS: ...)` overlapping `FUEL 0/0kg`, and bottom ribbon `1:SOLAR 10t`/`2:BATT 20t`/`3:CABLE` tight clipping.
-* Re-capture `doc/assets/screenshots/moonbase_lambda.png` after fixing.
-* **Acceptance**: `make -C user/moonbase test` passes; updated screenshot visually clean.
+### 87.5 — Header API Pruning (`R6`) & Moonbase 1280×720 HUD Polish `[DONE]`
+* Pruned dead declarations/stubs and internalized single-TU helpers (`static`, keeping `racescan.py` comments and `LCDTERM_UTEXT` attributes) across 20 header/source pairs (`kernel`: `cursor`, `lock`, `meminfo`, `discipline`, `line_editor`, `umode_probe`; `drivers`: `i2c_bus`, `view`, `lcdterm`, `shortcuts`, `ttf_cache`, `md_render`, `writer_doc`, `writer_vault`, `writer_view`, `ribbon`, `screen`, `ugui`, `reader_view`, `launcher_view`). Kept intentional public driver/library APIs untouched; preserved `reader_close_instance()` (called by `uxbench.c`) and `static lcdterm_set_title()` (used in `g_console_screen`).
+* Fixed Moonbase top-bar HUD overlap (`CREW`/`FUEL`) by replacing hardcoded X-coordinates with dynamic left-to-right flow using `snprintf` (`ksnprintf` on freestanding targets) bounded by `hud_menu_btn.x - 4` in `user/moonbase/src/moon_game.c`, and sized bottom-ribbon buttons separately for `1280×720` (`bw=102, sw=96`) and `1024×600` (`bw=90`, right buttons sized to fit full labels) in `user/moonbase/src/moon_ui.c` with collapsed spacing in `labels[]`.
+* Re-captured `doc/assets/screenshots/moonbase_lambda.png` (1280×720 Tab5 profile) and visually verified both 1280×720 and 1024×600 frames have zero overlap and zero clipping.
+* **Measured savings**: **-1,988 B `.text`** on `esp32p4-tab5` (1,555,240 → 1,553,252 B), **-2,496 B `.text`** on `rp2350-terminal` (1,326,408 → 1,323,912 B), **-1,168 B `.text`** on `esp32c6-release` (1,248,752 → 1,247,584 B); `ram_code` reduced on `rv32` (**-4,198 B**), `rv32-fold` (**-4,206 B**), `rv64` (**-3,936 B**), `rv64-smp` (**-3,944 B**), and `visionfive2` (**-2,322 B**). Zero static RAM growth on any preset.
+* **Acceptance**: `make -C user/moonbase test` PASS, `make -C tests/host asan` PASS, `make -C host/ui test` PASS (all 4 profiles under ASan/UBSan/LSan), `python3 tools/precommit.py` PASS (16 presets warning-free, `gendocs` and `racescan` clean, 159 s), and `tools/sizereport.py --all --update` locked in savings.
 
 ### 87.6 — Re-Baseline & Tier-3 Verification Gate
 * Re-baseline improved static RAM / PSRAM footprints via `python3 tools/sizereport.py --all --update`.

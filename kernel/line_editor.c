@@ -782,16 +782,6 @@ int readline_poll(const char *prompt, char *out_buf, int max_len) {
     return LINE_INCOMPLETE;
 }
 
-void readline_poll_reset(void) {
-    /* Only the latch needs clearing: line_begin() rebuilds the rest, and
-     * redraws the prompt, on the next call. */
-    g_poll_in_progress = false;
-}
-
-bool readline_poll_active(void) {
-    return g_poll_in_progress && g_poll_state.len > 0;
-}
-
 /* The history's writers, under g_hist_lock. */
 void line_editor_add_history(const char *line) {
     ylock_acquire(&g_hist_lock);

@@ -1739,7 +1739,7 @@ int i2c_task_start(void) {
 /* Waits its turn in the endpoint's FIFO (chan_call_wait()), so a client
  * issuing transfers back to back -- the BMI270's microcode upload -- cannot
  * keep the bus from one that was already waiting, such as the touch poller. */
-int i2c_task_call(const uint8_t *req, uint32_t req_len, uint8_t *resp, uint32_t resp_max) {
+static int i2c_task_call(const uint8_t *req, uint32_t req_len, uint8_t *resp, uint32_t resp_max) {
     if (!i2c_task_alive()) return -1;
     int n = chan_call_wait(g_i2c_ep, req, req_len, resp, resp_max, CHAN_WAIT_MS);
     /* counted here, on the client side: a U-mode server cannot touch

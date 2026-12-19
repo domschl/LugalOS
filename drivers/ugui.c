@@ -120,6 +120,8 @@ int ugui_text_serif(const ugui_surface_t *s, int x, int y, const char *str, uint
     return raw_text_serif(t, x - v.dx, y - v.dy, str, len, bold, italic, inverted);
 }
 
+static int ugui_mono_cell_w(const ugui_surface_t *s);
+
 int ugui_text_mono(const ugui_surface_t *s, int x, int y, const char *str, uint32_t len,
                    bool bold, bool inverted) {
     if (!s) return 0;
@@ -144,7 +146,7 @@ static void ugui_dim(const ugui_surface_t *s, ugui_rect_t r) {
     raw_dim(t, r);
 }
 
-int ugui_dpi(void) {
+static int ugui_dpi(void) {
     return (int)lcdterm_dpi();
 }
 
@@ -217,7 +219,7 @@ static void add_hit_flags(ugui_ctx_t *ctx, ugui_rect_t r, uint16_t id, int16_t i
     h->bound = ctx->cur_bound;
 }
 
-void ugui_add_hit(ugui_ctx_t *ctx, ugui_rect_t r, uint16_t id, int16_t index) {
+static void ugui_add_hit(ugui_ctx_t *ctx, ugui_rect_t r, uint16_t id, int16_t index) {
     add_hit_flags(ctx, r, id, index, 0);
 }
 
@@ -419,7 +421,7 @@ ugui_nav_t ugui_nav(ugui_ctx_t *ctx, uint32_t key, uint8_t mods, uint16_t *id, i
     return UGUI_NAV_MOVED;
 }
 
-bool ugui_is_focused(const ugui_ctx_t *ctx, uint16_t id, int16_t index) {
+static bool ugui_is_focused(const ugui_ctx_t *ctx, uint16_t id, int16_t index) {
     return ctx && ctx->focus_shown && id != 0 && ctx->focus_id == id && ctx->focus_index == index;
 }
 
@@ -635,14 +637,9 @@ int ugui_serif_line_h(const ugui_surface_t *s) {
     return (sc >= 2) ? 32 : 16;
 }
 
-int ugui_mono_cell_w(const ugui_surface_t *s) {
+static int ugui_mono_cell_w(const ugui_surface_t *s) {
     int sc = (s && s->scale > 0) ? s->scale : 1;
     return 8 * sc;
-}
-
-int ugui_mono_cell_h(const ugui_surface_t *s) {
-    int sc = (s && s->scale > 0) ? s->scale : 1;
-    return 16 * sc;
 }
 
 #if UGUI_TTF_SUPPORT
@@ -835,10 +832,6 @@ static uint32_t utf8_next_cp(const char *s, uint32_t len, uint32_t *i) {
     return cp;
 }
 #endif
-
-int ugui_face_h(const ugui_surface_t *s, const ugui_face_t *f) {
-    return f ? f->h : ugui_serif_line_h(s);
-}
 
 static unsigned face_index(char ch) {
     unsigned uc = (unsigned char)ch;
@@ -1643,28 +1636,6 @@ void ugui_image4(const ugui_surface_t *s, int x, int y, const ugui_image_t *img,
     if (t) raw_image4(t, x - v.dx, y - v.dy, img, scale, inverted);
 }
 
-void ugui_card_img(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r, const ugui_image_t *img,
-                   int img_scale, const char *title, const char *subtitle, uint16_t id, bool active) {
-    uint8_t dis = take_disabled(ctx);
-    active = !dis && (active || ugui_is_armed(ctx, id, 0));
-    if (!s || r.w <= 0 || r.h <= 0) return;
-    int sc = s->scale > 0 ? s->scale : 1;
-    ugui_box_shadow(s, r, active);
-    int pad = 8 * sc, x = r.x + pad;
-    if (img && img->px) {
-        int iw = img->w * (img_scale > 0 ? img_scale : 1), ih = img->h * (img_scale > 0 ? img_scale : 1);
-        ugui_image4(s, x, r.y + (r.h - ih) / 2, img, img_scale, active);
-        x += iw + pad;
-    }
-    int lh = ugui_serif_line_h(s);
-    bool two = subtitle && *subtitle && 2 * lh <= r.h - 2 * sc;
-    int ty = r.y + (r.h - (two ? 2 * lh : lh)) / 2;
-    if (title && *title) ugui_text_serif(s, x, ty, title, (uint32_t)strlen(title), true, false, active);
-    if (two) ugui_text_serif(s, x, ty + lh, subtitle, (uint32_t)strlen(subtitle), false, true, active);
-    if (dis) ugui_dim(s, (ugui_rect_t){ r.x, r.y, (int16_t)(r.w + 3 * sc), (int16_t)(r.h + 3 * sc) });
-    add_hit_s(s, ctx, r, id, 0, dis ? UGUI_HIT_DISABLED : 0);
-}
-
 static void frame(const ugui_surface_t *s, ugui_rect_t r, int t);
 
 int ugui_icon_grid(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r, const ugui_grid_item_t *items, int n,
@@ -1736,7 +1707,7 @@ ugui_rect_t ugui_inset(ugui_rect_t r, int dx, int dy) {
     return (ugui_rect_t){ (int16_t)(r.x + dx), (int16_t)(r.y + dy), (int16_t)(w > 0 ? w : 0), (int16_t)(h > 0 ? h : 0) };
 }
 
-ugui_rect_t ugui_grid_cell(ugui_rect_t r, int cols, int rows, int gap, int i) {
+static ugui_rect_t ugui_grid_cell(ugui_rect_t r, int cols, int rows, int gap, int i) {
     if (cols <= 0 || rows <= 0) return (ugui_rect_t){ r.x, r.y, 0, 0 };
     int cw = (r.w - (cols - 1) * gap) / cols, ch = (r.h - (rows - 1) * gap) / rows;
     int c = i % cols, row = i / cols;

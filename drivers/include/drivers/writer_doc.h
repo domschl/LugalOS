@@ -156,7 +156,6 @@ uint32_t writer_word_next(const writer_doc_t *doc, uint32_t pos);
 uint32_t writer_line_start(const writer_doc_t *doc, uint32_t pos);
 uint32_t writer_line_end(const writer_doc_t *doc, uint32_t pos);
 
-bool writer_doc_reindex(writer_doc_t *doc);
 int  writer_doc_block_at(const writer_doc_t *doc, uint32_t byte_pos);
 
 #endif /* LUGALOS_DRIVERS_WRITER_DOC_H */

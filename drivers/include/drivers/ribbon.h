@@ -223,15 +223,8 @@ bool ribbon_resize_active(ribbon_t *r, bool expand);
 /* Set title of window at idx. */
 void ribbon_set_title(ribbon_t *r, uint8_t idx, const char *title);
 
-/* Set/get process owner PID for window at idx. */
-void    ribbon_set_owner_pid(ribbon_t *r, uint8_t idx, int16_t pid);
-int16_t ribbon_get_owner_pid(const ribbon_t *r, uint8_t idx);
-
 /* The viewport offset that shows window idx whole, as near current as can be. */
 int32_t ribbon_compute_viewport(const ribbon_t *r, uint8_t idx, int32_t current);
-
-/* The whole ribbon's length along its axis (px, with its padding); at least the screen's. */
-int32_t ribbon_total_len(const ribbon_t *r);
 
 /* Find window index containing given vterm_id, or -1 if not found. */
 int ribbon_find_vterm(const ribbon_t *r, uint8_t vterm_id);
@@ -242,25 +235,11 @@ int ribbon_find_term(const ribbon_t *r);
 /* Find first window index of type RIBBON_WIN_CANVAS, or -1 if none. */
 int ribbon_find_canvas(const ribbon_t *r);
 
-/* Find first window index of type RIBBON_WIN_READER, or -1 if none. */
-int ribbon_find_reader(const ribbon_t *r);
-
 /* Find first window index of type RIBBON_WIN_LAUNCHER, or -1 if none. */
 int ribbon_find_launcher(const ribbon_t *r);
 
 /* Find window index of type RIBBON_WIN_CANVAS matching canvas_id slot, or -1 if none. */
 int ribbon_find_canvas_slot(const ribbon_t *r, uint8_t canvas_id);
-
-/* Find window index of type RIBBON_WIN_READER matching reader_id slot, or -1 if none. */
-int ribbon_find_reader_slot(const ribbon_t *r, uint8_t reader_id);
-
-/* Identify range of windows intersecting the viewport at `view`.
- * Returns count of visible windows, writing indices to *first_idx and *last_idx if found. */
-int ribbon_visible_range(const ribbon_t *r, int32_t view, uint8_t *first_idx, uint8_t *last_idx);
-
-/* Perform one animation step moving m_view towards m_target.
- * Returns true if m_view changed (needs redraw), false if already at target. */
-bool ribbon_step_scroll(ribbon_t *r, int32_t step_px);
 
 /* The active window's next width preset, from the widest back to the
  * narrowest (in Y: alone and half of a pair). False when there is one only. */

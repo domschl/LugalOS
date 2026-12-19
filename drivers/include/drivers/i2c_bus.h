@@ -130,8 +130,6 @@ void i2c_fail_counts(i2c_fail_counts_t *out);
 
 /* Internal to the bus and its isolation test; not for device drivers. */
 bool i2c_task_alive(void);
-int  i2c_task_call(const uint8_t *req, uint32_t req_len,
-                   uint8_t *resp, uint32_t resp_max);
 
 #if defined(CONFIG_BOARD_RP2350)
 /* Drives a deliberate out-of-domain store from the bus task's U-mode half and

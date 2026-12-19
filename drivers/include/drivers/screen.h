@@ -272,10 +272,6 @@ void screen_repaint(screen_t *scr);
 /* Changes the layout, repainting everything; false (and nothing changed)
  * for an unknown layout or a split the screen is too narrow for. Asking for
  * the layout already showing changes nothing, the canvas included. */
-bool screen_set_layout(screen_t *scr, unsigned layout);
-bool screen_set_layout_vterm(screen_t *scr, uint8_t vterm_id, unsigned layout);
-bool screen_set_layout_vterm_named(screen_t *scr, uint8_t vterm_id, unsigned layout, const char *name);
-bool screen_set_layout_vterm_named_fmt(screen_t *scr, uint8_t vterm_id, unsigned layout, const char *name, uint8_t format, int16_t caller_pid);
 
 /* The text window's size, which is what a program may use. */
 void screen_text_size(const screen_t *scr, unsigned *cols, unsigned *rows);

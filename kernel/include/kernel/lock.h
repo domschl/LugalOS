@@ -200,7 +200,6 @@ void lock_task_reset(int pid);
 
 /* The spinlock this hart is holding, or NULL. Diagnostics only. */
 const char *lock_spin_held(void);
-const char *lock_spin_site(void);
 
 /* Violations counted since boot, and the last one described. `lockcheck` and
  * the selftest read these; nothing changes behaviour on them. */
@@ -211,8 +210,6 @@ uint32_t    lock_faults(void);
  * must not be reached with one held. Returns true if a violation was found,
  * so a caller that can refuse may. */
 bool lock_check_may_block(const char *what);
-bool lock_check_may_block_named(const char *what, const char *name,
-                                const char *site);
 
 /* --- No console output from inside a driver serve callback -----------------
  *
@@ -356,7 +353,6 @@ int  waitfor_target(int pid);
  *
  * Writes through printk_critical(), which takes no lock at all, so this is
  * safe from inside the lock protocol it reports on. */
-void waitfor_report_cycle(const char *what, int me, int target);
 
 /* Prints the checks and a LOCK_SELFTEST_OK / _FAIL marker; returns the number
  * of failures. */

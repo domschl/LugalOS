@@ -27,20 +27,48 @@ void moon_ui_layout(moon_ui_layout_t *ui, int w, int h) {
     const int bar_h = MOON_UI_TOUCH_MIN + 8;
     ui->ribbon_bar = rect(0, h - bar_h, w, bar_h);
     const int by = h - bar_h + 4;
-    const int bw = ui->narrow ? 50 : 84;
-    const int gap = ui->narrow ? 2 : 4;
-    int x = ui->narrow ? 4 : 10;
-    for (int i = 0; i < MOON_UI_RIBBON_SLOTS; i++) {
-        ui->ribbon[i] = rect(x, by, bw, MOON_UI_TOUCH_MIN);
-        x += bw + gap;
+    if (ui->narrow) {
+        const int bw = 50, sw = 50, gap = 2;
+        int x = 4;
+        for (int i = 0; i < MOON_UI_RIBBON_SLOTS; i++) {
+            ui->ribbon[i] = rect(x, by, bw, MOON_UI_TOUCH_MIN);
+            x += bw + gap;
+        }
+        x = w - 4 * (sw + gap);
+        ui->cat_btn   = rect(x, by, sw, MOON_UI_TOUCH_MIN);
+        ui->pause_btn = rect(x + (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
+        ui->speed_btn = rect(x + 2 * (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
+        ui->menu_btn  = rect(x + 3 * (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
+    } else if (w >= 1200) {
+        const int bw = 102, sw = 96, gap = 4;
+        int x = 10;
+        for (int i = 0; i < MOON_UI_RIBBON_SLOTS; i++) {
+            ui->ribbon[i] = rect(x, by, bw, MOON_UI_TOUCH_MIN);
+            x += bw + gap;
+        }
+        x = w - 4 * (sw + gap) - 4;
+        ui->cat_btn   = rect(x, by, sw, MOON_UI_TOUCH_MIN);
+        ui->pause_btn = rect(x + (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
+        ui->speed_btn = rect(x + 2 * (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
+        ui->menu_btn  = rect(x + 3 * (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
+    } else {
+        const int bw = 90, gap = 2;
+        int x = 2;
+        for (int i = 0; i < MOON_UI_RIBBON_SLOTS; i++) {
+            ui->ribbon[i] = rect(x, by, bw, MOON_UI_TOUCH_MIN);
+            x += bw + gap;
+        }
+        const int cat_w = 92, pause_w = 62, speed_w = 54, menu_w = 68;
+        const int right_total = cat_w + pause_w + speed_w + menu_w + 3 * gap;
+        x = w - right_total - 2;
+        ui->cat_btn   = rect(x, by, cat_w, MOON_UI_TOUCH_MIN);
+        x += cat_w + gap;
+        ui->pause_btn = rect(x, by, pause_w, MOON_UI_TOUCH_MIN);
+        x += pause_w + gap;
+        ui->speed_btn = rect(x, by, speed_w, MOON_UI_TOUCH_MIN);
+        x += speed_w + gap;
+        ui->menu_btn  = rect(x, by, menu_w, MOON_UI_TOUCH_MIN);
     }
-    /* Touch buttons on the right: B:CAT, P:PAUSE, +/-, ESC:MENU */
-    const int sw = ui->narrow ? 50 : 68;
-    x = w - 4 * (sw + gap) - (ui->narrow ? 0 : 4);
-    ui->cat_btn   = rect(x, by, sw, MOON_UI_TOUCH_MIN);
-    ui->pause_btn = rect(x + (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
-    ui->speed_btn = rect(x + 2 * (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
-    ui->menu_btn  = rect(x + 3 * (sw + gap), by, sw, MOON_UI_TOUCH_MIN);
 
     ui->minimap = rect(w - MINIMAP_SIZE - 10, h - bar_h - MINIMAP_SIZE - 8, MINIMAP_SIZE, MINIMAP_SIZE);
     ui->minimap_zone = rect(ui->minimap.x - 2, ui->minimap.y - 2, MINIMAP_SIZE + 4, MINIMAP_SIZE + 4);

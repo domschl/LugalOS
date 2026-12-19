@@ -234,7 +234,7 @@ static void emit_visible_rec(writer_vault_t *v, int16_t idx, uint8_t depth) {
     }
 }
 
-void writer_vault_rebuild_visible(writer_vault_t *v) {
+static void writer_vault_rebuild_visible(writer_vault_t *v) {
     if (!v || !v->entries || !v->vis_map) return;
     for (uint32_t i = 0; i < v->entry_count; i++) {
         v->entries[i].visible = 0u;

@@ -46,14 +46,6 @@ void readline_idle(void);
  * input sources) rather than limiting it. */
 int readline_poll(const char *prompt, char *out_buf, int max_len);
 
-/* Abandons a half-typed line, so the next readline_poll() starts fresh and
- * redraws its prompt. */
-void readline_poll_reset(void);
-
-/* Whether a partially typed line is currently outstanding. Lets a caller
- * avoid stepping on the user's in-progress input when it wants to redraw
- * something else. */
-bool readline_poll_active(void);
 /* The shell's Ctrl-X Ctrl-E box: kernel/editor.c without an evaluator, so
  * Ctrl-X Ctrl-E hands the text back (its length; 0 if the user left). */
 int edit_multiline_box(const char *initial_filename, char *out_buf, int max_len);

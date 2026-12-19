@@ -759,11 +759,7 @@ void reader_close_instance(uint8_t rid) {
     }
 }
 
-void reader_close(void) {
-    reader_close_instance(s_active_reader_rid);
-}
-
-uint8_t *reader_get_aa_backing(uint8_t rid, uint32_t *out_stride, int *out_w, int *out_h) {
+static uint8_t *reader_get_aa_backing(uint8_t rid, uint32_t *out_stride, int *out_w, int *out_h) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active || !s_readers[rid].aa_buf)
         return NULL;
     if (out_stride) *out_stride = s_readers[rid].aa_stride;
@@ -802,6 +798,9 @@ static void reader_show(uint8_t rid) {
     uint8_t req[2] = { 'W', rid }, reply[SCREEN_REPLY_LEN];
     (void)console_canvas(req, 2, reply);
 }
+
+static void reader_draw(uint8_t rid, const canvas1_t *c, int w, int h);
+static uint32_t reader_get_seq(uint8_t rid);
 
 void reader_update_instance(uint8_t rid) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
@@ -958,11 +957,11 @@ void reader_scroll_instance(uint8_t rid, int delta_y) {
     reader_update_instance(rid);
 }
 
-void reader_scroll(int delta_y) {
+static void reader_scroll(int delta_y) {
     reader_scroll_instance(s_active_reader_rid, delta_y);
 }
 
-void reader_touch_fling_instance(uint8_t rid, int dy, uint32_t ms) {
+static void reader_touch_fling_instance(uint8_t rid, int dy, uint32_t ms) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
     if (ms < 10) ms = 10;
     if (ms > 500) ms = 500;
@@ -1022,11 +1021,11 @@ void reader_touch_fling_instance(uint8_t rid, int dy, uint32_t ms) {
     reader_update_instance(rid);
 }
 
-void reader_touch_fling(int dy, uint32_t ms) {
+static void reader_touch_fling(int dy, uint32_t ms) {
     reader_touch_fling_instance(s_active_reader_rid, dy, ms);
 }
 
-void reader_drag(int dy) {
+static void reader_drag(int dy) {
     uint8_t rid = s_active_reader_rid;
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active || dy == 0) return;
     reader_state_t *r = &s_readers[rid];
@@ -1047,7 +1046,7 @@ void reader_drag(int dy) {
 #endif
 }
 
-void reader_drag_end(int dy, uint32_t ms) {
+static void reader_drag_end(int dy, uint32_t ms) {
     uint8_t rid = s_active_reader_rid;
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
     /* Still moving at least 3 mm over the last ~100 ms: a fling from there. */
@@ -1099,7 +1098,7 @@ static bool reader_jump_anchor(uint8_t rid, const char *anchor) {
     return false;
 }
 
-bool reader_back_instance(uint8_t rid) {
+static bool reader_back_instance(uint8_t rid) {
     if (rid >= READER_MAX_INSTANCES) return false;
     reader_state_t *r = &s_readers[rid];
     if (r->toc_mode) {
@@ -1123,10 +1122,6 @@ bool reader_back_instance(uint8_t rid) {
         return ok;
     }
     return false;
-}
-
-bool reader_back(void) {
-    return reader_back_instance(s_active_reader_rid);
 }
 
 /* The action bar's height. Its buttons are touched over more than they
@@ -1327,14 +1322,10 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y);
 
 static void reader_redraw_bar(uint8_t rid);
 
-uint8_t reader_active_instance(void) {
-    return s_active_reader_rid;
-}
-
 static uint16_t reader_hit(const reader_state_t *r, int x, int y, int *link, int16_t *idx_out);
 
 /* Arms what a tap there would act on (reader_hit()): nothing on a link. */
-void reader_press(uint8_t rid, int client_x, int client_y) {
+static void reader_press(uint8_t rid, int client_x, int client_y) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return;
     reader_state_t *r = &s_readers[rid];
     int link;
@@ -1350,7 +1341,7 @@ void reader_release(void) {
 
 /* A tap: the pressed button lets go first, then acts; the bar is drawn
  * again only if the action did not draw the reader. */
-bool reader_tap_instance(uint8_t rid, int client_x, int client_y) {
+static bool reader_tap_instance(uint8_t rid, int client_x, int client_y) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return false;
     bool was_armed = ugui_disarm(&s_readers[rid].ui_ctx);
     uint32_t seq = s_reader_seq[rid];
@@ -1670,11 +1661,7 @@ static bool reader_tap_act(uint8_t rid, int client_x, int client_y) {
     return reader_follow_target(rid, target);
 }
 
-bool reader_tap(int client_x, int client_y) {
-    return reader_tap_instance(s_active_reader_rid, client_x, client_y);
-}
-
-bool reader_follow_link_num_instance(uint8_t rid, int num) {
+static bool reader_follow_link_num_instance(uint8_t rid, int num) {
     if (rid >= READER_MAX_INSTANCES || !s_readers[rid].active) return false;
     reader_state_t *r = &s_readers[rid];
     for (int i = 0; i < r->link_count; i++) {
@@ -1686,10 +1673,6 @@ bool reader_follow_link_num_instance(uint8_t rid, int num) {
         }
     }
     return false;
-}
-
-bool reader_follow_link_num(int num) {
-    return reader_follow_link_num_instance(s_active_reader_rid, num);
 }
 
 #if READER_HAS_SIDEBAR
@@ -2119,10 +2102,6 @@ const char *reader_get_title_instance(uint8_t rid) {
     return s_readers[rid].title[0] ? s_readers[rid].title : "Reader";
 }
 
-const char *reader_get_title(void) {
-    return reader_get_title_instance(s_active_reader_rid);
-}
-
 const char *reader_get_path_instance(uint8_t rid) {
     if (rid >= READER_MAX_INSTANCES) return "";
     return s_readers[rid].path;
@@ -2136,20 +2115,12 @@ int reader_get_height_instance(uint8_t rid) {
     return rid < READER_MAX_INSTANCES ? s_readers[rid].total_h : 0;
 }
 
-const char *reader_get_path(void) {
-    return reader_get_path_instance(s_active_reader_rid);
-}
-
 bool reader_instance_is_active(uint8_t rid) {
     return (rid < READER_MAX_INSTANCES && s_readers[rid].active);
 }
 
 bool reader_is_active(void) {
     return reader_instance_is_active(s_active_reader_rid);
-}
-
-uint8_t reader_get_active_instance(void) {
-    return s_active_reader_rid;
 }
 
 void reader_set_active_instance(uint8_t rid) {
@@ -2783,7 +2754,7 @@ static void reader_draw_view(uint8_t rid, const canvas1_t *c, int w, int full_h,
     s_reader_seq[rid]++;
 }
 
-void reader_draw(uint8_t rid, const canvas1_t *c, int w, int h) {
+static void reader_draw(uint8_t rid, const canvas1_t *c, int w, int h) {
     reader_draw_view(rid, c, w, h, 0, h);
 }
 
@@ -2836,7 +2807,7 @@ static bool reader_scroll_step(uint8_t rid, const canvas1_t *c, int w, int h) {
     return true;
 }
 
-uint32_t reader_get_seq(uint8_t rid) {
+static uint32_t reader_get_seq(uint8_t rid) {
     if (rid >= READER_MAX_INSTANCES) return 0;
     return s_reader_seq[rid];
 }
@@ -2846,47 +2817,21 @@ uint32_t reader_get_seq(uint8_t rid) {
 void reader_init(void) {}
 bool reader_open(const char *resource) { (void)resource; return false; }
 int reader_open_instance(uint8_t rid, const char *resource) { (void)rid; (void)resource; return -1; }
-void reader_close(void) {}
 void reader_close_instance(uint8_t rid) { (void)rid; }
-void reader_scroll(int delta_y) { (void)delta_y; }
 void reader_scroll_instance(uint8_t rid, int delta_y) { (void)rid; (void)delta_y; }
-void reader_touch_fling(int dy, uint32_t ms) { (void)dy; (void)ms; }
-void reader_touch_fling_instance(uint8_t rid, int dy, uint32_t ms) { (void)rid; (void)dy; (void)ms; }
-void reader_drag(int dy) { (void)dy; }
-void reader_drag_end(int dy, uint32_t ms) { (void)dy; (void)ms; }
-bool reader_tap(int client_x, int client_y) { (void)client_x; (void)client_y; return false; }
-bool reader_tap_instance(uint8_t rid, int client_x, int client_y) { (void)rid; (void)client_x; (void)client_y; return false; }
-uint8_t reader_active_instance(void) { return 0; }
 int reader_open_window(const char *path, bool *reused) { (void)path; if (reused) *reused = false; return -1; }
-void reader_press(uint8_t rid, int client_x, int client_y) { (void)rid; (void)client_x; (void)client_y; }
 void reader_release(void) {}
-bool reader_follow_link_num(int num) { (void)num; return false; }
-bool reader_follow_link_num_instance(uint8_t rid, int num) { (void)rid; (void)num; return false; }
-void reader_draw(uint8_t rid, const canvas1_t *c, int w, int h) { (void)rid; (void)c; (void)w; (void)h; }
-const char *reader_get_title(void) { return "Reader"; }
 const char *reader_get_title_instance(uint8_t rid) { (void)rid; return "Reader"; }
-const char *reader_get_path(void) { return ""; }
 const char *reader_get_path_instance(uint8_t rid) { (void)rid; return ""; }
 int reader_get_scroll_instance(uint8_t rid) { (void)rid; return 0; }
 int reader_get_height_instance(uint8_t rid) { (void)rid; return 0; }
 bool reader_is_active(void) { return false; }
 bool reader_instance_is_active(uint8_t rid) { (void)rid; return false; }
-bool reader_back(void) { return false; }
-bool reader_back_instance(uint8_t rid) { (void)rid; return false; }
 bool reader_set_target(uint8_t rid, int w, int h) { (void)rid; (void)w; (void)h; return false; }
 void reader_update(void) {}
 void reader_update_instance(uint8_t rid) { (void)rid; }
-uint8_t reader_get_active_instance(void) { return 0; }
 void reader_set_active_instance(uint8_t rid) { (void)rid; }
 int reader_find_by_path(const char *path) { (void)path; return -1; }
-uint8_t *reader_get_aa_backing(uint8_t rid, uint32_t *out_stride, int *out_w, int *out_h) {
-    (void)rid;
-    if (out_stride) *out_stride = 0;
-    if (out_w) *out_w = 0;
-    if (out_h) *out_h = 0;
-    return NULL;
-}
-uint32_t reader_get_seq(uint8_t rid) { (void)rid; return 0; }
 int reader_layout_check(uint8_t rid) { (void)rid; return -1; }
 int reader_strip_check(uint8_t rid, int dy) { (void)rid; (void)dy; return -1; }
 void reader_strip_diff(uint8_t rid, int *y0, int *y1) { (void)rid; if (y0) *y0 = -1; if (y1) *y1 = -1; }

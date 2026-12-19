@@ -71,8 +71,6 @@ void view_post_call(void (*fn)(void *), void *arg);
 void view_call(void (*fn)(void *), void *arg);
 /* Waits until everything posted so far has run. */
 void view_sync(void);
-/* True on the views task (or where there is none: the caller is it). */
-bool view_in_task(void);
 /* On the views task: fn() about every 50 ms, between messages, for as long
  * as it returns true (a watch with a deadline, drivers/winclose.c). One at a
  * time; NULL stops it. */

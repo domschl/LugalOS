@@ -305,7 +305,8 @@ void umode_probe_run(void) {
     __atomic_store_n(&g_uprobe_busy, 0, __ATOMIC_RELEASE);
 }
 
-int umode_probe_read(uintptr_t addr, uint32_t *value) {
+#if defined(CONFIG_BOARD_ESP32C6)
+static int umode_probe_read(uintptr_t addr, uint32_t *value) {
     if (!mem_domain_enforced()) return -1;
     if (__atomic_exchange_n(&g_uprobe_busy, 1, __ATOMIC_ACQUIRE)) return -1;
     for (uint32_t i = 0; i < UPROBE_SHARED_BYTES; i++) g_uprobe_shared[i] = 0;
@@ -326,7 +327,6 @@ int umode_probe_read(uintptr_t addr, uint32_t *value) {
     return rc;
 }
 
-#if defined(CONFIG_BOARD_ESP32C6)
 /* What a U-mode task with no grant for them reaches, read by the kernel and then from U-mode: the
  * machine-mode interrupt controller and timer (in the CPU subsystem, 0x20000000-0x2fffffff), one
  * register each of the HP, CPU and LP peripherals no driver domain is granted, and kernel RAM as the

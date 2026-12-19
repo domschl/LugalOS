@@ -260,10 +260,6 @@ int lcdterm_task_start(void) {
 int lcdterm_task_start(void) { return -1; }
 #endif
 
-uint32_t lcdterm_task_call_count(void) { return g_lcdterm_calls; }
-
-/* One request to the task: op, then payload. False if the task is not
- * there to take it (it died, or never started), and the caller draws. */
 static bool lcdterm_send(uint8_t op, const char *p, uint32_t len) {
     if (!lcdterm_alive()) return false;
     uint8_t req[2u + LCDTERM_BATCH];
@@ -393,7 +389,7 @@ void lcdterm_repaint(void) {
     if (g_vt_ready) lcdterm_op(LCDTERM_OP_REPAINT, "", 0);
 }
 
-void lcdterm_set_title(const char *title) {
+static void lcdterm_set_title(const char *title) {
     if (!g_vt_ready) return;
     uint32_t n = (uint32_t)strlen(title);
     /* The task owns the state; reading it here is only a check that saves a
@@ -593,10 +589,6 @@ void lcdterm_console_putc(char c) {
 #if defined(CONFIG_BOARD_RP2350)
     else if (g_tee == LCD_TEE_USB) (void)usb_cdc_putc_wait(c, 20000u);   /* never drop mid-sequence */
 #endif
-}
-
-uint32_t lcdterm_unknown_sequences(void) {
-    return g_vt_ready ? g_scr->vt.unknown : 0;
 }
 
 /* `lcd test text`: every glyph, a pangram, reversed video, and a cursor. */
@@ -1094,10 +1086,7 @@ void lcdterm_screen_flush(void) { }
 void lcdterm_set_tee(unsigned mode) { (void)mode; }
 unsigned lcdterm_tee(void) { return LCD_TEE_OFF; }
 const console_screen_t *lcdterm_console_screen(void) { return NULL; }
-void lcdterm_set_title(const char *title) { (void)title; }
 void lcdterm_repaint(void) { }
-uint32_t lcdterm_unknown_sequences(void) { return 0; }
-uint32_t lcdterm_task_call_count(void) { return 0; }
 bool lcdterm_isolation_test(uintptr_t *out_canary, bool *out_exited_clean) { (void)out_canary; (void)out_exited_clean; return false; }
 int lcdterm_text_test(void) { return -1; }
 void lcdterm_scroll_test(unsigned n) { (void)n; }

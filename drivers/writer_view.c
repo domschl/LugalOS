@@ -858,10 +858,6 @@ static void writer_draw_band(uint8_t wid, const canvas1_t *c, int w, int full_h,
     s_writer_seq[wid]++;
 }
 
-void writer_draw(uint8_t wid, const canvas1_t *c, int w, int h) {
-    writer_draw_band(wid, c, w, h, 0, h);
-}
-
 static void writer_redraw(uint8_t wid, int clip_y0, int clip_y1) {
     if (wid >= WRITER_MAX_INSTANCES || !s_writers[wid].active) return;
     writer_state_t *ws = &s_writers[wid];
@@ -1085,6 +1081,8 @@ static void save_doc(uint8_t wid) {
     }
     writer_redraw(wid, 0, ws->win_h > 0 ? ws->win_h : 480);
 }
+
+static void writer_close_instance(uint8_t wid);
 
 static void request_open_note(uint8_t wid, const char *path, uint8_t pend_act) {
     writer_state_t *ws = &s_writers[wid];
@@ -2234,7 +2232,7 @@ static uint8_t *writer_get_aa_backing(uint8_t wid, uint32_t *stride, int *w, int
     return s_writers[wid].aa_buf;
 }
 
-uint32_t writer_get_seq(uint8_t wid) {
+static uint32_t writer_get_seq(uint8_t wid) {
     if (wid >= WRITER_MAX_INSTANCES) return 0;
     return s_writer_seq[wid];
 }
@@ -2249,7 +2247,7 @@ void writer_init(void) {
     memset(s_writer_seq, 0, sizeof(s_writer_seq));
 }
 
-bool writer_open_instance(uint8_t wid, const char *path) {
+static bool writer_open_instance(uint8_t wid, const char *path) {
     if (wid >= WRITER_MAX_INSTANCES) return false;
     writer_close_instance(wid);
 
@@ -2291,7 +2289,7 @@ bool writer_open(const char *path) {
     return writer_open_instance(0, path);
 }
 
-void writer_close_instance(uint8_t wid) {
+static void writer_close_instance(uint8_t wid) {
     if (wid >= WRITER_MAX_INSTANCES) return;
     writer_state_t *ws = &s_writers[wid];
 #if !defined(LUGALOS_HOST_UI)
@@ -2309,13 +2307,6 @@ void writer_close_instance(uint8_t wid) {
         ws->aa_pages = 0;
     }
     ws->active = false;
-}
-
-bool writer_is_active(void) {
-    for (uint8_t i = 0; i < WRITER_MAX_INSTANCES; i++) {
-        if (s_writers[i].active) return true;
-    }
-    return false;
 }
 
 bool writer_slot_active(uint8_t wid) {
@@ -2412,15 +2403,10 @@ const view_ops_t g_writer_view = {
 
 void writer_init(void) {}
 bool writer_open(const char *path) { (void)path; return false; }
-bool writer_open_instance(uint8_t wid, const char *path) { (void)wid; (void)path; return false; }
 int  writer_open_window(const char *path) { (void)path; return -1; }
-void writer_close_instance(uint8_t wid) { (void)wid; }
-bool writer_is_active(void) { return false; }
 bool writer_slot_active(uint8_t wid) { (void)wid; return false; }
-void writer_draw(uint8_t wid, const canvas1_t *c, int w, int h) { (void)wid; (void)c; (void)w; (void)h; }
 const char *writer_get_title_instance(uint8_t wid) { (void)wid; return "Writer"; }
 const char *writer_get_path_instance(uint8_t wid) { (void)wid; return ""; }
-uint32_t writer_get_seq(uint8_t wid) { (void)wid; return 0; }
 void writer_set_mode(uint8_t wid, writer_mode_t mode) { (void)wid; (void)mode; }
 
 const view_ops_t g_writer_view = {

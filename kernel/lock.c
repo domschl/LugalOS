@@ -168,10 +168,9 @@ bool lock_check_may_console(void) {
 }
 
 const char *lock_spin_held(void) { return g_spin_name[hart_id()]; }
-const char *lock_spin_site(void) { return g_spin_site[hart_id()]; }
 uint32_t    lock_faults(void)    { return g_lock_faults; }
 
-bool lock_check_may_block_named(const char *what, const char *name,
+static bool lock_check_may_block_named(const char *what, const char *name,
                                 const char *site) {
     /* The hart and its depth read with interrupts masked (2026-10-05): this
      * runs in task context, and a task preempted between the two and resumed
@@ -356,7 +355,7 @@ void waitfor_leave(int me) {
     spin_unlock_irqrestore(&g_waitfor_lock, f);
 }
 
-void waitfor_report_cycle(const char *what, int me, int target) {
+static void waitfor_report_cycle(const char *what, int me, int target) {
     uint32_t h = hart_id();
     if (g_check_busy[h]) return;
     g_lock_faults++;

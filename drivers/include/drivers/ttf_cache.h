@@ -22,12 +22,8 @@ typedef struct {
 
 bool ttf_cache_available(void);
 bool ttf_cache_load(const char *path);
-bool ttf_cache_load_slot(uint8_t font_id, const char *path, uint32_t script_tag);
 void ttf_cache_unload(void);
 bool ttf_cache_ensure_default(void);
-bool ttf_cache_ensure_tibetan(void);
-bool ttf_cache_ensure_math(void);
-void ttf_cache_reset_probe(void);
 
 /* Lookup or rasterize a glyph by codepoint or shaped glyph ID at `cell_h` px;
  * returns NULL only if no font is loaded or the cache cannot allocate PSRAM.
@@ -45,9 +41,6 @@ int ttf_cache_baseline_px(int cell_h);
  * and return the font slot used (`out_font_id`) + shaped glyph count. */
 int ttf_cache_shape_run(const uint32_t *cps, int count, int cell_h,
                         uint8_t *out_font_id, ttf_shaped_glyph_t *out, int max_out);
-
-/* Pre-rasterize ASCII 0x20..0x7E for `cell_h` px. */
-void ttf_cache_warm_ascii(int cell_h);
 
 /* Cache statistics for `ttf` / `reader` diagnostics. */
 void ttf_cache_stats(uint32_t *out_hits, uint32_t *out_misses,

@@ -111,9 +111,6 @@
 
 uint32_t stack_used_bytes(void);
 
-/* Total size of the boot stack region, from the linker script. */
-uint32_t stack_size_bytes(void);
-
 /* The board's RAM map, all figures in bytes.
  *
  * `image_bytes` is everything from the start of RAM through the end of .bss:

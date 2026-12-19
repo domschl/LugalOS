@@ -43,7 +43,7 @@ uint32_t stack_used_bytes(void) {
     return (uint32_t)((uintptr_t)top - (uintptr_t)p);
 }
 
-uint32_t stack_size_bytes(void) {
+static uint32_t stack_size_bytes(void) {
     return (uint32_t)((uintptr_t)_stack_top - (uintptr_t)_stack_bottom);
 }
 

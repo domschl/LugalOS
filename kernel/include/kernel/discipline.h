@@ -72,11 +72,6 @@ bool discipline_feed(int64_t offset_us, uint64_t at_mono_us);
 
 void discipline_status(disc_status_t *out);
 
-/* Forgets everything learned. For the selftest, which must not leave a
- * scripted rate estimate behind on a running clock, and for a caller that
- * knows the reference has changed underneath it. */
-void discipline_reset(void);
-
 /* `disciplineselftest`: the loop's own checks, on every target. */
 void discipline_selftest(void);
 

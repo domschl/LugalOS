@@ -165,7 +165,7 @@ void view_start(void) {
     if (pid >= 0) s_view_pid = pid;
 }
 
-bool view_in_task(void) {
+static bool view_in_task(void) {
     return s_view_pid < 0 || sched_current_pid() == s_view_pid;
 }
 
@@ -202,7 +202,6 @@ static void view_enqueue_nowait(const view_msg_t *m) {
 
 void view_set_tick(bool (*fn)(void)) { (void)fn; }
 void view_start(void) {}
-bool view_in_task(void) { return true; }
 bool view_pending(void) { return false; }
 
 static void view_enqueue(view_msg_t *m, bool wait) {

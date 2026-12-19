@@ -8,6 +8,12 @@
 #include "moon_ambient.h"
 #include "moon_cyber.h"
 #include "moon_platform.h"
+#if defined(__STDC_HOSTED__) && __STDC_HOSTED__
+#include <stdio.h>
+#else
+#include "kernel/printk.h"
+#define snprintf ksnprintf
+#endif
 #include <string.h>
 
 static void moon_apply_volume(moon_game_t *game, int percent);
@@ -1927,20 +1933,20 @@ static void render_build_ribbon(const moon_game_t *game, const moon_surface_t *s
     static const char *labels[MOON_CAT_COUNT][8] = {
         [MOON_CAT_POWER] = {
             "E:STANDBY",
-            "1:SOLAR 10t", "2:BATT  20t", "3:CABLE  2t",
+            "1:SOLAR 10t", "2:BATT 20t", "3:CABLE 2t",
             "-", "-", "-",
             "R:RECYCLE"
         },
         [MOON_CAT_LIFECRYO] = {
             "E:STANDBY",
-            "1:OXY   25t", "2:HAB   50t", "3:HYDRO 80t",
-            "4:DEWAR 35t", "5:CABLE  2t", "-",
+            "1:OXY 25t", "2:HAB 50t", "3:HYDRO 80t",
+            "4:DEWAR 35t", "5:CABLE 2t", "-",
             "R:RECYCLE"
         },
         [MOON_CAT_LOGISTICS] = {
             "E:STANDBY",
-            "1:SINT  15t", "2:PAVER  5t", "3:PAD  120t",
-            "4:CABLE  2t", "-", "-",
+            "1:SINT 15t", "2:PAVER 5t", "3:PAD 120t",
+            "4:CABLE 2t", "-", "-",
             "R:RECYCLE"
         }
     };
@@ -2317,37 +2323,56 @@ static void render_hud_bar(const moon_game_t *game, const moon_surface_t *surf) 
     uint16_t clk_col = res->is_night ? COLOR_LASER_CYAN : COLOR_GOLD_FOIL;
     int hud_text_x = game->ui.clock_cx + game->ui.clock_r + 6;
 
-    /* One table for both layouts: x, colour, format and four values per readout.
+    /* One table for both layouts: colour, format and four values per readout.
+     * Items flow left-to-right from formatted widths so they never overlap.
      * The wide layout shows the clock's next event and a colour marker per item. */
     const bool narrow = (surf->width < 800);
     const int hud_h = game->ui.hud.h - 1;
     moon_blit_fill_rect(surf, 0, 0, surf->width, hud_h, RGB565(14, 16, 20));
     moon_blit_line(surf, 0, hud_h, surf->width - 1, hud_h, COLOR_GOLD_FOIL);
     const int ty = narrow ? 4 : 8;
+    const int item_gap = narrow ? 8 : (surf->width >= 1200 ? 16 : 8);
 
-    moon_blit_text_fmt(surf, hud_text_x, ty, clk_col, 0, true, narrow ? "D%02d %02d:%02d" : "D%02d %02d:%02d %s %d:%02d",
-                       res->lunar_day, clk.minutes / 60, clk.minutes % 60,
+    char buf[96];
+    int len = snprintf(buf, sizeof(buf),
+                       narrow ? "D%02d %02d:%02d" : "D%02d %02d:%02d %s %d:%02d",
+                       (int)res->lunar_day, clk.minutes / 60, clk.minutes % 60,
                        clk.next_is_dusk ? "dusk" : "dawn", clk.next_in_min / 60, clk.next_in_min % 60);
+    if (len < 0) len = 0;
+    if (len >= (int)sizeof(buf)) len = (int)sizeof(buf) - 1;
+    moon_blit_text(surf, hud_text_x, ty, buf, clk_col, 0, true);
+    int x = hud_text_x + len * MOON_FONT_W + item_gap;
 
-    struct { int16_t xw, xn; uint16_t col; const char *fw, *fn; int v[4]; } hud[] = {
-        { 200,  98, pwr_col, "PWR %d/%dkW BATT %d/%dkWh", "P:%d/%d",
+    struct { uint16_t col; const char *fw, *fn; int v[4]; } hud[] = {
+        { pwr_col, "PWR %d/%dkW BATT %d/%dkWh", "P:%d/%d",
           { res->power_produced_kw, res->power_consumed_kw, batt_kwh, res->battery_capacity_kwh } },
-        { 0,   168, pwr_col, NULL, "B:%d", { batt_kwh } },
-        { 440, 216, COLOR_REGOLITH_LIGHT, "RGL %dkg", "R:%d", { rgl_kg } },
-        { 535, 272, o2_col, "O2 %dkg", "O2:%d", { o2_kg } },
-        { 615, 320, water_col, "H2O %dL", "W:%d", { water_l } },
-        { 695, 368, ls_col, "CREW %d/%d (LS:%d%%)", "CRW:%d/%d (%d%%)",
+        { pwr_col, NULL, "B:%d", { batt_kwh } },
+        { COLOR_REGOLITH_LIGHT, "RGL %dkg", "R:%d", { rgl_kg } },
+        { o2_col, "O2 %dkg", "O2:%d", { o2_kg } },
+        { water_col, "H2O %dL", "W:%d", { water_l } },
+        { ls_col, "CREW %d/%d (LS:%d%%)", "CRW:%d/%d (%d%%)",
           { res->population, res->max_population, res->life_support_pct } },
-        { 810, 492, RGB565(120, 210, 255), "FUEL %d/%dkg", "F:%d/%d",
+        { RGB565(120, 210, 255), "FUEL %d/%dkg", "F:%d/%d",
           { fixed_to_int(res->lh2_stored_kg) + fixed_to_int(res->lox_stored_kg),
             res->lh2_capacity_kg + res->lox_capacity_kg } },
     };
+    const int x_limit = game->ui.hud_menu_btn.x - 4;
     for (unsigned i = 0; i < sizeof(hud) / sizeof(hud[0]); i++) {
         const char *fmt = narrow ? hud[i].fn : hud[i].fw;
         if (!fmt) continue;
-        int x = narrow ? hud[i].xn : hud[i].xw + 10;
-        if (!narrow) moon_blit_fill_rect(surf, x - 10, 10, 6, 12, hud[i].col);
-        moon_blit_text_fmt(surf, x, ty, hud[i].col, 0, true, fmt, hud[i].v[0], hud[i].v[1], hud[i].v[2], hud[i].v[3]);
+        len = snprintf(buf, sizeof(buf), fmt, hud[i].v[0], hud[i].v[1], hud[i].v[2], hud[i].v[3]);
+        if (len < 0) len = 0;
+        if (len >= (int)sizeof(buf)) len = (int)sizeof(buf) - 1;
+        int text_w = len * MOON_FONT_W;
+        if (x + (narrow ? 0 : 10) + text_w > x_limit) break;
+        if (!narrow) {
+            moon_blit_fill_rect(surf, x, 10, 6, 12, hud[i].col);
+            moon_blit_text(surf, x + 10, ty, buf, hud[i].col, 0, true);
+            x += 10 + text_w + item_gap;
+        } else {
+            moon_blit_text(surf, x, ty, buf, hud[i].col, 0, true);
+            x += text_w + item_gap;
+        }
     }
 
     render_clock(game, surf);

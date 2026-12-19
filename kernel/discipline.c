@@ -364,7 +364,7 @@ void discipline_status(disc_status_t *out) {
                        + out->sd_offset_us;
 }
 
-void discipline_reset(void) {
+static void discipline_reset(void) {
     g_state = DISC_UNSET;
     g_samples = g_accepted = g_rejected = g_consec_rejects = 0;
     g_freq_ppb = 0;

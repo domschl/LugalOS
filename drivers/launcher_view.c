@@ -40,24 +40,16 @@ bool launcher_open(void) { return false; }
 void launcher_close(void) {}
 bool launcher_is_active(void) { return false; }
 uint8_t launcher_get_slot_id(void) { return 0; }
-bool launcher_set_target(uint8_t slot_id, int w, int h) { (void)slot_id; (void)w; (void)h; return false; }
-void launcher_draw(const canvas1_t *c, int w, int h) { (void)c; (void)w; (void)h; }
 void launcher_update(void) {}
 bool launcher_tap(int client_x, int client_y) { (void)client_x; (void)client_y; return false; }
-void launcher_press(int client_x, int client_y) { (void)client_x; (void)client_y; }
 void launcher_release(void) {}
-void launcher_scroll(int delta_y) { (void)delta_y; }
 void launcher_gallery(bool on) { (void)on; }
-void launcher_alert(const char *title, const char *msg) { (void)title; (void)msg; }
 void launcher_ask(const char *icon, const char *title, const char *msg, const char *const *buttons, int count,
                   int cancel, launcher_ask_fn done, void *arg) {
     (void)icon; (void)title; (void)msg; (void)buttons; (void)count; (void)cancel; (void)done; (void)arg;
 }
 void launcher_ask_dismiss(launcher_ask_fn done, void *arg) { (void)done; (void)arg; }
-bool launcher_drag_target(int client_x, int client_y) { (void)client_x; (void)client_y; return false; }
-void launcher_pointer_move(int client_x, int client_y) { (void)client_x; (void)client_y; }
 void launcher_drag(int dy) { (void)dy; }
-void launcher_drag_end(int dy, uint32_t ms) { (void)dy; (void)ms; }
 static void launcher_view_none(uint8_t inst, const win_event_t *ev) { (void)inst; (void)ev; }
 static void launcher_view_noop(uint8_t inst) { (void)inst; }
 static void launcher_view_noresize(uint8_t inst, int w, int h) { (void)inst; (void)w; (void)h; }
@@ -68,8 +60,6 @@ const view_ops_t g_launcher_view = { .name = "launcher", .active = launcher_view
                                      .captures = NULL, .resize = launcher_view_noresize, .close = launcher_view_noop,
                                      .surface = launcher_view_nosurface, .seq = launcher_view_noseq };
 bool launcher_poll_exec(char *out_cmd, size_t max_len) { (void)out_cmd; (void)max_len; return false; }
-uint8_t *launcher_get_aa_backing(uint32_t *out_stride, int *out_w, int *out_h) { (void)out_stride; (void)out_w; (void)out_h; return NULL; }
-uint32_t launcher_get_seq(void) { return 0; }
 void launcher_report(void) { cprintf("launcher: not present on headless board\n"); }
 bool launcher_bench_show(int face, const char *dir, int *was_face, char *was_dir, unsigned cap) {
     (void)face; (void)dir; (void)was_face; (void)was_dir; (void)cap;
@@ -279,6 +269,10 @@ static bool focus_canvas_by_name(const char *name) {
     return false;
 }
 
+static void launcher_alert(const char *title, const char *msg);
+static uint8_t *launcher_get_aa_backing(uint32_t *out_stride, int *out_w, int *out_h);
+static uint32_t launcher_get_seq(void);
+
 static void open_doc_in_reader(const char *doc_path) {
     if (!doc_path || !*doc_path) doc_path = "index.md";
 
@@ -323,7 +317,7 @@ uint8_t launcher_get_slot_id(void) {
     return s_launcher.slot_id;
 }
 
-bool launcher_set_target(uint8_t slot_id, int w, int h) {
+static bool launcher_set_target(uint8_t slot_id, int w, int h) {
     bool changed = (s_launcher.slot_id != slot_id || s_launcher.win_w != w || s_launcher.win_h != h);
     s_launcher.slot_id = slot_id;
     s_launcher.win_w = w;
@@ -675,7 +669,7 @@ void launcher_ask(const char *icon, const char *title, const char *msg, const ch
     launcher_update();
 }
 
-void launcher_alert(const char *title, const char *msg) {
+static void launcher_alert(const char *title, const char *msg) {
     if (!s_launcher.active) return;
     launcher_ask(NULL, title, msg, k_alert_ok, 1, 0, NULL, NULL);
 }
@@ -857,12 +851,12 @@ static bool launcher_gallery_key(key_event_t k) {
 /* accepted: read by the touch task (console_touch_captures()) while the
  * views task may be redrawing: the hit-boxes are a bounded array, and a
  * stale answer costs one contact taken as a gesture or a drag. */
-bool launcher_drag_target(int client_x, int client_y) {
+static bool launcher_drag_target(int client_x, int client_y) {
     return s_launcher.active && ugui_drag_at(&s_launcher.ui_ctx, client_x, client_y);
 }
 
 /* A captured finger at (client_x, client_y): the armed slider follows it. */
-void launcher_pointer_move(int client_x, int client_y) {
+static void launcher_pointer_move(int client_x, int client_y) {
     if (s_launcher.active && s_launcher.ui_ctx.armed_id == LAUNCHER_ID_SCROLLBAR) {
         launcher_scrollbar_to(client_y);
         return;
@@ -882,7 +876,7 @@ void launcher_gallery(bool on) {
     launcher_update();
 }
 
-void launcher_draw(const canvas1_t *c, int w, int h) {
+static void launcher_draw(const canvas1_t *c, int w, int h) {
     if ((!c && !s_launcher.aa_buf) || w <= 0 || h <= 0) return;
 
     const int s = CHROME_SCALE;
@@ -1092,7 +1086,7 @@ static void launcher_scrollbar_to(int y) {
     launcher_update();
 }
 
-void launcher_press(int client_x, int client_y) {
+static void launcher_press(int client_x, int client_y) {
     if (!s_launcher.active) return;
     if (ugui_arm(&s_launcher.ui_ctx, client_x, client_y)) launcher_update();
     if (s_launcher.ui_ctx.armed_id == LAUNCHER_ID_SCROLLBAR) launcher_scrollbar_to(client_y);
@@ -1517,7 +1511,7 @@ static bool launcher_activate(uint16_t id, int16_t hit_idx) {
     return false;
 }
 
-void launcher_scroll(int delta_y) {
+static void launcher_scroll(int delta_y) {
     if (!s_launcher.active || s_launcher.gal.on) return;
     if (s_launcher.face == FACE_FILES) {
         s_launcher.scroll_px += (delta_y > 0 ? 2 : -2) * (s_launcher.item_h > 0 ? s_launcher.item_h : 40);
@@ -1543,7 +1537,7 @@ void launcher_drag(int dy) {
 /* The drag's end: a finger still moving (dy over its last ms) glides on,
  * its speed halving at each of up to four steps -- in whole pixels, drawn
  * as it goes. */
-void launcher_drag_end(int dy, uint32_t ms) {
+static void launcher_drag_end(int dy, uint32_t ms) {
     if (!s_launcher.active || ms == 0 || dy == 0) return;
     int step = (int)((long)dy * 48 / (long)ms);          /* px per ~48 ms */
     for (int i = 0; i < 4 && (step > 1 || step < -1); i++) {
@@ -1781,7 +1775,7 @@ bool launcher_poll_exec(char *out_cmd, size_t max_len) {
     return got;
 }
 
-uint8_t *launcher_get_aa_backing(uint32_t *out_stride, int *out_w, int *out_h) {
+static uint8_t *launcher_get_aa_backing(uint32_t *out_stride, int *out_w, int *out_h) {
     if (!s_launcher.active || !s_launcher.aa_buf) return NULL;
     if (out_stride) *out_stride = s_launcher.aa_stride;
     if (out_w) *out_w = s_launcher.win_w;
@@ -1789,7 +1783,7 @@ uint8_t *launcher_get_aa_backing(uint32_t *out_stride, int *out_w, int *out_h) {
     return s_launcher.aa_buf;
 }
 
-uint32_t launcher_get_seq(void) {
+static uint32_t launcher_get_seq(void) {
     return s_launcher.seq;
 }
 

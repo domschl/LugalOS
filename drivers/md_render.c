@@ -52,13 +52,13 @@ void md_render_fill(const md_render_cfg_t *cfg, int x0, int y0, int x1, int y1,
               gray, pat1);
 }
 
-void md_render_hline(const md_render_cfg_t *cfg, int x0, int x1, int y,
+static void md_render_hline(const md_render_cfg_t *cfg, int x0, int x1, int y,
                      uint8_t gray, unsigned pat1) {
     if (!cfg || cfg->measure_only || !cfg->surf) return;
     ugui_hline(cfg->surf, x0, x1, y, 1, gray, pat1);
 }
 
-int md_render_serif_text(const md_render_cfg_t *cfg, int x, int y,
+static int md_render_serif_text(const md_render_cfg_t *cfg, int x, int y,
                          const char *s, uint32_t len, bool bold, bool italic) {
     if (!cfg || cfg->measure_only || !cfg->surf) return 0;
     return ugui_face_text(cfg->surf, cfg->face, x, y, s, len, bold, italic, false);
@@ -137,7 +137,7 @@ static bool span_has_non_ascii(const char *s, size_t len) {
     return false;
 }
 
-unsigned md_render_text_width(const md_render_cfg_t *cfg, bool is_code_mono,
+static unsigned md_render_text_width(const md_render_cfg_t *cfg, bool is_code_mono,
                               const char *s, size_t len) {
     if (!cfg) return 0;
     if (is_code_mono) {

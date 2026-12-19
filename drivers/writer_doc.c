@@ -13,6 +13,8 @@
 
 #define WDOC_PAGE_SIZE 4096u
 
+static bool writer_doc_reindex(writer_doc_t *doc);
+
 static void undo_clear(writer_undo_t *u) {
     u->head = 0;
     u->cur = 0;
@@ -622,7 +624,7 @@ static void push_block(writer_doc_t *doc, uint32_t start, uint32_t end,
     b->_pad = 0;
 }
 
-bool writer_doc_reindex(writer_doc_t *doc) {
+static bool writer_doc_reindex(writer_doc_t *doc) {
     if (!doc || !doc->blocks) return false;
     doc->block_count = 0;
 

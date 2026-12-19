@@ -157,7 +157,7 @@ bool ttf_cache_available(void) {
     return ok;
 }
 
-bool ttf_cache_load_slot(uint8_t font_id, const char *path, uint32_t script_tag) {
+static bool ttf_cache_load_slot(uint8_t font_id, const char *path, uint32_t script_tag) {
     if (font_id >= TTF_FONT_SLOTS || !path || !*path) return false;
     vfs_stat_t st;
     if (vfs_stat(path, &st) != 0 || st.is_dir || st.size < 64u) return false;
@@ -268,7 +268,7 @@ bool ttf_cache_ensure_default(void) {
     return false;
 }
 
-bool ttf_cache_ensure_tibetan(void) {
+static bool ttf_cache_ensure_tibetan(void) {
     if (!vfs_volume_mounted("sd0") && !vfs_volume_mounted("nvme0")) return false;
     ylock_acquire(&s_ttf_lock);
     ttf_font_slot_t *fs = &s_tc.fonts[TTF_FONT_TIBETAN];
@@ -293,7 +293,7 @@ bool ttf_cache_ensure_tibetan(void) {
     return false;
 }
 
-bool ttf_cache_ensure_math(void) {
+static bool ttf_cache_ensure_math(void) {
     if (!vfs_volume_mounted("sd0") && !vfs_volume_mounted("nvme0")) return false;
     ylock_acquire(&s_ttf_lock);
     ttf_font_slot_t *fs = &s_tc.fonts[TTF_FONT_MATH];
@@ -316,14 +316,6 @@ bool ttf_cache_ensure_math(void) {
         if (ttf_cache_load_slot(TTF_FONT_MATH, k_paths[i], OT_TAG('m', 'a', 't', 'h'))) return true;
     }
     return false;
-}
-
-void ttf_cache_reset_probe(void) {
-    ylock_acquire(&s_ttf_lock);
-    for (uint8_t i = 0; i < TTF_FONT_SLOTS; i++) {
-        s_tc.fonts[i].probed = false;
-    }
-    ylock_release(&s_ttf_lock);
 }
 
 static uint32_t hash_key(uint8_t font_id, int cell_h, uint16_t gid) {
@@ -496,13 +488,6 @@ int ttf_cache_shape_run(const uint32_t *cps, int count, int cell_h,
     return n;
 }
 
-void ttf_cache_warm_ascii(int cell_h) {
-    if (cell_h <= 0) return;
-    for (uint32_t cp = 0x20u; cp <= 0x7Eu; cp++) {
-        (void)ttf_cache_get(cell_h, cp, NULL);
-    }
-}
-
 void ttf_cache_stats(uint32_t *out_hits, uint32_t *out_misses,
                      uint32_t *out_entries, uint32_t *out_arena_used,
                      uint32_t *out_arena_cap) {
@@ -519,14 +504,8 @@ void ttf_cache_stats(uint32_t *out_hits, uint32_t *out_misses,
 
 bool ttf_cache_available(void) { return false; }
 bool ttf_cache_load(const char *path) { (void)path; return false; }
-bool ttf_cache_load_slot(uint8_t font_id, const char *path, uint32_t script_tag) {
-    (void)font_id; (void)path; (void)script_tag; return false;
-}
 void ttf_cache_unload(void) {}
 bool ttf_cache_ensure_default(void) { return false; }
-bool ttf_cache_ensure_tibetan(void) { return false; }
-bool ttf_cache_ensure_math(void) { return false; }
-void ttf_cache_reset_probe(void) {}
 const ttf_glyph_metrics_t *ttf_cache_get(int cell_h, uint32_t codepoint,
                                          const uint8_t **out_aa) {
     (void)cell_h; (void)codepoint;
@@ -551,7 +530,6 @@ int ttf_cache_shape_run(const uint32_t *cps, int count, int cell_h,
     (void)cps; (void)count; (void)cell_h; (void)out_font_id; (void)out; (void)max_out;
     return 0;
 }
-void ttf_cache_warm_ascii(int cell_h) { (void)cell_h; }
 void ttf_cache_stats(uint32_t *out_hits, uint32_t *out_misses,
                      uint32_t *out_entries, uint32_t *out_arena_used,
                      uint32_t *out_arena_cap) {

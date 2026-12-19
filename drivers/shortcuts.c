@@ -8,7 +8,6 @@
 
 /* No screen, no launcher: nothing kept. */
 void shortcuts_load(void) {}
-void shortcuts_ensure_user_dirs(void) {}
 const char *shortcuts_default_books_dir(void) { return "/sd0/Books"; }
 const char *shortcuts_default_notes_dir(void) { return "/sd0/Notes"; }
 int shortcuts_count(void) { return 0; }
@@ -22,9 +21,6 @@ bool shortcuts_add(shortcut_type_t type, const char *target, const char *label, 
 bool shortcuts_remove(int i) { (void)i; return false; }
 bool shortcuts_move(int i, int by) { (void)i; (void)by; return false; }
 bool shortcuts_rename(int i, const char *label) { (void)i; (void)label; return false; }
-bool shortcuts_reset(void) { return false; }
-const char *shortcuts_type_name(shortcut_type_t t) { (void)t; return "app"; }
-int shortcuts_type_of(const char *name) { (void)name; return -1; }
 void shortcuts_cmd(const char *args) { (void)args; cprintf("shortcuts: no screen on this board\n"); }
 
 #else
@@ -54,11 +50,11 @@ static struct {
 
 static const char *const k_types[] = { "app", "doc", "dir", "book" };
 
-const char *shortcuts_type_name(shortcut_type_t t) {
+static const char *shortcuts_type_name(shortcut_type_t t) {
     return (unsigned)t < 4u ? k_types[t] : "app";
 }
 
-int shortcuts_type_of(const char *name) {
+static int shortcuts_type_of(const char *name) {
     for (int i = 0; i < 4; i++)
         if (name && strcmp(name, k_types[i]) == 0) return i;
     return -1;
@@ -122,7 +118,7 @@ static void ensure_named_dir(const char *vol_root, const char *want_name) {
     }
 }
 
-void shortcuts_ensure_user_dirs(void) {
+static void shortcuts_ensure_user_dirs(void) {
     if (vfs_volume_mounted("nvme0")) {
         ensure_named_dir("/nvme0", "Books");
         ensure_named_dir("/nvme0", "Notes");
@@ -279,7 +275,7 @@ bool shortcuts_rename(int i, const char *label) {
     return save();
 }
 
-bool shortcuts_reset(void) {
+static bool shortcuts_reset(void) {
     shortcuts_ensure_user_dirs();
     (void)vfs_remove(SC_NVME);
     (void)vfs_remove(SC_SD);

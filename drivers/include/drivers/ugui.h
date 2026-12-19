@@ -87,8 +87,6 @@ typedef struct {
 /* Reset hit-box registry before a draw pass */
 void ugui_begin(ugui_ctx_t *ctx);
 
-/* Register an explicit hit-box in the current draw pass */
-void ugui_add_hit(ugui_ctx_t *ctx, ugui_rect_t r, uint16_t id, int16_t index);
 /* Register a hit-box clipped to surface s's clip rect and slop bounds */
 void ugui_add_hit_s(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r, uint16_t id, int16_t index);
 /* ... one that follows a finger or a held mouse button (UGUI_HIT_DRAG: a
@@ -114,7 +112,6 @@ int  ugui_target_px(void);
 /* The screen's pixels per inch at run time (a panel's, an HDMI monitor's
  * from its EDID; 0 for a screen in RAM), and tenths of a millimetre on it
  * in pixels (0 without a DPI): for sizes a finger or an eye judges. */
-int  ugui_dpi(void);
 int  ugui_mm_px(int tenths_mm);
 void ugui_set_min_target(ugui_ctx_t *ctx, int min_px);
 void ugui_slop_bounds(ugui_ctx_t *ctx, ugui_rect_t r);
@@ -170,7 +167,6 @@ typedef enum {
 } ugui_nav_t;
 
 ugui_nav_t ugui_nav(ugui_ctx_t *ctx, uint32_t key, uint8_t mods, uint16_t *id, int16_t *index);
-bool ugui_is_focused(const ugui_ctx_t *ctx, uint16_t id, int16_t index);
 
 /* After a pass: the focus is kept on a widget that exists (the first one if
  * its widget is gone) and, when shown, drawn as a dotted ring inside it that
@@ -187,8 +183,6 @@ void ugui_box_shadow(const ugui_surface_t *s, ugui_rect_t r, bool inverted);
 
 /* Typography helpers (proportional serif and monospace) */
 int ugui_serif_line_h(const ugui_surface_t *s);
-int ugui_mono_cell_w(const ugui_surface_t *s);
-int ugui_mono_cell_h(const ugui_surface_t *s);
 int ugui_text_serif_width(const ugui_surface_t *s, const char *str, uint32_t len);
 int ugui_text_serif(const ugui_surface_t *s, int x, int y, const char *str, uint32_t len,
                     bool bold, bool italic, bool inverted);
@@ -289,11 +283,6 @@ typedef struct {
 int ugui_icon_grid(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r, const ugui_grid_item_t *items, int n,
                    int cell_w, int cell_h, int selected, uint16_t id);
 
-/* A card with an image left of its title and subtitle (the launcher's
- * applications), as ugui_card() otherwise. */
-void ugui_card_img(const ugui_surface_t *s, ugui_ctx_t *ctx, ugui_rect_t r, const ugui_image_t *img,
-                   int img_scale, const char *title, const char *subtitle, uint16_t id, bool active);
-
 /* --- Layout ----------------------------------------------------------------
  * Rectangle cuts: take a slice off one side of *r and return it, *r
  * shrinking to the rest (never below zero). A layout is a sequence of cuts,
@@ -304,8 +293,6 @@ ugui_rect_t ugui_cut_bottom(ugui_rect_t *r, int h);
 ugui_rect_t ugui_cut_left(ugui_rect_t *r, int w);
 ugui_rect_t ugui_cut_right(ugui_rect_t *r, int w);
 ugui_rect_t ugui_inset(ugui_rect_t r, int dx, int dy);
-/* Cell i (row-major) of a cols x rows grid over r, gap apart. */
-ugui_rect_t ugui_grid_cell(ugui_rect_t r, int cols, int rows, int gap, int i);
 
 /* --- Controls -------------------------------------------------------------
  * Stateless, as the widgets above: the caller keeps the value and changes it
@@ -405,8 +392,6 @@ typedef struct {
 /* The face for size on this build's panels; NULL is the medium one. */
 const ugui_face_t *ugui_face(int size);
 const ugui_face_t *ugui_face_px(int px);
-/* A face's cell height (NULL: ugui_serif_line_h()). */
-int ugui_face_h(const ugui_surface_t *s, const ugui_face_t *f);
 int ugui_face_width(const ugui_surface_t *s, const ugui_face_t *f, const char *str, uint32_t len);
 /* As ugui_text_serif() in face f; returns the advance. */
 int ugui_face_text(const ugui_surface_t *s, const ugui_face_t *f, int x, int y, const char *str, uint32_t len,

@@ -253,7 +253,7 @@ LCDTERM_UTEXT void ribbon_layout(ribbon_t *r) {
     }
 }
 
-LCDTERM_UTEXT int32_t ribbon_total_len(const ribbon_t *r) {
+LCDTERM_UTEXT static int32_t ribbon_total_len(const ribbon_t *r) {
     if (!r || r->count == 0) return r ? ax_len(r) : 800;
     const ribbon_win_t *last = &r->wins[r->count - 1];
     int32_t tot = last->m1 + 2 + ax_pad1(r);
@@ -642,16 +642,6 @@ LCDTERM_UTEXT void ribbon_set_title(ribbon_t *r, uint8_t idx, const char *title)
     cstr_copy(r->wins[idx].title, title, sizeof(r->wins[idx].title));
 }
 
-LCDTERM_UTEXT void ribbon_set_owner_pid(ribbon_t *r, uint8_t idx, int16_t pid) {
-    if (!r || idx >= r->count) return;
-    r->wins[idx].owner_pid = pid;
-}
-
-LCDTERM_UTEXT int16_t ribbon_get_owner_pid(const ribbon_t *r, uint8_t idx) {
-    if (!r || idx >= r->count) return -1;
-    return r->wins[idx].owner_pid;
-}
-
 LCDTERM_UTEXT int ribbon_find_vterm(const ribbon_t *r, uint8_t vterm_id) {
     if (!r) return -1;
     for (uint8_t i = 0; i < r->count; i++) {
@@ -685,19 +675,6 @@ LCDTERM_UTEXT int ribbon_find_canvas(const ribbon_t *r) {
     return -1;
 }
 
-LCDTERM_UTEXT int ribbon_find_reader(const ribbon_t *r) {
-    if (!r || r->count == 0) return -1;
-    if (r->active_idx < r->count && r->wins[r->active_idx].type == RIBBON_WIN_READER) {
-        return (int)r->active_idx;
-    }
-    for (uint8_t i = 0; i < r->count; i++) {
-        if (r->wins[i].type == RIBBON_WIN_READER) {
-            return (int)i;
-        }
-    }
-    return -1;
-}
-
 LCDTERM_UTEXT int ribbon_find_launcher(const ribbon_t *r) {
     if (!r || r->count == 0) return -1;
     if (r->active_idx < r->count && r->wins[r->active_idx].type == RIBBON_WIN_LAUNCHER) {
@@ -721,17 +698,7 @@ LCDTERM_UTEXT int ribbon_find_canvas_slot(const ribbon_t *r, uint8_t canvas_id) 
     return -1;
 }
 
-LCDTERM_UTEXT int ribbon_find_reader_slot(const ribbon_t *r, uint8_t reader_id) {
-    if (!r) return -1;
-    for (uint8_t i = 0; i < r->count; i++) {
-        if (r->wins[i].type == RIBBON_WIN_READER && r->wins[i].vterm_id == reader_id) {
-            return (int)i;
-        }
-    }
-    return -1;
-}
-
-LCDTERM_UTEXT int ribbon_visible_range(const ribbon_t *r, int32_t view, uint8_t *first_idx, uint8_t *last_idx) {
+LCDTERM_UTEXT static int ribbon_visible_range(const ribbon_t *r, int32_t view, uint8_t *first_idx, uint8_t *last_idx) {
     if (!r || r->count == 0) return 0;
     int32_t len = ax_len(r);
     int first = -1, last = -1;
@@ -749,7 +716,7 @@ LCDTERM_UTEXT int ribbon_visible_range(const ribbon_t *r, int32_t view, uint8_t 
     return count;
 }
 
-LCDTERM_UTEXT bool ribbon_step_scroll(ribbon_t *r, int32_t step_px) {
+LCDTERM_UTEXT static bool ribbon_step_scroll(ribbon_t *r, int32_t step_px) {
     if (!r || r->m_view == r->m_target) return false;
     int32_t diff = r->m_target - r->m_view;
     if (step_px <= 0) {

@@ -124,10 +124,7 @@ void lcdterm_set_tee(unsigned mode);
 unsigned lcdterm_tee(void);
 
 const console_screen_t *lcdterm_console_screen(void);
-void lcdterm_set_title(const char *title);
 void lcdterm_repaint(void);
-uint32_t lcdterm_unknown_sequences(void);
-uint32_t lcdterm_task_call_count(void);
 
 /* `lcdtermisotest`, `lcd test text`, `lcd scroll N`, and the terminal half
  * of `lcd`. */

@@ -67,7 +67,6 @@ void writer_vault_set_filter(writer_vault_t *v, writer_vault_filter_t mode);
 
 bool writer_vault_scan(writer_vault_t *v, const char *root_dir);
 bool writer_vault_ensure_all_scanned(writer_vault_t *v);
-void writer_vault_rebuild_visible(writer_vault_t *v);
 bool writer_vault_toggle_dir(writer_vault_t *v, int entry_idx);
 
 void writer_vault_full_path(const writer_vault_t *v, int entry_idx, char *out, size_t cap);

@@ -32,7 +32,6 @@ typedef struct {
 
 /* Read again from the file, or the defaults. */
 void shortcuts_load(void);
-void shortcuts_ensure_user_dirs(void);
 const char *shortcuts_default_books_dir(void);
 const char *shortcuts_default_notes_dir(void);
 int  shortcuts_count(void);
@@ -49,12 +48,6 @@ bool shortcuts_add(shortcut_type_t type, const char *target, const char *label, 
 bool shortcuts_remove(int i);
 bool shortcuts_move(int i, int by);
 bool shortcuts_rename(int i, const char *label);
-/* The defaults back, the file removed. */
-bool shortcuts_reset(void);
-
-/* The type's name ("app"), and the type for a name (-1: none). */
-const char *shortcuts_type_name(shortcut_type_t t);
-int shortcuts_type_of(const char *name);
 
 /* `shortcuts`: the list; `shortcuts add TYPE TARGET [LABEL]`, `remove N`,
  * `move N BY`, `rename N LABEL`, `reset`. From the shell. */
