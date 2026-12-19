@@ -4317,7 +4317,7 @@ LCDTERM_UTEXT void screen_canvas_vterm(screen_t *scr, uint8_t vid, const uint8_t
     /* Over what this request drew -- not after those that draw nothing
      * under the overlays, or draw them themselves (the menu's own). */
     if ((scr->fs_overlay || scr->menu_type != RIBBON_WIN_EMPTY) &&
-        op != 'n' && op != 'G' && op != 'S' && op != 0 && op != 'H' && op != 'R' && op != 'Y')
+        op != 'n' && op != 'G' && op != 'S' && op != 0 && op != 'H' && op != 'R' && op != 'Y' && op != 'z')
         overlays_redraw(scr);
     reply[9] = scr->swapped;
     if (op != 'C' && !closing) {

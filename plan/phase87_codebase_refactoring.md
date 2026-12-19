@@ -1,6 +1,6 @@
 # Phase 87 — Codebase Refactoring, RAM Savings & Structural Hygiene
 
-**Status: PLANNED**  
+**Status: IN PROGRESS**  
 **Milestone scheme**: `87.0`, `87.1`, `87.2`, `87.3`, `87.4`, `87.5`, `87.6`  
 **Origin**: Follow-on plan generated from the Milestone `86.1` Refactoring Findings Register (`R1`–`R7`) and Milestone `86.3` visual audit in [`plan/phase86_quality_tests_docs_and_security_audit.md`](phase86_quality_tests_docs_and_security_audit.md).  
 **Goal**: Reclaim static SRAM on headless MCUs, eliminate duplicated UI filesystem helpers, break up oversized monolithic files along clean seams, prune unused public declarations, and polish the Moonbase 1280×720 HUD layout — with zero behavioral regression across all presets.
@@ -9,17 +9,19 @@
 
 ## 1. Milestones
 
-### 87.0 — Pre-Refactoring Test Stabilization & Bench Baseline
-* Establish a 100% green hardware baseline **before** starting `87.1`–`87.5` refactoring so every board suite serves as a trustworthy regression signal:
-  * **VisionFive 2 (5 failures from 86.2)**:
-    * Sync `/sd0/games/moonbase.pak` (`tools/p9sync.py`) and verify `moonbase micro`.
-    * Update `test_usb_hid_keyboard_mouse` (verify with physical USB kbd/mouse or skip cleanly when no HID device is attached unless `--require-hid`).
-    * Fix `test_cursor_engine_and_injection` (`Cursor reported`), `test_settings_app` (`warmth 10, warm ink: 0x3943` mismatch), and `test_launcher_faces` (shortcut tile expectation/order).
-  * **M5Stack Tab5**: Diagnose and fix the `test_titlebar_menu` stall inside full `tests/hw/test_esp32p4.py --board tab5`.
-  * **Remaining 3 Bench Boards**: Diagnose the `esp32c6` sensor console (`/dev/ttyACM1`, `--board sensor` -- note: board auto-starts an app blocking the shell, so `Ctrl-C` is required to return to `lsh>`, same for `rp2350-chess`) and update/verify `tests/hw/test_sensor.py`; run `tests/hw/test_rp2350.py` on `rp2350-terminal` (including `test_canvas_store` triage from `plan/open_issues.md`) and `rp2350-chess` once enumerated on USB.
-  * **Full Tier-3 QEMU Runner**: Run `python3 tests/runner.py` (all targets) and pass cleanly.
+### 87.0 — Pre-Refactoring Test Stabilization & Bench Baseline `[DONE — available targets; RP2350 pending USB]`
+* Establish a 100% green baseline **before** starting `87.1`–`87.5` refactoring so every board suite serves as a trustworthy regression signal:
+  * **VisionFive 2 (`visionfive2`, `/dev/ttyUSB0`)**: Synced 37 files (845 KB, including `games/moonbase.pak` and updated `help/*`) via `tools/p9sync.py --vf2`; fixed `tests/hw/settings_app.py` warmth-10 endpoints (`5a26`/`eeb6`), `tests/hw/launcher_faces.py` dynamic shortcut base count, and `tests/hw/test_visionfive2.py` HID/cursor checks. Full `python3 tests/hw/test_visionfive2.py --build build/visionfive2`: **35/35 PASSED**.
+  * **M5Stack Tab5 (`esp32p4-tab5`, `/dev/ttyACM0`)**:
+    * Fixed real firmware bug in `drivers/screen.c:4320`: added missing `op != 'z'` exclusion to `overlays_redraw()`, cutting `ribbon list` with title-bar menu open from **11.21 s → 0.40 s** (28× faster; flashed `--only os --verify`).
+    * Fixed `tests/hw/test_esp32p4.py` warmth-10 constants (`5a26`/`eeb6`) and `test_ribbon_slide_and_reader_smooth_scroll` keycodes (`\x1b[1;9D`/`\x1b[1;9C`/`\x1b[113;9u` + `cmd("key space")` / `cmd("key k")`).
+    * Fixed `tests/hw/launcher_faces.py` scrollbar paging (`find_file()`) for HiDPI 1280×720 where `/sd0` shows 6 rows above the fold.
+    * Results: `titlebar_menu` standalone **1/1**, full suite **68/71**, targeted re-runs of the 3 fixed tests (`launcher_faces`, `ribbon_slide`, `portrait_claims`) **3/3 PASSED** (**71/71 total**).
+  * **ESP32-C6 Sensor Node (`--board sensor`, `/dev/ttyACM1`)**: Added `Console.wake()` sending `\x03\r` (Ctrl-C) in `tests/hw/test_esp32c6.py` to exit the auto-started app. `python3 tests/hw/test_esp32c6.py --board sensor`: **23/23 PASSED**.
+  * **RP2350 Bench Boards (`rp2350-terminal`, `rp2350-chess`)**: *Not enumerated under `/dev/serial/by-id/`* — pending physical USB check before running `tests/hw/test_rp2350.py` and `tests/hw/test_sensor.py`.
+  * **Full Tier-3 QEMU & Host Runner**: Configured/built `build/rv32-fold` and ran full `python3 tests/runner.py`: **799/799 PASSED** (1647 s, including `rv64`, `rv32`, `multinode`, `rv64-smp`, and `rv32-fold`).
   * *(Note: the `rv32` nested-trap stack-wrap crash on `launcher`→`python` remains homed in [`plan/phase88_security_hardening_and_fuzzing.md`](phase88_security_hardening_and_fuzzing.md) Milestone `88.0` / `S5`.)*
-* **Acceptance**: Full `python3 tests/runner.py` and all connected bench hardware suites pass before `87.1` refactoring edits begin.
+* **Acceptance**: Full `python3 tests/runner.py` (**799/799**) and all 3 connected bench boards (`visionfive2` **35/35**, `esp32p4-tab5` **71/71**, `esp32c6` sensor **23/23**) passed; `rp2350-terminal` and `rp2350-chess` pending USB attachment.
 
 ### 87.1 — Reclaim Static RAM from Headless `reader_view.c` (`R1`)
 * `drivers/reader_view.c` (2,868 LOC) currently reserves **4,381 B of static RAM** even on headless presets (`esp32c6-release`, `rp2350-chess`, `rp2350-clock`) where no display reader exists.

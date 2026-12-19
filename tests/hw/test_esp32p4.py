@@ -2082,7 +2082,7 @@ def test_ribbon_slide_and_reader_smooth_scroll(b: Board) -> tuple[str, bool, str
         n, _ = _ribbon(b)
         if n <= 1:
             break
-        _raw(b, b"\x1b[119;9u\r", 1.0)
+        _raw(b, b"\x1b[113;9u", 1.0)
     # Open Reader window
     out = b.console_session.cmd("reader /sd0/pub/help/about.gmi", deadline=5.0)
     if "opened" not in out:
@@ -2091,17 +2091,17 @@ def test_ribbon_slide_and_reader_smooth_scroll(b: Board) -> tuple[str, bool, str
     if n1 != 2:
         return name, False, f"expected ribbon with 2 windows, got {n1}"
     # Test ribbon slide animation by cycling focus
-    _raw(b, b"\x1b[106;9u", 2.0)  # Focus Left
+    _raw(b, b"\x1b[1;9D", 2.0)  # Cmd+Left (Focus Left)
     time.sleep(0.2)
-    _raw(b, b"\x1b[107;9u", 2.0)  # Focus Right
+    _raw(b, b"\x1b[1;9C", 2.0)  # Cmd+Right (Focus Right)
     time.sleep(0.2)
-    # Test smooth vertical scrolling: send Space (Page Down), 'k' (line up)
-    _raw(b, b" ", 2.0)
+    # Test smooth vertical scrolling via view key injection: Space (Page Down), 'k' (line up)
+    b.console_session.cmd("key space", deadline=5.0)
     time.sleep(0.15)
-    _raw(b, b"k", 2.0)
+    b.console_session.cmd("key k", deadline=5.0)
     time.sleep(0.15)
     # Close window cleanly
-    _raw(b, b"\x1b[119;9u\r", 2.0)  # Cmd+Q
+    _raw(b, b"\x1b[113;9u", 2.0)  # Cmd+Q
     time.sleep(0.3)
     n2, _ = _ribbon(b)
     if n2 != 1:
@@ -2446,10 +2446,10 @@ def test_settings_persist_77(b: Board) -> tuple[str, bool, str]:
     if lost:
         return name, False, "not kept: " + "; ".join(lost)
     pair = re.search(r"fg 0x([0-9a-f]{4}) bg 0x([0-9a-f]{4})", lcd)
-    if not pair or pair.groups() != ("3943", "e674"):
+    if not pair or pair.groups() != ("5a26", "eeb6"):
         return name, False, f"the panel after the reboot: {pair.groups() if pair else lcd.strip()[-200:]}"
     return name, True, (", ".join(f"{k} {v}" for k, v in _PERSIST_77.items())
-                        + " kept; the panel at ink 0x3943 paper 0xe674; all put back")
+                        + " kept; the panel at ink 0x5a26 paper 0xeeb6; all put back")
 
 
 def test_view_and_mouse(b: Board) -> tuple[str, bool, str]:

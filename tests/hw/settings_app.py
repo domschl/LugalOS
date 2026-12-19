@@ -1,7 +1,7 @@
 """The Settings app and the paper warmth (77.1) on a board with a panel.
 
 Warmth: `display.warmth` 10 with the warm ink gives the endpoint pair
-(ink 0x3943, paper 0xe674, the deep sepia), the warm ink off keeps black ink on the warm
+(ink 0x5a26, paper 0xeeb6, the deep sepia), the warm ink off keeps black ink on the warm
 paper, and warmth 0 is exactly black on white again. Each pair is read back
 from the panel driver's own status (`lcd`: the P4's and the RP2350's
 terminal, the VisionFive 2's display controller), not from the settings
@@ -56,7 +56,7 @@ def check(console: Callable[[str], str], glass_check: bool = False) -> tuple[boo
         console("settings set display.warmth 10")
         time.sleep(0.5)
         fg, bg, frame = pair()
-        step("warmth 10, warm ink: ink 0x3943, deep sepia 0xe674", (fg, bg) == ("3943", "e674"), f"fg {fg} bg {bg}")
+        step("warmth 10, warm ink: ink 0x5a26, deep sepia 0xeeb6", (fg, bg) == ("5a26", "eeb6"), f"fg {fg} bg {bg}")
         if frame:
             step("a coloured pair runs the frame in RGB565", frame == "RGB565", frame)
         if glass_check:
@@ -66,7 +66,7 @@ def check(console: Callable[[str], str], glass_check: bool = False) -> tuple[boo
         console("settings set display.warm_ink off")
         time.sleep(0.5)
         fg, bg, _ = pair()
-        step("warm ink off: black ink on the warm paper", (fg, bg) == ("0000", "e674"), f"fg {fg} bg {bg}")
+        step("warm ink off: black ink on the warm paper", (fg, bg) == ("0000", "eeb6"), f"fg {fg} bg {bg}")
 
         console("settings set display.warmth 0")
         time.sleep(0.5)

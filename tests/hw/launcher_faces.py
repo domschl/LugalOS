@@ -55,6 +55,26 @@ def check(console: Callable[[str], str]) -> tuple[bool, str]:
                 return h
         return None
 
+    def find_file(way: str, name: str):
+        hs, st = hits()
+        h = find(hs, 30, name)
+        if h is not None:
+            return h, hs, st
+        p = place()
+        m = re.search(r"hit id 41 index 0: x (\d+)\.\.(\d+) y (\d+)\.\.(\d+)", st)
+        if p is not None and m is not None:
+            sb_x = p[0] + (int(m.group(1)) + int(m.group(2))) // 2
+            y0, y1 = p[1] + int(m.group(3)), p[1] + int(m.group(4))
+            for frac in (0.30, 0.50, 0.70, 0.90):
+                sb_y = int(y0 + (y1 - y0) * frac)
+                console(f"ts tap {sb_x} {sb_y}" if way == "touch" else f"ms click {sb_x} {sb_y}")
+                time.sleep(0.3)
+                hs, st = hits()
+                h = find(hs, 30, name)
+                if h is not None:
+                    return h, hs, st
+        return None, hs, st
+
     def tap(way: str, h) -> None:
         console(f"ts tap {h[2]} {h[3]}" if way == "touch" else f"ms click {h[2]} {h[3]}")
         time.sleep(0.4)
@@ -64,6 +84,9 @@ def check(console: Callable[[str], str]) -> tuple[bool, str]:
         time.sleep(0.4)
 
     console("shortcuts reset")
+    sc0 = console("shortcuts")
+    m_base = re.search(r"shortcuts: ok, (\d+)", sc0)
+    base_n = int(m_base.group(1)) if m_base else 6
     console("launcher close")
     if "launcher: opened" not in console("launcher open"):
         return False, "the launcher did not open"
@@ -98,13 +121,11 @@ def check(console: Callable[[str], str]) -> tuple[bool, str]:
             if not step(f"{way}: the roots list sd0", h is not None, st):
                 continue
             tap(way, h)
-            hs, st = hits()
-            h = find(hs, 30, "help")
+            h, hs, st = find_file(way, "help")
             if not step(f"{way}: /sd0 lists help", h is not None, st):
                 continue
             tap(way, h)
-            hs, st = hits()
-            h = find(hs, 30, "about.md")
+            h, hs, st = find_file(way, "about.md")
             if not step(f"{way}: help lists about.md", h is not None, st):
                 continue
             tap(way, h)
@@ -129,7 +150,7 @@ def check(console: Callable[[str], str]) -> tuple[bool, str]:
             tap(way, find(hs, 1))                                      # the Shortcuts tab
             hs, st = hits()
             tiles = [h for h in hs if h[0] == 10]
-            if not step(f"{way}: the new tile shows", bool(tiles) and tiles[-1][1] == 6, st):
+            if not step(f"{way}: the new tile shows", bool(tiles) and tiles[-1][1] == base_n, st):
                 continue
             context(way, tiles[-1])
             hs, st = hits()
@@ -143,7 +164,7 @@ def check(console: Callable[[str], str]) -> tuple[bool, str]:
                 continue
             tap(way, h)
             sc = console("shortcuts")
-            step(f"{way}: the shortcut removed", "about.md" not in sc and "shortcuts: ok, 6" in sc, sc)
+            step(f"{way}: the shortcut removed", "about.md" not in sc and f"shortcuts: ok, {base_n}" in sc, sc)
             console("ribbon focus 0")
     finally:
         # The reader windows this opened, and the launcher, closed again.

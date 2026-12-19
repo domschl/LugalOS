@@ -77,6 +77,17 @@ class Console:
         self.log += got
         return got
 
+    def wake(self, attempts: int = 5) -> bool:
+        """Send Ctrl-C + CR to exit an auto-started app (e.g. sensor) and reach `lsh>`."""
+        for _ in range(attempts):
+            self.s.reset_input_buffer()
+            self.s.write(b"\x03\r")
+            self.s.flush()
+            out = self._pump(0.8)
+            if "lsh>" in out:
+                return True
+        return False
+
     def run(self, cmd: str, until: str, timeout: float = 10.0) -> tuple[bool, str]:
         """Type a command, collect output until `until` (a regex) appears."""
         self.s.reset_input_buffer()
@@ -513,6 +524,10 @@ def main() -> int:
 
     c = Console(port)
     c._pump(1.0)
+    if not c.wake():
+        print("FAIL: console did not answer `lsh>` after Ctrl-C wake")
+        c.close()
+        return 1
     failed = 0
     try:
         for fn in TESTS:
