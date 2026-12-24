@@ -113,16 +113,19 @@ static bool tlv493d_init_locked(void) {
     g.detected = false;
     g.addr = TLV493D_ADDR;
 
-    wait_ms(STARTUP_MS);
+    uint64_t up_ms = time_get_ms();
+    if (up_ms < STARTUP_MS) wait_ms((uint32_t)(STARTUP_MS - up_ms));
 
-    /* The chip relies on an I2C reset after power-up. A controller that cannot address the
-     * general-call address leaves the chip in its power-up state, power-down, which the
-     * config write below sets again anyway. */
-    uint8_t rst = RESET_DATA_ADDR_5E;
-    if (i2c_xfer(RESET_ADDR, &rst, 1u, NULL, 0u)) wait_ms(RESET_MS);
-
+    /* Probe the chip's address before issuing the general-call reset (0x00),
+     * which reaches every part on the bus and can disturb onboard chips. */
     uint8_t rd[10];
     if (!i2c_xfer(g.addr, NULL, 0u, rd, 10u)) return false;
+
+    uint8_t rst = RESET_DATA_ADDR_5E;
+    if (i2c_xfer(RESET_ADDR, &rst, 1u, NULL, 0u)) {
+        wait_ms(RESET_MS);
+        if (!i2c_xfer(g.addr, NULL, 0u, rd, 10u)) return false;
+    }
 
     g.factory[0] = rd[7];
     g.factory[1] = rd[8];

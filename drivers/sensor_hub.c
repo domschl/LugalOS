@@ -113,7 +113,10 @@ static bool sensor_hub_register_locked(sensor_dev_t *dev) {
 }
 
 static void sensor_hub_init_locked(void) {
-    /* Register built-in drivers */
+    /* Register built-in drivers. Onboard power and motion parts come first so
+     * external sensor probes cannot disturb them before they are detected. */
+    sensor_hub_register(&ina226_sensor_dev);
+    sensor_hub_register(&bmi270_sensor_dev);
     sensor_hub_register(&tmp117_sensor_dev);
     sensor_hub_register(&mcp9808_sensor_dev);
     sensor_hub_register(&bme280_sensor_dev);
@@ -131,8 +134,6 @@ static void sensor_hub_init_locked(void) {
     sensor_hub_register(&rm3100_sensor_dev);
     sensor_hub_register(&mmc5983_sensor_dev);
     sensor_hub_register(&tlv493d_sensor_dev);
-    sensor_hub_register(&ina226_sensor_dev);
-    sensor_hub_register(&bmi270_sensor_dev);
 
     s_active_count = 0;
     memset(s_caches, 0, sizeof(s_caches));
