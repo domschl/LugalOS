@@ -2008,10 +2008,7 @@ static int fat32_remove_entry_nolock(fat32_fs_t *fs, const char *path, bool want
     dir_find_t f;
     if (lookup(fs, path, &f, NULL) != 0) return -1;
     bool is_dir = (f.entry.attr & FAT32_ATTR_DIRECTORY) != 0;
-    if (is_dir != want_dir) {
-        if (!want_dir) cprintf("rm: '%s' is a directory; use rmdir\n", path);
-        return -1;
-    }
+    if (is_dir != want_dir) return want_dir ? -1 : -2;
     uint32_t clus = entry_first_cluster(&f.entry);
     if (clus) fat32_free_chain(fs, clus);
     return dir_erase_set(fs, f.set, f.set_len);
@@ -2022,6 +2019,10 @@ int fat32_remove_file(fat32_fs_t *fs, const char *path) {
     ylock_acquire(&fs->lock);
     int r = fat32_remove_entry_nolock(fs, path, false);
     ylock_release(&fs->lock);
+    if (r == -2) {
+        cprintf("rm: '%s' is a directory; use rmdir\n", path);
+        return -1;
+    }
     return r;
 }
 
@@ -2055,23 +2056,14 @@ static int fat32_rmdir_nolock(fat32_fs_t *fs, const char *path) {
     fat32_dir_entry_t entry;
     if (fat32_lookup_nolock(fs, path, &entry, NULL) < 0) return -1;
 
-    if (!(entry.attr & FAT32_ATTR_DIRECTORY)) {
-        cprintf("rmdir: '%s' is not a directory\n", path);
-        return -1;
-    }
+    if (!(entry.attr & FAT32_ATTR_DIRECTORY)) return -2;
     uint32_t dir_clus = entry_first_cluster(&entry);
-    if (dir_clus == 0 || dir_clus == fs->root_dir_cluster) {
-        cprintf("rmdir: cannot remove root directory\n");
-        return -1;
-    }
+    if (dir_clus == 0 || dir_clus == fs->root_dir_cluster) return -3;
     empty_check_ctx_t ctx = { .has_real_entries = false };
     fat32_scan_dir(fs, dir_clus, dir_empty_check_cb, &ctx);
-    if (ctx.has_real_entries) {
-        cprintf("rmdir: directory '%s' is not empty\n", path);
-        return -1;
-    }
+    if (ctx.has_real_entries) return -4;
     /* fat32_remove_entry_nolock() frees the directory's chain with its set. */
-    return fat32_remove_entry_nolock(fs, path, true);
+    return fat32_remove_entry_nolock(fs, path, true) < 0 ? -1 : 0;
 }
 
 int fat32_rmdir(fat32_fs_t *fs, const char *path) {
@@ -2079,7 +2071,10 @@ int fat32_rmdir(fat32_fs_t *fs, const char *path) {
     ylock_acquire(&fs->lock);
     int r = fat32_rmdir_nolock(fs, path);
     ylock_release(&fs->lock);
-    return r;
+    if (r == -2) cprintf("rmdir: '%s' is not a directory\n", path);
+    else if (r == -3) cprintf("rmdir: cannot remove root directory\n");
+    else if (r == -4) cprintf("rmdir: directory '%s' is not empty\n", path);
+    return r < 0 ? -1 : 0;
 }
 
 /* --- fat32_rename --- */
@@ -2113,8 +2108,7 @@ static int fat32_rename_nolock(fat32_fs_t *fs, const char *from, const char *to)
     bool is_dir = (src.entry.attr & FAT32_ATTR_DIRECTORY) != 0;
     uint32_t dclus = entry_first_cluster(&src.entry);
     if (is_dir && dst_parent != src_parent && dclus && dir_is_within(fs, dst_parent, dclus)) {
-        cprintf("mv: cannot move '%s' into itself\n", from);
-        return -1;
+        return -2;
     }
 
     /* The new set first, then the old one erased: a power cut in between
@@ -2123,10 +2117,7 @@ static int fat32_rename_nolock(fat32_fs_t *fs, const char *from, const char *to)
      * new name exists", so a change of case alone is a rename too. */
     int rc = dir_create(fs, dst_parent, name, len, &src.entry,
                         dst_parent == src_parent ? &src.at : NULL, NULL, NULL);
-    if (rc == -2) {
-        cprintf("mv: '%s' already exists\n", to);
-        return -1;
-    }
+    if (rc == -2) return -3;
     if (rc != 0) return -1;
     if (dir_erase_set(fs, src.set, src.set_len) != 0) return -1;
 
@@ -2149,7 +2140,9 @@ int fat32_rename(fat32_fs_t *fs, const char *from, const char *to) {
     ylock_acquire(&fs->lock);
     int r = fat32_rename_nolock(fs, from, to);
     ylock_release(&fs->lock);
-    return r;
+    if (r == -2) cprintf("mv: cannot move '%s' into itself\n", from);
+    else if (r == -3) cprintf("mv: '%s' already exists\n", to);
+    return r < 0 ? -1 : 0;
 }
 
 int fat32_statfs(fat32_fs_t *fs, uint32_t *total_blocks, uint32_t *free_blocks) {
@@ -2396,12 +2389,14 @@ int fat32_readdir(fat32_fs_t *fs, uint32_t dir_cluster, uint32_t index, fat32_cu
 
 /* --- fat32_list_dir --- */
 
-static void fat32_list_dir_nolock(fat32_fs_t *fs, const char *path) {
+/* Locks fs->lock only per lookup/readdir step, never across cprintf(),
+ * so console_lock stays strictly outside fs->lock. */
+void fat32_list_dir(fat32_fs_t *fs, const char *path) {
     if (!fs || !fs->dev || !fs->dev->read_blocks) return;
     uint32_t target_clus = fs->root_dir_cluster;
     if (path && *path && strcmp(path, "/") != 0) {
         fat32_dir_entry_t entry;
-        if (fat32_lookup_nolock(fs, path, &entry, NULL) < 0) {
+        if (fat32_lookup(fs, path, &entry, NULL) < 0) {
             cprintf("ls: path '%s' not found\n", path);
             return;
         }
@@ -2420,18 +2415,11 @@ static void fat32_list_dir_nolock(fat32_fs_t *fs, const char *path) {
     fat32_dir_entry_t e;
     char name[FAT32_NAME_MAX];
     uint32_t i = 0;
-    while (fat32_readdir_nolock(fs, target_clus, i, &cur, name, sizeof name, &e) == 0) {
+    while (fat32_readdir(fs, target_clus, i, &cur, name, sizeof name, &e) == 0) {
         cprintf("%12u  0x%02x   %s  %s\n", (unsigned int)e.file_size, e.attr,
                 (e.attr & FAT32_ATTR_DIRECTORY) ? "<DIR> " : "<FILE>", name);
         i++;
     }
     if (i == 0) cprintf("(empty directory)\n");
     cprintf("\n");
-}
-
-void fat32_list_dir(fat32_fs_t *fs, const char *path) {
-    if (!fs) return;
-    ylock_acquire(&fs->lock);
-    fat32_list_dir_nolock(fs, path);
-    ylock_release(&fs->lock);
 }
