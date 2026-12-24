@@ -1,6 +1,7 @@
 #ifndef KERNEL_POWER_H
 #define KERNEL_POWER_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* The board's power: battery, charge level, and (later) the charger.
@@ -24,5 +25,9 @@ uint32_t power_ctl_read(char *buf, uint32_t cap);
 /* /dev/power commands, one per write: `charge off|slow|fast`, `limit N|off`,
  * `off`. Returns len, or -1 for a command refused. */
 int power_ctl_write(const char *buf, uint32_t len);
+
+/* Powers off the board through its charger/supervisor if present.
+ * Returns false if unsupported or if the supervisor did not cut power. */
+bool power_shutdown(const char *why);
 
 #endif /* KERNEL_POWER_H */

@@ -1370,6 +1370,7 @@ static void cmd_help_summary(void) {
     cprintf("  klog [attach|detach] - Kernel log ring (/proc/kmsg)\n");
     cprintf("  history [clear] - Command history (!n, !! to repeat)\n");
     cprintf("  reboot          - Restart board\n");
+    cprintf("  shutdown        - Power off board\n");
     cprintf("  clear           - Clear terminal screen\n");
     cprintf("\nApplications & Programming:\n");
     cprintf("  gem [target]    - Gemtext viewer (local .gmi, topic, spartan:// URL)\n");
@@ -7310,6 +7311,18 @@ static bool scmd_reboot(const char *cmd_line, const char *arg) {
     return false;
 }
 
+static bool scmd_shutdown(const char *cmd_line, const char *arg) {
+    (void)cmd_line;
+    if (!arg) {
+        cprintf("[Shutdown] Powering off...\n");
+        if (!board_shutdown()) {
+            cprintf("shutdown: not supported on this target\n");
+        }
+        return true;
+    }
+    return false;
+}
+
 #if !defined(CONFIG_LCD_PCLK_GPIO)
 static bool scmd_ramscreen(const char *cmd_line, const char *arg) {
     (void)cmd_line;
@@ -8697,6 +8710,7 @@ static const shell_cmd_t k_shell_cmds[] = {
     SCMD_AR("settings", cmd_settings),
     SCMD_AA("setup", cmd_setup),
     SCMD_AR("shortcuts", shortcuts_cmd),
+    SCMD_C("shutdown", scmd_shutdown),
 #if CONFIG_DEV
     SCMD_V("sizedtaskdemo", cmd_sizedtaskdemo),
 #endif

@@ -59,7 +59,7 @@ Because Hart 0 (S7 monitor core) has only an M-mode PLIC context (`Context 0`) a
 ### Console UART0 (`0x10000000`), 4 MHz Timer & PMIC Cold Reboot
 * **UART0 (`dw-apb-uart` at `0x10000000`, PLIC IRQ 32):** Uses 32-bit register spacing (`reg-shift = 2`, `reg-io-width = 4`, `CONFIG_UART_REG_SHIFT = 2`). Default console rate is **115,200 baud** (`LUGALOS_VF2_PORT` or `/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0`).
 * **Timer (`aclint-mtimer` at 4,000,000 Hz):** Read directly via `rdtime` in S-mode (`1 us = 4 ticks`) and armed via SBI Timer extension (`EID = 0x54494D45`, `FID = 0`).
-* **Unattended Cold Reboot (`i2c5@12050000` + AXP15060 PMIC):** OpenSBI's `pm-reset` handler reboots the board by writing to the AXP15060 PMIC (`0x36` on `i2c5@12050000`), but U-Boot disables `i2c5` clocks before `booti`. `sbi_system_reset()` (`arch/riscv/common/sbi.c`) enables `clk_i2c5_apb` (`0x1302024C` bit 31) and deasserts `rstn_i2c5_apb` (`0x13020308` bit 12) in `SYS_CRG` before issuing the `SRST` ecall, ensuring `reboot` always performs a clean cold reset back to U-Boot.
+* **Unattended Cold Reboot & Shutdown (`i2c5@12050000` + AXP15060 PMIC):** OpenSBI's `pm-reset` handler reboots or powers off the board via the AXP15060 PMIC (`0x36` on `i2c5@12050000`), but U-Boot disables `i2c5` clocks before `booti`. `board_reset()` and `board_shutdown()` (`kernel/board.c`) re-enable `i2c5` before calling `sbi_system_reset()` with `SBI_SRST_RESET_TYPE_COLD_REBOOT` (`reboot`) or `SBI_SRST_RESET_TYPE_SHUTDOWN` (`shutdown`).
 
 ---
 

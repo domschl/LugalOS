@@ -5,7 +5,7 @@
   "heap_bytes": 123658240,
   "heap_pages": 30190,
   "per_file": {
-    "(no line info: .rodata)": 15461,
+    "(no line info: .rodata)": 15446,
     "(no line info: .sdata)": 5,
     "arch/riscv/common/elf.c": 1852,
     "arch/riscv/common/mem_domain.c": 8,
@@ -59,7 +59,7 @@
     "drivers/screen.c": 748,
     "drivers/sensor.c": 1632,
     "drivers/sensor_hub.c": 7361,
-    "drivers/settings_view.c": 4921,
+    "drivers/settings_view.c": 4961,
     "drivers/sgp30.c": 138,
     "drivers/shortcuts.c": 12280,
     "drivers/tlv493d.c": 156,
@@ -131,7 +131,7 @@
     "kernel/setup.c": 453,
     "kernel/sha256.c": 273,
     "kernel/sha512.c": 640,
-    "kernel/shell.c": 7257,
+    "kernel/shell.c": 7281,
     "kernel/smp.c": 8,
     "kernel/status_led.c": 8,
     "kernel/stress.c": 914,
@@ -195,7 +195,7 @@
     "user/zmachine/ztext.c": 27
   },
   "per_subsystem": {
-    "(no line info: .rodata)": 15461,
+    "(no line info: .rodata)": 15446,
     "(no line info: .sdata)": 5,
     "9p": 65727,
     "agent": 3501,
@@ -207,7 +207,7 @@
     "clock-app": 616,
     "crypto": 4896,
     "display": 263426,
-    "drivers": 154911,
+    "drivers": 154951,
     "fs": 2217,
     "httpd": 184,
     "identity": 669,
@@ -220,11 +220,11 @@
     "radio": 3464,
     "selftest": 10607,
     "sensors": 21922,
-    "shell": 18477,
+    "shell": 18501,
     "storage": 20768,
     "usb": 902,
     "vfs": 4382
   },
-  "ram_code": 1620792,
-  "total": 8375318
+  "ram_code": 1621542,
+  "total": 8376117
 }

@@ -22,6 +22,7 @@
 #include "fs/vfs.h"
 #include "kernel/boardinfo.h"
 #include "kernel/console.h"
+#include "kernel/device.h"
 #include "kernel/keyseq.h"
 #include "kernel/palloc.h"
 #include "kernel/printk.h"
@@ -56,6 +57,9 @@ static const char *const k_sections[SEC_COUNT] = { "Display", "Sound", "Input", 
 #define ID_PTR_INC   142
 #define ID_NATURAL   143
 #define ID_REFRESH   150
+#define ID_REBOOT    160
+#define ID_SHUTDOWN  161
+#define ID_CONFIRM   170         /* +0: Cancel, +1: confirm Restart / Shut Down */
 
 /* A warmth step on the P4 redraws the whole screen (about 100 ms): while a
  * finger drags the slider it is applied at most this often, and the last
@@ -78,6 +82,7 @@ static struct {
     ugui_rect_t sliders[4];     /* brightness, warmth, volume, font_size: their rects as last drawn */
     int        warm_drag;       /* the value under a dragging finger, -1: none */
     uint64_t   warm_ms;         /* when warmth was last applied */
+    uint8_t    confirm;         /* 0: none, 1: restart, 2: shut down */
     int        press_x, press_y;
     unsigned   told;            /* WIN_EV_SETTINGS received, for `settings view` */
     uint32_t   told_last;       /* the last one's setting index */
@@ -234,26 +239,45 @@ static void page_power(const ugui_surface_t *s, ugui_rect_t *col) {
     int32_t pm = 0;
     if (!b || !battery_soc(b, &pm)) {
         info_row(s, ugui_cut_top(col, 24 * sc), "Battery", "none on this board");
-        return;
+    } else {
+        char v[32];
+        ksnprintf(v, sizeof v, "%ld%%", (long)((pm + 5) / 10));
+        info_row(s, ugui_cut_top(col, 24 * sc), "Charge", v);
+        info_row(s, ugui_cut_top(col, 24 * sc), "Charger", battery_board_charging() ? "charging" : b->low ? "low" : "not charging");
+        int32_t mins = battery_minutes_left(b);
+        if (mins > 0) {
+            ksnprintf(v, sizeof v, "%ld h %02ld min", (long)(mins / 60), (long)(mins % 60));
+            info_row(s, ugui_cut_top(col, 24 * sc), "Time left", v);
+        }
+        gap(col, 10 * sc);
+        header(s, col, "MEASURED");
+        ksnprintf(v, sizeof v, "%ld.%03ld V", (long)(b->last_mv / 1000), (long)(b->last_mv % 1000));
+        info_row(s, ugui_cut_top(col, 24 * sc), "Pack voltage", v);
+        ksnprintf(v, sizeof v, "%ld mA", (long)b->last_ma);
+        info_row(s, ugui_cut_top(col, 24 * sc), "Current (+ in)", v);
+        int32_t mw = (int32_t)((int64_t)b->last_mv * b->last_ma / 1000);
+        ksnprintf(v, sizeof v, "%ld mW", (long)mw);
+        info_row(s, ugui_cut_top(col, 24 * sc), "Power", v);
     }
-    char v[32];
-    ksnprintf(v, sizeof v, "%ld%%", (long)((pm + 5) / 10));
-    info_row(s, ugui_cut_top(col, 24 * sc), "Charge", v);
-    info_row(s, ugui_cut_top(col, 24 * sc), "Charger", battery_board_charging() ? "charging" : b->low ? "low" : "not charging");
-    int32_t mins = battery_minutes_left(b);
-    if (mins > 0) {
-        ksnprintf(v, sizeof v, "%ld h %02ld min", (long)(mins / 60), (long)(mins % 60));
-        info_row(s, ugui_cut_top(col, 24 * sc), "Time left", v);
-    }
-    gap(col, 10 * sc);
-    header(s, col, "MEASURED");
-    ksnprintf(v, sizeof v, "%ld.%03ld V", (long)(b->last_mv / 1000), (long)(b->last_mv % 1000));
-    info_row(s, ugui_cut_top(col, 24 * sc), "Pack voltage", v);
-    ksnprintf(v, sizeof v, "%ld mA", (long)b->last_ma);
-    info_row(s, ugui_cut_top(col, 24 * sc), "Current (+ in)", v);
-    int32_t mw = (int32_t)((int64_t)b->last_mv * b->last_ma / 1000);
-    ksnprintf(v, sizeof v, "%ld mW", (long)mw);
-    info_row(s, ugui_cut_top(col, 24 * sc), "Power", v);
+
+    gap(col, 12 * sc);
+    header(s, col, "SYSTEM");
+    ugui_rect_t row = ugui_cut_top(col, 32 * sc);
+#if defined(CONFIG_BOARD_RP2350) || defined(CONFIG_BOARD_ESP32C6) || defined(CONFIG_BOARD_ESP32P4) || defined(CONFIG_BOARD_VISIONFIVE2)
+    const uint8_t no_reboot = 0;
+#else
+    const uint8_t no_reboot = 1;
+#endif
+#if defined(CONFIG_BOARD_TAB5) || defined(CONFIG_BOARD_VISIONFIVE2)
+    const uint8_t no_shutdown = 0;
+#else
+    const uint8_t no_shutdown = 1;
+#endif
+    int bw = 120 * sc;
+    ugui_disable_next(&s_st.ui, no_reboot);
+    ugui_button(s, &s_st.ui, (ugui_rect_t){ row.x, row.y, (int16_t)bw, row.h }, "Restart", ID_REBOOT, false);
+    ugui_disable_next(&s_st.ui, no_shutdown);
+    ugui_button(s, &s_st.ui, (ugui_rect_t){ (int16_t)(row.x + bw + 12 * sc), row.y, (int16_t)bw, row.h }, "Shut Down", ID_SHUTDOWN, false);
 }
 
 static void page_network(const ugui_surface_t *s, ugui_rect_t *col) {
@@ -377,6 +401,7 @@ static void read_about(void) {
 static void enter_section(int sec) {
     s_st.section = sec;
     s_st.scroll = 0;
+    s_st.confirm = 0;
     if (sec == SEC_STORAGE) read_storage();
     if (sec == SEC_ABOUT && !s_st.about[0]) read_about();
 }
@@ -443,6 +468,13 @@ static void st_draw(void) {
         }
         (void)ugui_cut_right(&area, sb_w);
         draw_page(&surf, area);
+    }
+    if (s_st.confirm == 1) {
+        static const char *const btns[2] = { "Cancel", "Restart" };
+        ugui_dialog(&surf, ctx, "Restart", "Restart this board now?", btns, 2, ID_CONFIRM);
+    } else if (s_st.confirm == 2) {
+        static const char *const btns[2] = { "Cancel", "Shut Down" };
+        ugui_dialog(&surf, ctx, "Shut Down", "Power off this board now?", btns, 2, ID_CONFIRM);
     }
     ugui_end(&surf, ctx);
     s_st.seq++;
@@ -543,6 +575,19 @@ static void st_act(uint16_t id, int16_t idx, int x) {
         (void)settings_set("input.pointer_speed", settings_get("input.pointer_speed") + (id == ID_PTR_INC ? 25 : -25));
     } else if (id == ID_REFRESH) {
         read_storage();
+    } else if (id == ID_REBOOT) {
+        s_st.confirm = 1;
+    } else if (id == ID_SHUTDOWN) {
+        s_st.confirm = 2;
+    } else if (id == ID_CONFIRM) {
+        s_st.confirm = 0;
+    } else if (id == ID_CONFIRM + 1) {
+        uint8_t act = s_st.confirm;
+        s_st.confirm = 0;
+        st_draw();
+        if (act == 1) (void)board_reset();
+        else if (act == 2) (void)board_shutdown();
+        return;
     } else {
         return;
     }
@@ -579,7 +624,12 @@ static void st_key(uint32_t key, uint8_t mods) {
         return;
     }
     case UGUI_NAV_BACK:
-        if (!s_st.wide && s_st.page_open) st_act(ID_BACK, 0, -1);
+        if (s_st.confirm) {
+            s_st.confirm = 0;
+            st_draw();
+        } else if (!s_st.wide && s_st.page_open) {
+            st_act(ID_BACK, 0, -1);
+        }
         return;
     case UGUI_NAV_EDGE:
         if (key == KEY_UP || key == KEY_DOWN) scroll_to(s_st.scroll + (key == KEY_DOWN ? 1 : -1) * 40 * CHROME_SCALE);
@@ -683,7 +733,10 @@ static void st_resize(uint8_t inst, int w, int h) {
 }
 
 static void st_close(uint8_t inst) {
-    if (st_active(inst)) s_st.active = false;
+    if (st_active(inst)) {
+        s_st.active = false;
+        s_st.confirm = 0;
+    }
 }
 
 static uint8_t *st_surface(uint8_t inst, uint32_t *stride, int *w, int *h) {

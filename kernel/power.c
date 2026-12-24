@@ -303,6 +303,12 @@ static void power_off_now(const char *why) {
     printk("[power] the supervisor did not switch the board off\n");
 }
 
+bool power_shutdown(const char *why) {
+    if (!charger_present()) return false;
+    power_off_now(why ? why : "shutdown");
+    return false;
+}
+
 static void power_task(void *arg) {
     (void)arg;
     for (;;) {

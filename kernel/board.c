@@ -15,6 +15,9 @@
 #include "kernel/console.h"
 #include "kernel/sched.h"
 #include "kernel/printk.h"
+#if defined(CONFIG_BOARD_TAB5)
+#include "kernel/power.h"
+#endif
 #if defined(CONFIG_BOARD_RP2350)
 #include "arch/rp2350_bootrom.h"
 #if CONFIG_ENABLE_SPISD
@@ -558,6 +561,21 @@ bool board_reset(void) {
     vf2_pmic_i2c5_reinit();
     sbi_system_reset(SBI_SRST_RESET_TYPE_COLD_REBOOT, SBI_SRST_RESET_REASON_NONE);
     return false;                      /* not reached */
+#else
+    return false;
+#endif
+}
+
+bool board_shutdown(void) {
+#if defined(CONFIG_BOARD_VISIONFIVE2)
+    task_sleep_ms(200);                /* let in-flight SD/NVMe writes settle */
+    uart_flush_critical();
+    vf2_pmic_i2c5_reinit();
+    sbi_system_reset(SBI_SRST_RESET_TYPE_SHUTDOWN, SBI_SRST_RESET_REASON_NONE);
+    return false;                      /* not reached */
+#elif defined(CONFIG_BOARD_TAB5)
+    uart_flush_critical();
+    return power_shutdown("shutdown");
 #else
     return false;
 #endif

@@ -51,8 +51,11 @@ int charger_stat_raw(void) {
     return v < 0 ? -1 : (v & BIT_CHG_STAT) ? 1 : 0;
 }
 
-/* M5Unified's Power_Class::powerOff(): ten edges 50 ms apart. */
+/* Drop peripheral power rails before pulsing PWROFF (M5Unified's
+ * Power_Class::powerOff(): ten edges 50 ms apart). */
 void charger_power_off(void) {
+    i2c_tab5_expander_update(0x43u, (1u << 2) | (1u << 1), 0u);     /* EXT5V_EN, SPK_EN */
+    i2c_tab5_expander_update(EXP_ADDR, (1u << 3) | (1u << 0), 0u);  /* USB5V_EN, WLAN_PWR_EN */
     for (int i = 0; i < 10; i++) {
         i2c_tab5_expander_update(EXP_ADDR, BIT_PWROFF, (i & 1) ? BIT_PWROFF : 0u);
         time_delay_us(50000);

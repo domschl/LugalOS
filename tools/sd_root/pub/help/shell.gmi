@@ -70,6 +70,8 @@ On a board with a battery (the M5Stack Tab5):
 * power charge [off|slow|fast]: Shows or sets the charger. off stops charging, slow and fast are the Tab5 charger's two modes (M5Stack's 500 mA and 1 A). The setting is stored and applied at every boot. The default is fast, which is how the board starts.
 * power limit [N|off]: Stops charging at N % and resumes below N-5 %, for a tablet that stays on its charger. off (or 100) charges fully.
 * power off: Switches the board off through its power supervisor. LugalOS does the same by itself when the battery stays below the cut-off voltage (6.2 V on the Tab5) for 30 s while discharging, after stopping a running power log. Below 6.6 V the menu bar shows ! after the charge level.
+* shutdown: Powers off the board where supported (VisionFive 2 via OpenSBI and the AXP15060 PMIC, M5Stack Tab5 via its PI4IOE power supervisor after dropping peripheral rails).
+* reboot / reboot download: Restarts the board (or enters ROM download mode on supported targets such as ESP32-C6).
 * cat /dev/power: The same state as key=value lines (mv, ma, mw, state, socpm in 0.1 %, minutes, charge, held, limit, chgstat), readable over 9P. Writing charge MODE, limit N|off or off to it does what the commands do.
 * The menu bar shows the charge level left of the clock, with + while charging.
 

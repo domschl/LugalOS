@@ -3,7 +3,7 @@
     "drivers/launcher_view.c": 80948,
     "drivers/lispui_view.c": 15856,
     "drivers/reader_view.c": 74028,
-    "drivers/settings_view.c": 4768,
+    "drivers/settings_view.c": 4776,
     "drivers/shortcuts.c": 12076,
     "drivers/view.c": 704,
     "drivers/viewtest.c": 1892,
@@ -21,12 +21,12 @@
     "app:moonbase": 90441,
     "chess": 1852,
     "display": 154976,
-    "drivers": 60764,
+    "drivers": 60772,
     "kernel": 32768,
     "lisp": 1532288,
     "selftest": 64
   },
-  "bulk_total": 1905049,
+  "bulk_total": 1905057,
   "heap_bytes": 380928,
   "heap_pages": 93,
   "per_file": {

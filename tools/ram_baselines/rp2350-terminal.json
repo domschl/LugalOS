@@ -3,7 +3,7 @@
     "drivers/launcher_view.c": 80948,
     "drivers/lispui_view.c": 15856,
     "drivers/reader_view.c": 52480,
-    "drivers/settings_view.c": 4768,
+    "drivers/settings_view.c": 4776,
     "drivers/shortcuts.c": 12076,
     "drivers/uxbench.c": 576,
     "drivers/view.c": 704,
@@ -19,12 +19,12 @@
   "bulk_per_subsystem": {
     "chess": 1852,
     "display": 133428,
-    "drivers": 48900,
+    "drivers": 48908,
     "kernel": 10784,
     "lisp": 1523712,
     "selftest": 64
   },
-  "bulk_total": 1718740,
+  "bulk_total": 1718748,
   "heap_bytes": 290816,
   "heap_pages": 71,
   "per_file": {

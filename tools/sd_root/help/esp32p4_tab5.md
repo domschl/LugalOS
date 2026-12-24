@@ -60,7 +60,9 @@ Two expanders reside on `SYS_I2C` (`GPIO31` SDA / `GPIO32` SCL) at `0x43` and `0
   * `power charge off|slow|fast`: Configures IP2326 charging speed.
   * `power limit N|off`: Stores charge limit in the board's identity store.
   > [!CAUTION]
-  > Never execute `power off` on a remotely accessed board; it pulses `PWROFF` (P4) and completely shuts off the device.
+  > Never execute `shutdown` or `power off` on a remotely accessed board; it drops peripheral rails (`EXT5V_EN`, `SPK_EN`, `USB5V_EN`, `WLAN_PWR_EN`), pulses `PWROFF` (P4), and completely shuts off the device.
+  > [!IMPORTANT]
+  > **Physical Power Button:** A **double-press** powers the Tab5 off. A **long-press (~2 s)** does *not* power it off -- it enters ESP32-P4 ROM download mode (screen dark, green LED flashing, chip stays powered and drains the battery in ~1 day). Note also that the Tab5 has no mechanical battery disconnect (small static quiescent draw remains when off) and only charges the battery while powered on.
 
 ---
 

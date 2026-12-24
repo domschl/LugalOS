@@ -199,6 +199,11 @@ void board_register_devices(void);
  * entry point, the same one the BOOTSEL touch uses with a different type flag. */
 bool board_reset(void);
 
+/* Powers off the board where supported (VisionFive 2 via OpenSBI/AXP15060
+ * PMIC, M5Stack Tab5 via the PI4IOE power supervisor). Returns false where
+ * unsupported or if power-off did not take effect. */
+bool board_shutdown(void);
+
 /* Restarts into the chip's ROM download mode, where the board has one (the
  * ESP32-C6: `reboot download`, 49.5), so it can be flashed without its BOOT
  * strap. Returns false where there is none; does not return where there is. */
