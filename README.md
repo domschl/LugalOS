@@ -197,9 +197,9 @@ LugalOS maintains structured documentation under [`doc/`](doc/), split between t
 
 This project was implemented with the help of AI agents:
 
-- Anthropic Claude Code (mostly Opus 5.5)
-- Google Antigravity (mostly Gemini 3.8 Flash, Gemini 4.0 Hydrogen)
+- Google Antigravity with Gemini models
 - Pi (Qwen3.8 Flash Next)
+- Anthropic Claude Code (mostly Opus 5.5), usage of Anthropic models has been stopped in Nov-2026 because of Claude malfunctions.
 
 ## License & Acknowledgments
 
